@@ -15,8 +15,6 @@ PODS:
     - Flutter
     - flutter_sound_core (= 9.26.0)
   - flutter_sound_core (9.26.0)
-  - image_picker_ios (0.0.1):
-    - Flutter
   - just_audio (0.0.1):
     - Flutter
     - FlutterMacOS
@@ -41,7 +39,6 @@ DEPENDENCIES:
   - flutter_blue_plus_darwin (from `.symlinks/plugins/flutter_blue_plus_darwin/darwin`)
   - flutter_pcm_player (from `.symlinks/plugins/flutter_pcm_player/ios`)
   - flutter_sound (from `.symlinks/plugins/flutter_sound/ios`)
-  - image_picker_ios (from `.symlinks/plugins/image_picker_ios/ios`)
   - just_audio (from `.symlinks/plugins/just_audio/darwin`)
   - opus_flutter_ios (from `.symlinks/plugins/opus_flutter_ios/ios`)
   - path_provider_foundation (from `.symlinks/plugins/path_provider_foundation/darwin`)
@@ -68,8 +65,6 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/flutter_pcm_player/ios"
   flutter_sound:
     :path: ".symlinks/plugins/flutter_sound/ios"
-  image_picker_ios:
-    :path: ".symlinks/plugins/image_picker_ios/ios"
   just_audio:
     :path: ".symlinks/plugins/just_audio/darwin"
   opus_flutter_ios:
@@ -92,7 +87,6 @@ SPEC CHECKSUMS:
   flutter_pcm_player: ecac44cb13707ee54eb4e31252717e36acb29272
   flutter_sound: 52bc351d9035fede9085cbf99c296c62897ceadd
   flutter_sound_core: 938c91404747d79bf14a0c85b90a5d95ed7ed5c4
-  image_picker_ios: 7fe1ff8e34c1790d6fff70a32484959f563a928a
   just_audio: 4e391f57b79cad2b0674030a00453ca5ce817eed
   opus_flutter_ios: 6c80747e297077787910a39146d698a15a37c82a
   path_provider_foundation: 080d55be775b7414fd5a5ef3ac137b97b097e564

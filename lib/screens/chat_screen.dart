@@ -1,48 +1,74 @@
+import 'xiaozhi_config_selector_screen.dart';
+import 'archived_conversation_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'dart:math' as math;
 import 'dart:math';
-import 'dart:io';
 import 'package:provider/provider.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:ai_assistant/models/conversation.dart';
 import 'package:ai_assistant/models/message.dart';
 import 'package:ai_assistant/models/xiaozhi_config.dart';
-import 'package:ai_assistant/models/dify_config.dart';
 import 'package:ai_assistant/providers/conversation_provider.dart';
 import 'package:ai_assistant/providers/config_provider.dart';
-import 'package:ai_assistant/models/minimax_config.dart';
-import 'package:ai_assistant/services/dify_service.dart';
 import 'package:ai_assistant/services/xiaozhi_service.dart';
-import 'package:ai_assistant/services/minimax_service.dart';
+import 'package:ai_assistant/services/xiaozhi_ota_service.dart';
 import 'package:ai_assistant/widgets/message_bubble.dart';
 import 'package:ai_assistant/screens/voice_call_screen.dart';
-import 'dart:convert';
 import 'dart:async';
-import 'package:path_provider/path_provider.dart';
 
-class ChatScreen extends StatefulWidget {
+/// Enforce the active/archived boundary for every chat entry point.
+class ChatScreen extends StatelessWidget {
+  const ChatScreen({
+    super.key,
+    required this.conversation,
+    this.xiaozhiServiceFactory,
+  });
+
   final Conversation conversation;
-
-  const ChatScreen({super.key, required this.conversation});
+  final XiaozhiService Function(XiaozhiConfig)? xiaozhiServiceFactory;
 
   @override
-  State<ChatScreen> createState() => _ChatScreenState();
+  Widget build(BuildContext context) {
+    if (conversation.isArchived) {
+      return ArchivedConversationScreen(conversation: conversation);
+    }
+    return _ActiveChatScreen(
+      conversation: conversation,
+      xiaozhiServiceFactory: xiaozhiServiceFactory,
+    );
+  }
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ActiveChatScreen extends StatefulWidget {
+  const _ActiveChatScreen({
+    required this.conversation,
+    this.xiaozhiServiceFactory,
+  });
+
+  final Conversation conversation;
+  final XiaozhiService Function(XiaozhiConfig)? xiaozhiServiceFactory;
+
+  @override
+  State<_ActiveChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends State<_ActiveChatScreen>
+    with WidgetsBindingObserver {
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   bool _isLoading = false;
   XiaozhiService? _xiaozhiService; // 保持XiaozhiService实例
-  DifyService? _difyService; // 保持DifyService实例
-  MiniMaxService? _minimaxService; // 保持MiniMaxService实例
-  Timer? _connectionCheckTimer; // 添加定时器检查连接状态
-  Timer? _autoReconnectTimer; // 自动重连定时器
+  ConfigProvider? _profiles;
+  Future<void> _profileWork = Future.value();
+  String? _profileError;
+  bool _isForeground = true;
 
   // 语音输入相关
   bool _isVoiceInputMode = false;
   bool _isRecording = false;
+  bool _holdActive = false;
+  int _holdId = 0;
+  Future<void>? _recordingStart;
   bool _isCancelling = false;
   double _startDragY = 0.0;
   final double _cancelThreshold = 50.0; // 上滑超过这个距离认为是取消
@@ -55,6 +81,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
 
     // 设置状态栏为透明并使图标为黑色
     SystemChrome.setSystemUIOverlayStyle(
@@ -70,6 +97,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     // 在帧绘制后再次设置系统UI样式，避免被覆盖
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
       SystemChrome.setSystemUIOverlayStyle(
         const SystemUiOverlayStyle(
           statusBarColor: Colors.transparent,
@@ -86,116 +114,142 @@ class _ChatScreenState extends State<ChatScreen> {
         listen: false,
       ).markConversationAsRead(widget.conversation.id);
 
-      // 如果是小智对话，初始化服务
-      if (widget.conversation.type == ConversationType.xiaozhi) {
-        _initXiaozhiService();
-        // 添加定时器定期检查连接状态
-        _connectionCheckTimer = Timer.periodic(const Duration(seconds: 2), (
-          timer,
-        ) {
-          if (mounted && _xiaozhiService != null) {
-            final wasConnected = _xiaozhiService!.isConnected;
-
-            // 刷新UI
-            setState(() {});
-
-            // 如果状态从连接变为断开，尝试自动重连
-            if (wasConnected &&
-                !_xiaozhiService!.isConnected &&
-                _autoReconnectTimer == null) {
-              print('检测到连接断开，准备自动重连');
-              _scheduleReconnect();
-            }
-          }
-        });
-
-        // 默认启用语音输入模式 (针对小智对话)
-        setState(() {
-          _isVoiceInputMode = true;
-        });
-      } else if (widget.conversation.type == ConversationType.dify) {
-        // 初始化 DifyService
-        _initDifyService();
-      } else if (widget.conversation.type == ConversationType.minimax) {
-        // 初始化 MiniMaxService
-        _initMiniMaxService();
-      }
+      _profiles = context.read<ConfigProvider>();
+      _profiles!.addListener(_onProfilesChanged);
+      setState(() => _isVoiceInputMode = true);
+      _onProfilesChanged();
     });
   }
 
-  // 安排自动重连
-  void _scheduleReconnect() {
-    // 取消现有重连定时器
-    _autoReconnectTimer?.cancel();
+  static const _missingProfile =
+      'Hồ sơ kết nối không còn khả dụng. Hãy chọn lại hoặc tạo hội thoại mới.';
 
-    // 创建新的重连定时器，5秒后尝试重连
-    _autoReconnectTimer = Timer(const Duration(seconds: 5), () async {
-      print('正在尝试自动重连...');
-      if (_xiaozhiService != null && !_xiaozhiService!.isConnected && mounted) {
-        try {
-          await _xiaozhiService!.disconnect();
-          await _xiaozhiService!.connect();
+  void _onProfilesChanged() {
+    if (!mounted) return;
+    final current = _xiaozhiService;
+    final latest =
+        _profiles?.xiaozhiConfigs
+            .where((p) => p.id == widget.conversation.configId)
+            .firstOrNull;
+    if (current != null &&
+        (latest == null ||
+            latest.websocketUrl != current.websocketUrl ||
+            latest.macAddress != current.macAddress ||
+            latest.token != current.token)) {
+      current.removeListener(_handleXiaozhiMessage);
+      _xiaozhiService = null;
+      _profileWork = Future.wait([
+        _profileWork,
+        current.dispose(),
+      ]).then<void>((_) {}).catchError((Object _) {});
+    }
+    _profileWork = _profileWork
+        .then((_) async {
+          if (mounted && _isForeground) await _initXiaozhiService();
+        })
+        .catchError((Object _) {});
+  }
 
-          setState(() {});
-          print('自动重连 ${_xiaozhiService!.isConnected ? "成功" : "失败"}');
-
-          // 如果重连失败，则继续尝试重连
-          if (!_xiaozhiService!.isConnected) {
-            _scheduleReconnect();
-          } else {
-            _autoReconnectTimer = null;
-          }
-        } catch (e) {
-          print('自动重连出错: $e');
-          _scheduleReconnect(); // 出错后继续尝试
-        }
-      } else {
-        _autoReconnectTimer = null;
-      }
-    });
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _isForeground = true;
+      return;
+    }
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _isForeground = false;
+      _holdActive = false;
+      _holdId++;
+      final service = _xiaozhiService;
+      if (service != null)
+        unawaited(service.disconnect().catchError((Object _) {}));
+      if (mounted && _isRecording) setState(() => _isRecording = false);
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _profiles?.removeListener(_onProfilesChanged);
     _textController.dispose();
     _scrollController.dispose();
-    // 取消所有定时器
-    _connectionCheckTimer?.cancel();
-    _autoReconnectTimer?.cancel();
     _waveAnimationTimer?.cancel();
-
-    // 在销毁前确保停止所有音频播放
-    if (_xiaozhiService != null) {
-      _xiaozhiService!.stopPlayback();
-      _xiaozhiService!.disconnect();
-    }
-
+    final service = _xiaozhiService;
+    _xiaozhiService = null;
+    if (service != null) unawaited(service.dispose().catchError((Object _) {}));
     super.dispose();
   }
 
-  // 初始化小智服务
   Future<void> _initXiaozhiService() async {
-    final configProvider = Provider.of<ConfigProvider>(context, listen: false);
-    final xiaozhiConfig = configProvider.xiaozhiConfigs.firstWhere(
-      (config) => config.id == widget.conversation.configId,
-    );
-
-    _xiaozhiService = XiaozhiService(
-      websocketUrl: xiaozhiConfig.websocketUrl,
-      macAddress: xiaozhiConfig.macAddress,
-      token: xiaozhiConfig.token,
-    );
-
-    // 添加消息监听器
-    _xiaozhiService!.addListener(_handleXiaozhiMessage);
-
-    // 连接服务
-    await _xiaozhiService!.connect();
-
-    // 连接后刷新UI状态
-    if (mounted) {
-      setState(() {});
+    final configProvider = _profiles ?? context.read<ConfigProvider>();
+    await configProvider.initialized;
+    if (!mounted || !_isForeground) return;
+    final config =
+        configProvider.xiaozhiConfigs
+            .where((p) => p.id == widget.conversation.configId)
+            .firstOrNull;
+    final current = _xiaozhiService;
+    if (config == null ||
+        current?.websocketUrl != config.websocketUrl ||
+        current?.macAddress != config.macAddress ||
+        current?.clientId != config.clientId ||
+        current?.token != config.token) {
+      _xiaozhiService = null;
+      if (current != null) await current.dispose();
     }
+    if (!mounted || !_isForeground) return;
+    if (config == null) {
+      setState(() => _profileError = _missingProfile);
+      throw StateError(_missingProfile);
+    }
+    final latest =
+        configProvider.xiaozhiConfigs
+            .where((p) => p.id == widget.conversation.configId)
+            .firstOrNull;
+    if (!identical(latest, config)) return;
+    if (config.otaEndpoint case final ota?) {
+      try {
+        if (config.clientId == null || config.clientId!.isEmpty) {
+          throw const XiaozhiOtaException(
+            'Hồ sơ OTA thiếu định danh thiết bị.',
+          );
+        }
+        XiaozhiOtaSession.trustedWebsocket(
+          XiaozhiOtaSession.parseEndpoint(ota),
+          config.websocketUrl,
+          config.token,
+        );
+      } on XiaozhiOtaException catch (error) {
+        setState(() => _profileError = error.message);
+        rethrow;
+      }
+    }
+    final service =
+        _xiaozhiService ??=
+            (widget.xiaozhiServiceFactory?.call(config) ??
+                  XiaozhiService(
+                    websocketUrl: config.websocketUrl,
+                    macAddress: config.macAddress,
+                    clientId: config.clientId,
+                    token: config.token,
+                  ))
+              ..addListener(_handleXiaozhiMessage);
+    setState(() => _profileError = null);
+    await service.connect();
+  }
+
+  Future<XiaozhiService> _readyXiaozhi() async {
+    await _profileWork;
+    if (!mounted || !_isForeground)
+      throw StateError('Hội thoại không hoạt động.');
+    await _initXiaozhiService();
+    final service = _xiaozhiService;
+    if (!mounted || service == null || !service.isConnected) {
+      throw StateError('Chưa kết nối được với Xiaozhi.');
+    }
+    return service;
   }
 
   // 处理小智消息
@@ -210,7 +264,6 @@ class _ChatScreenState extends State<ChatScreen> {
     if (event.type == XiaozhiServiceEventType.textMessage) {
       // 直接使用文本内容
       String content = event.data as String;
-      print('收到消息内容: $content');
 
       // 忽略空消息
       if (content.isNotEmpty) {
@@ -223,7 +276,6 @@ class _ChatScreenState extends State<ChatScreen> {
     } else if (event.type == XiaozhiServiceEventType.userMessage) {
       // 处理用户的语音识别文本
       String content = event.data as String;
-      print('收到用户语音识别内容: $content');
 
       // 只有在语音输入模式下才添加用户消息
       if (content.isNotEmpty && _isVoiceInputMode) {
@@ -236,63 +288,13 @@ class _ChatScreenState extends State<ChatScreen> {
           );
         });
       }
-    } else if (event.type == XiaozhiServiceEventType.connected ||
-        event.type == XiaozhiServiceEventType.disconnected) {
-      // 当连接状态发生变化时，更新UI
-      setState(() {});
+    } else if (event.type == XiaozhiServiceEventType.connected) {
+      setState(() => _profileError = null);
+    } else if (event.type == XiaozhiServiceEventType.disconnected) {
+      setState(() => _isRecording = false);
+    } else if (event.type == XiaozhiServiceEventType.error) {
+      setState(() => _profileError = event.data?.toString());
     }
-  }
-
-  // 初始化 DifyService
-  Future<void> _initDifyService() async {
-    final configProvider = Provider.of<ConfigProvider>(context, listen: false);
-    final String? configId = widget.conversation.configId;
-    DifyConfig? difyConfig;
-
-    if (configId != null && configId.isNotEmpty) {
-      difyConfig =
-          configProvider.difyConfigs
-              .where((config) => config.id == configId)
-              .firstOrNull;
-    }
-
-    if (difyConfig == null) {
-      if (configProvider.difyConfigs.isEmpty) {
-        throw Exception("未设置Dify配置，请先在设置中配置Dify API");
-      }
-      difyConfig = configProvider.difyConfigs.first;
-    }
-
-    _difyService = await DifyService.create(
-      apiKey: difyConfig.apiKey,
-      apiUrl: difyConfig.apiUrl,
-    );
-  }
-
-  // 初始化 MiniMaxService
-  void _initMiniMaxService() {
-    final configProvider = Provider.of<ConfigProvider>(context, listen: false);
-    final String? configId = widget.conversation.configId;
-    MiniMaxConfig? minimaxConfig;
-
-    if (configId != null && configId.isNotEmpty) {
-      minimaxConfig =
-          configProvider.minimaxConfigs
-              .where((config) => config.id == configId)
-              .firstOrNull;
-    }
-
-    if (minimaxConfig == null) {
-      if (configProvider.minimaxConfigs.isEmpty) {
-        throw Exception("未设置MiniMax配置，请先在设置中配置MiniMax API");
-      }
-      minimaxConfig = configProvider.minimaxConfigs.first;
-    }
-
-    _minimaxService = MiniMaxService(
-      apiKey: minimaxConfig.apiKey,
-      model: minimaxConfig.model,
-    );
   }
 
   @override
@@ -309,52 +311,50 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
 
+    final profiles = context.watch<ConfigProvider>();
+    final id = widget.conversation.configId;
+    final available =
+        profiles.isLoaded &&
+        !profiles.loadFailed &&
+        profiles.xiaozhiConfigs.any((profile) => profile.id == id);
+
+    final textScaler = MediaQuery.textScalerOf(context);
+    // The title and badge each occupy one line; retain the system text size.
+    final titleHeight =
+        (textScaler.scale(18) + textScaler.scale(12)) * 1.3 + 12;
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 1,
-        toolbarHeight: 70,
+        toolbarHeight: math.max(70.0, titleHeight),
         systemOverlayStyle: const SystemUiOverlayStyle(
           statusBarColor: Colors.transparent,
           statusBarIconBrightness: Brightness.dark,
           statusBarBrightness: Brightness.light,
         ),
         actions: [
-          if (widget.conversation.type == ConversationType.dify ||
-              widget.conversation.type == ConversationType.minimax)
-            IconButton(
-              icon: const Icon(Icons.refresh, color: Colors.black, size: 24),
-              tooltip: '开始新对话',
-              onPressed: _resetConversation,
-            ),
-          if (widget.conversation.type == ConversationType.xiaozhi)
-            Container(
-              margin: const EdgeInsets.only(right: 12),
-              decoration: BoxDecoration(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Material(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-                child: InkWell(
-                  onTap: _navigateToVoiceCall,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
+          if (available)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: SizedBox.square(
+                dimension: 48,
+                child: IconButton(
+                  tooltip: 'Gọi thoại Xiaozhi',
+                  icon: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade300,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(Icons.phone, color: Colors.black, size: 16),
+                    child: const Icon(
+                      Icons.phone,
+                      color: Colors.black,
+                      size: 16,
                     ),
                   ),
+                  onPressed:
+                      _isLoading || _isRecording ? null : _navigateToVoiceCall,
                 ),
               ),
             ),
@@ -362,185 +362,106 @@ class _ChatScreenState extends State<ChatScreen> {
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.black, size: 26),
           onPressed: () {
-            // 返回前停止播放
-            if (_xiaozhiService != null) {
-              _xiaozhiService!.stopPlayback();
-            }
+            unawaited(_xiaozhiService?.stopPlayback());
             Navigator.of(context).pop();
           },
         ),
-        title:
-            widget.conversation.type == ConversationType.xiaozhi
-                ? Row(
-                  children: [
-                    Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.grey.withOpacity(0.3),
-                            blurRadius: 8,
-                            spreadRadius: 0,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
-                      ),
-                      child: CircleAvatar(
-                        radius: 20,
-                        backgroundColor: Colors.grey.shade700,
-                        child: const Icon(
-                          Icons.mic,
-                          color: Colors.white,
-                          size: 22,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.conversation.title,
-                          style: const TextStyle(
-                            color: Colors.black,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 18,
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.grey.shade200,
-                            borderRadius: BorderRadius.circular(10),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.03),
-                                blurRadius: 1,
-                                spreadRadius: 0,
-                                offset: const Offset(0, 1),
-                              ),
-                            ],
-                          ),
-                          child: const Text(
-                            '语音',
-                            style: TextStyle(color: Colors.grey, fontSize: 12),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                )
-                : Consumer<ConfigProvider>(
-                  builder: (context, configProvider, child) {
-                    final String? configId = widget.conversation.configId;
-                    String configName = widget.conversation.title;
-                    final bool isMinimax =
-                        widget.conversation.type == ConversationType.minimax;
-                    final MaterialColor themeColor =
-                        isMinimax ? Colors.teal : Colors.blue;
-
-                    // 查找此会话对应的配置
-                    if (configId != null && configId.isNotEmpty) {
-                      if (isMinimax) {
-                        final minimaxConfig =
-                            configProvider.minimaxConfigs
-                                .where((config) => config.id == configId)
-                                .firstOrNull;
-                        if (minimaxConfig != null) {
-                          configName = minimaxConfig.name;
-                        }
-                      } else {
-                        final difyConfig =
-                            configProvider.difyConfigs
-                                .where((config) => config.id == configId)
-                                .firstOrNull;
-                        if (difyConfig != null) {
-                          configName = difyConfig.name;
-                        }
-                      }
-                    }
-
-                    return Row(
-                      children: [
-                        Container(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: themeColor.withOpacity(0.3),
-                                blurRadius: 8,
-                                spreadRadius: 0,
-                                offset: const Offset(0, 3),
-                              ),
-                            ],
-                          ),
-                          child: CircleAvatar(
-                            radius: 20,
-                            backgroundColor: themeColor.shade400,
-                            child: Icon(
-                              isMinimax
-                                  ? Icons.auto_awesome
-                                  : Icons.chat_bubble_outline,
-                              color: Colors.white,
-                              size: 20,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              configName,
-                              style: const TextStyle(
-                                color: Colors.black,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 18,
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: themeColor.shade50,
-                                borderRadius: BorderRadius.circular(10),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withOpacity(0.03),
-                                    blurRadius: 1,
-                                    spreadRadius: 0,
-                                    offset: const Offset(0, 1),
-                                  ),
-                                ],
-                              ),
-                              child: Text(
-                                isMinimax ? 'MiniMax' : '文本',
-                                style: TextStyle(
-                                  color: themeColor,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    );
-                  },
-                ),
+        title: Row(
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.grey.withOpacity(0.3),
+                    blurRadius: 8,
+                    spreadRadius: 0,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: CircleAvatar(
+                radius: 20,
+                backgroundColor: Colors.grey.shade700,
+                child: const Icon(Icons.mic, color: Colors.white, size: 22),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildToolbarLabel(
+                widget.conversation.title,
+                'Giọng nói',
+                Colors.grey,
+                Colors.grey.shade200,
+              ),
+            ),
+          ],
+        ),
       ),
       body: Column(
         children: [
-          if (widget.conversation.type == ConversationType.xiaozhi)
-            _buildXiaozhiInfo(),
+          _buildXiaozhiInfo(),
           Expanded(child: _buildMessageList()),
-          _buildInputArea(),
+          if (available)
+            _buildInputArea()
+          else if (profiles.isLoaded)
+            MaterialBanner(
+              content: const Text(_missingProfile),
+              actions: [
+                TextButton(
+                  onPressed:
+                      () => Navigator.push<void>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const XiaozhiConfigSelectorScreen(),
+                        ),
+                      ),
+                  child: const Text('Tạo trò chuyện Xiaozhi'),
+                ),
+              ],
+            ),
         ],
       ),
+    );
+  }
+
+  Widget _buildToolbarLabel(
+    String title,
+    String kind,
+    Color kindColor,
+    Color badgeColor, {
+    List<BoxShadow>? badgeShadows,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          semanticsLabel: title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Colors.black,
+            fontWeight: FontWeight.bold,
+            fontSize: 18,
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          decoration: BoxDecoration(
+            color: badgeColor,
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: badgeShadows,
+          ),
+          child: Text(
+            kind,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: kindColor, fontSize: 12),
+          ),
+        ),
+      ],
     );
   }
 
@@ -551,7 +472,7 @@ class _ChatScreenState extends State<ChatScreen> {
       orElse:
           () => XiaozhiConfig(
             id: '',
-            name: '未知服务',
+            name: 'Dịch vụ không xác định',
             websocketUrl: '',
             macAddress: '',
             token: '',
@@ -561,6 +482,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final bool isConnected = _xiaozhiService?.isConnected ?? false;
 
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
       decoration: BoxDecoration(
@@ -575,93 +497,95 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ],
       ),
-      child: Row(
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          // 连接状态指示器
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: isConnected ? Colors.green : Colors.red,
-              boxShadow: [
-                BoxShadow(
-                  color: (isConnected ? Colors.green : Colors.red).withOpacity(
-                    0.4,
-                  ),
-                  blurRadius: 4,
-                  spreadRadius: 1,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            isConnected ? '已连接' : '未连接',
-            style: TextStyle(
-              fontSize: 13,
-              color: isConnected ? Colors.green : Colors.red,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(width: 12),
-
-          // 分隔线
-          Container(width: 1, height: 16, color: Colors.grey.withOpacity(0.3)),
-          const SizedBox(width: 12),
-
-          // WebSocket信息
-          Expanded(
-            child: Text(
-              '${xiaozhiConfig.websocketUrl}',
-              style: const TextStyle(
-                color: Colors.black54,
-                fontSize: 12,
-                fontWeight: FontWeight.w400,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-
-          if (xiaozhiConfig.macAddress.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 10,
+                height: 10,
                 decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.grey.shade200),
+                  shape: BoxShape.circle,
+                  color: isConnected ? Colors.green : Colors.red,
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withOpacity(0.04),
+                      color: (isConnected ? Colors.green : Colors.red)
+                          .withOpacity(0.4),
                       blurRadius: 4,
-                      spreadRadius: 0,
-                      offset: const Offset(0, 1),
-                    ),
-                    BoxShadow(
-                      color: Colors.white.withOpacity(0.9),
-                      blurRadius: 3,
-                      spreadRadius: 0,
-                      offset: const Offset(0, -1),
+                      spreadRadius: 1,
                     ),
                   ],
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.devices, size: 12, color: Colors.grey.shade500),
-                    const SizedBox(width: 4),
-                    Text(
-                      '${xiaozhiConfig.macAddress}',
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  isConnected
+                      ? 'Đã kết nối'
+                      : (_profileError == null
+                          ? 'Chưa kết nối'
+                          : 'Lỗi kết nối'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: isConnected ? Colors.green : Colors.red,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Text(
+            _profileError ?? xiaozhiConfig.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.black54, fontSize: 12),
+          ),
+          if (xiaozhiConfig.macAddress.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.grey.shade200),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.04),
+                    blurRadius: 3,
+                    spreadRadius: 0,
+                    offset: const Offset(0, 1),
+                  ),
+                  BoxShadow(
+                    color: Colors.white.withOpacity(0.9),
+                    blurRadius: 3,
+                    spreadRadius: 0,
+                    offset: const Offset(0, -1),
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.devices, size: 12, color: Colors.grey.shade500),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      xiaozhiConfig.macAddress,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: Colors.grey.shade700,
                         fontSize: 11,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
         ],
@@ -677,7 +601,7 @@ class _ChatScreenState extends State<ChatScreen> {
         if (messages.isEmpty) {
           return Center(
             child: Text(
-              '开始新对话',
+              'Bắt đầu trò chuyện mới',
               style: TextStyle(color: Colors.grey.shade400, fontSize: 16),
             ),
           );
@@ -699,7 +623,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   id: 'loading',
                   conversationId: '',
                   role: MessageRole.assistant,
-                  content: '思考中...',
+                  content: 'Đang suy nghĩ...',
                   timestamp: DateTime.now(),
                 ),
                 isThinking: true,
@@ -727,8 +651,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final bool hasText = _textController.text.trim().isNotEmpty;
 
     // 根据状态决定显示文本输入还是语音输入
-    if (_isVoiceInputMode &&
-        widget.conversation.type == ConversationType.xiaozhi) {
+    if (_isVoiceInputMode) {
       return _buildVoiceInputArea();
     } else {
       return _buildTextInputArea(hasText);
@@ -787,7 +710,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   child: TextField(
                     controller: _textController,
                     decoration: const InputDecoration(
-                      hintText: '输入消息...',
+                      hintText: 'Nhập tin nhắn...',
                       hintStyle: TextStyle(
                         color: Color(0xFF9CA3AF),
                         fontSize: 16,
@@ -808,22 +731,8 @@ class _ChatScreenState extends State<ChatScreen> {
                     onChanged: (_) => setState(() {}),
                   ),
                 ),
-                if (widget.conversation.type == ConversationType.dify &&
-                    !hasText)
-                  IconButton(
-                    icon: const Icon(
-                      Icons.add_circle_outline,
-                      color: Color(0xFF9CA3AF), // 使用紫色，与小智的麦克风按钮风格一致
-                      size: 24,
-                    ),
-                    onPressed: _showImagePickerOptions,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    constraints: const BoxConstraints(),
-                    splashRadius: 22,
-                  ),
                 _buildSendButton(hasText),
-                if (widget.conversation.type == ConversationType.xiaozhi &&
-                    !hasText)
+                if (!hasText)
                   IconButton(
                     icon: const Icon(
                       Icons.mic,
@@ -874,13 +783,17 @@ class _ChatScreenState extends State<ChatScreen> {
           Expanded(
             child: GestureDetector(
               onLongPressStart: (details) {
-                setState(() {
-                  _isRecording = true;
-                  _isCancelling = false;
-                  _startDragY = details.globalPosition.dy;
-                });
-                _startRecording();
-                _startWaveAnimation();
+                if (_isLoading) return;
+                _holdActive = true;
+                final hold = ++_holdId;
+                _isCancelling = false;
+                _startDragY = details.globalPosition.dy;
+                _recordingStart = _startRecording(hold);
+              },
+              onLongPressCancel: () {
+                if (!_holdActive) return;
+                _holdActive = false;
+                _cancelRecording();
               },
               onLongPressMoveUpdate: (details) {
                 // 计算垂直移动距离
@@ -903,7 +816,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 }
               },
               onLongPressEnd: (details) {
-                final wasRecording = _isRecording;
+                final wasRecording = _holdActive;
+                _holdActive = false;
                 final wasCancelling = _isCancelling;
 
                 setState(() {
@@ -951,9 +865,9 @@ class _ChatScreenState extends State<ChatScreen> {
                       child: Text(
                         _isRecording
                             ? _isCancelling
-                                ? "松开手指，取消发送"
-                                : "松开发送，上滑取消"
-                            : "按住说话",
+                                ? "Thả tay để hủy gửi"
+                                : "Thả để gửi, vuốt lên để hủy"
+                            : "Giữ để nói",
                         style: TextStyle(
                           color:
                               _isRecording
@@ -1045,10 +959,11 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   // 开始录音
-  void _startRecording() async {
-    if (widget.conversation.type != ConversationType.xiaozhi ||
-        _xiaozhiService == null) {
-      _showCustomSnackbar('语音功能仅适用于小智对话');
+  Future<void> _startRecording(int hold) async {
+    if (widget.conversation.type != ConversationType.xiaozhi) {
+      _showCustomSnackbar(
+        'Tính năng giọng nói chỉ dùng cho cuộc trò chuyện Xiaozhi',
+      );
       setState(() {
         _isVoiceInputMode = false;
       });
@@ -1060,10 +975,20 @@ class _ChatScreenState extends State<ChatScreen> {
       HapticFeedback.mediumImpact();
 
       // 开始录音
-      await _xiaozhiService!.startListening();
+      final service = await _readyXiaozhi();
+      if (!mounted || !_holdActive || hold != _holdId) return;
+      await service.startListening();
+      if (!mounted || hold != _holdId) {
+        await service.abortListening();
+        return;
+      }
+      if (_holdActive) {
+        setState(() => _isRecording = true);
+        _startWaveAnimation();
+      }
     } catch (e) {
-      print('开始录音失败: $e');
-      _showCustomSnackbar('无法开始录音: ${e.toString()}');
+      if (!mounted) return;
+      _showCustomSnackbar('Không thể bắt đầu ghi âm: ${e.toString()}');
       setState(() {
         _isRecording = false;
         _isVoiceInputMode = false;
@@ -1085,21 +1010,23 @@ class _ChatScreenState extends State<ChatScreen> {
       HapticFeedback.mediumImpact();
 
       // 停止录音
+      await _recordingStart;
       await _xiaozhiService?.stopListening();
 
       _scrollToBottom();
     } catch (e) {
-      print('停止录音失败: $e');
-      _showCustomSnackbar('语音发送失败: ${e.toString()}');
+      if (!mounted) return;
+      _showCustomSnackbar('Không thể gửi giọng nói: ${e.toString()}');
 
       // 出错时关闭语音输入模式
       setState(() {
         _isVoiceInputMode = false;
       });
     } finally {
-      setState(() {
-        _isLoading = false;
-      });
+      if (mounted)
+        setState(() {
+          _isLoading = false;
+        });
     }
   }
 
@@ -1114,12 +1041,13 @@ class _ChatScreenState extends State<ChatScreen> {
       HapticFeedback.heavyImpact();
 
       // 取消录音
+      await _recordingStart;
       await _xiaozhiService?.abortListening();
 
       // 使用自定义的拟物化提示，显示在顶部且带有圆角
-      _showCustomSnackbar('已取消发送');
+      _showCustomSnackbar('Đã hủy gửi');
     } catch (e) {
-      print('取消录音失败: $e');
+      if (mounted) _showCustomSnackbar('Không thể dừng ghi âm.');
     }
   }
 
@@ -1150,170 +1078,47 @@ class _ChatScreenState extends State<ChatScreen> {
     ScaffoldMessenger.of(context).showSnackBar(snackBar);
   }
 
-  void _resetConversation() async {
-    // 给用户一个清晰的提示
-    _showCustomSnackbar('正在开始新对话...');
-
-    final conversationProvider = Provider.of<ConversationProvider>(
-      context,
-      listen: false,
-    );
-
-    if (widget.conversation.type == ConversationType.minimax) {
-      final sessionId = widget.conversation.id;
-      _minimaxService?.clearConversation(sessionId);
-
-      await conversationProvider.addMessage(
-        conversationId: widget.conversation.id,
-        role: MessageRole.system,
-        content: '--- 开始新对话 ---',
-      );
-
-      _showCustomSnackbar('已开始新对话');
-    } else if (_difyService != null) {
-      // 使用会话的ID作为sessionId，确保与发送消息时使用相同的标识符
-      final sessionId = widget.conversation.id;
-
-      // 清除当前会话的conversation_id
-      await _difyService!.clearConversation(sessionId);
-
-      // 添加系统消息表明这是一个新对话
-      await conversationProvider.addMessage(
-        conversationId: widget.conversation.id,
-        role: MessageRole.system,
-        content: '--- 开始新对话 ---',
-      );
-
-      _showCustomSnackbar('已开始新对话');
-    } else {
-      _showCustomSnackbar('配置未设置，无法重置对话');
-    }
-  }
-
-  void _sendMessage() async {
+  Future<void> _sendMessage() async {
     final message = _textController.text.trim();
     if (message.isEmpty || _isLoading) return;
-
+    setState(() => _isLoading = true);
     _textController.clear();
 
-    final conversationProvider = Provider.of<ConversationProvider>(
-      context,
-      listen: false,
-    );
-
-    // Add user message
-    await conversationProvider.addMessage(
-      conversationId: widget.conversation.id,
-      role: MessageRole.user,
-      content: message,
-    );
-
-    if (!mounted) return;
-
-    setState(() {
-      _isLoading = true;
-    });
-
-    _scrollToBottom();
-
+    final conversations = context.read<ConversationProvider>();
+    var saved = false;
     try {
-      if (widget.conversation.type == ConversationType.minimax) {
-        if (_minimaxService == null) {
-          _initMiniMaxService();
-        }
-
-        if (_minimaxService == null) {
-          throw Exception("未设置MiniMax配置，请先在设置中配置MiniMax API");
-        }
-
-        final sessionId = widget.conversation.id;
-
-        final response = await _minimaxService!.sendMessage(
-          message,
-          sessionId: sessionId,
-          forceNewConversation: false,
-        );
-
-        if (!mounted) return;
-
-        await conversationProvider.addMessage(
-          conversationId: widget.conversation.id,
-          role: MessageRole.assistant,
-          content: response,
-        );
-      } else if (widget.conversation.type == ConversationType.dify) {
-        if (_difyService == null) {
-          await _initDifyService();
-        }
-
-        if (_difyService == null) {
-          throw Exception("未设置Dify配置，请先在设置中配置Dify API");
-        }
-
-        // 使用会话的ID作为sessionId，使每次请求保持相同的对话上下文
-        final sessionId = widget.conversation.id;
-
-        // 使用阻塞式响应
-        final response = await _difyService!.sendMessage(
-          message,
-          sessionId: sessionId, // 使用一致的会话ID
-          // 永远不要在普通消息中使用forceNewConversation，除非用户明确请求开始新对话
-          forceNewConversation: false,
-        );
-
-        if (!mounted) return; // 再次检查组件是否还在widget树中
-
-        // 添加助手回复
-        await conversationProvider.addMessage(
-          conversationId: widget.conversation.id,
-          role: MessageRole.assistant,
-          content: response,
-        );
-      } else {
-        // 确保服务已连接
-        if (_xiaozhiService == null) {
-          await _initXiaozhiService();
-        } else if (!_xiaozhiService!.isConnected) {
-          // 如果未连接，尝试重新连接
-          print('聊天屏幕: 服务未连接，尝试重新连接');
-          await _xiaozhiService!.connect();
-
-          // 如果重连失败，提示用户
-          if (!_xiaozhiService!.isConnected) {
-            throw Exception("无法连接到小智服务，请检查网络或服务配置");
-          }
-
-          // 刷新UI显示连接状态
-          setState(() {});
-        }
-
-        // 发送消息
-        await _xiaozhiService!.sendTextMessage(message);
-      }
-    } catch (e) {
-      print('聊天屏幕: 发送消息错误: $e');
-
+      final service = await _readyXiaozhi();
       if (!mounted) return;
-
-      // Add error message
-      await conversationProvider.addMessage(
+      await conversations.addMessage(
         conversationId: widget.conversation.id,
-        role: MessageRole.assistant,
-        content: '发生错误: ${e.toString()}',
+        role: MessageRole.user,
+        content: message,
       );
-    } finally {
+      saved = true;
       if (!mounted) return;
-
-      setState(() {
-        _isLoading = false;
-      });
-
       _scrollToBottom();
+      if (!identical(service, _xiaozhiService)) {
+        throw StateError(_missingProfile);
+      }
+      await service.sendTextMessage(message);
+    } catch (error) {
+      if (!mounted) return;
+      // An unsent draft remains available; never persist a remote error body.
+      if (!saved && _textController.text.isEmpty) {
+        _textController.text = message;
+      }
+      _showCustomSnackbar(error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+        _scrollToBottom();
+      }
     }
   }
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
           0,
@@ -1324,34 +1129,30 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  void _navigateToVoiceCall() {
-    final configProvider = Provider.of<ConfigProvider>(context, listen: false);
-    final xiaozhiConfig = configProvider.xiaozhiConfigs.firstWhere(
-      (config) => config.id == widget.conversation.configId,
-    );
-
-    // 导航前停止当前音频播放
-    if (_xiaozhiService != null) {
-      _xiaozhiService!.stopPlayback();
+  Future<void> _navigateToVoiceCall() async {
+    if (_isLoading || _isRecording) return;
+    try {
+      final service = await _readyXiaozhi();
+      await service.stopPlayback();
+      if (!mounted ||
+          _isLoading ||
+          _isRecording ||
+          !identical(service, _xiaozhiService))
+        return;
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder:
+              (_) => VoiceCallScreen(
+                conversation: widget.conversation,
+                service: service,
+              ),
+        ),
+      );
+    } catch (_) {
+      if (mounted)
+        _showCustomSnackbar('Chưa thể gọi Xiaozhi. Kiểm tra kết nối và hồ sơ.');
     }
-
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder:
-            (context) => VoiceCallScreen(
-              conversation: widget.conversation,
-              xiaozhiConfig: xiaozhiConfig,
-            ),
-      ),
-    ).then((_) {
-      // 页面返回后，确保重新初始化服务以恢复正常对话功能
-      if (_xiaozhiService != null &&
-          widget.conversation.type == ConversationType.xiaozhi) {
-        // 重新连接服务
-        _xiaozhiService!.connect();
-      }
-    });
   }
 
   // 启动波形动画
@@ -1397,320 +1198,5 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       ),
     );
-  }
-
-  // 显示图片选择器选项
-  void _showImagePickerOptions() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.white,
-      elevation: 20,
-      barrierColor: Colors.black.withOpacity(0.5),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 顶部拖动条
-              Container(
-                width: 36,
-                height: 5,
-                margin: const EdgeInsets.symmetric(vertical: 12),
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade300,
-                  borderRadius: BorderRadius.circular(2.5),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.05),
-                      blurRadius: 1,
-                      spreadRadius: 0,
-                      offset: const Offset(0, 0.5),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-
-              // 从相册选择选项
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
-                ),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.06),
-                        blurRadius: 10,
-                        spreadRadius: 0,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 6,
-                      ),
-                      leading: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: Colors.blue.shade50,
-                          borderRadius: BorderRadius.circular(10),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.blue.withOpacity(0.1),
-                              blurRadius: 4,
-                              spreadRadius: 0,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Icon(
-                          Icons.photo_library,
-                          color: Colors.blue.shade600,
-                          size: 24,
-                        ),
-                      ),
-                      title: const Text(
-                        '从相册选择',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.black,
-                        ),
-                      ),
-                      subtitle: Text(
-                        '选择已有照片',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: Colors.grey.shade600,
-                        ),
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        _pickImage(true);
-                      },
-                    ),
-                  ),
-                ),
-              ),
-
-              // 拍照选项
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
-                ),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.06),
-                        blurRadius: 10,
-                        spreadRadius: 0,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 6,
-                      ),
-                      leading: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: Colors.green.shade50,
-                          borderRadius: BorderRadius.circular(10),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.green.withOpacity(0.1),
-                              blurRadius: 4,
-                              spreadRadius: 0,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Icon(
-                          Icons.camera_alt,
-                          color: Colors.green.shade600,
-                          size: 24,
-                        ),
-                      ),
-                      title: const Text(
-                        '拍照',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.black,
-                        ),
-                      ),
-                      subtitle: Text(
-                        '拍摄新照片',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: Colors.grey.shade600,
-                        ),
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        _pickImage(false);
-                      },
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _pickImage(bool fromGallery) async {
-    if (widget.conversation.type != ConversationType.dify) {
-      _showCustomSnackbar('图片上传功能仅适用于Dify对话');
-      return;
-    }
-
-    try {
-      setState(() {
-        _isLoading = true;
-      });
-
-      if (_difyService == null) {
-        await _initDifyService();
-      }
-
-      if (_difyService == null) {
-        throw Exception("未设置Dify配置，请先在设置中配置Dify API");
-      }
-
-      final ImagePicker picker = ImagePicker();
-      final XFile? pickedFile = await picker.pickImage(
-        source: fromGallery ? ImageSource.gallery : ImageSource.camera,
-        imageQuality: 85,
-        maxWidth: 1500,
-      );
-
-      if (pickedFile == null) {
-        _showCustomSnackbar('已取消选择');
-        setState(() {
-          _isLoading = false;
-        });
-        return;
-      }
-
-      // 获取应用的文档目录
-      final appDir = await getApplicationDocumentsDirectory();
-      final conversationDir = Directory(
-        '${appDir.path}/conversations/${widget.conversation.id}/images',
-      );
-      await conversationDir.create(recursive: true);
-
-      // 生成唯一的文件名
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final extension = pickedFile.path.split('.').last;
-      final fileName = 'image_$timestamp.$extension';
-      final localPath = '${conversationDir.path}/$fileName';
-
-      // 复制图片到永久存储
-      final File imageFile = File(pickedFile.path);
-      await imageFile.copy(localPath);
-
-      print('图片已保存到永久存储: $localPath');
-
-      final sessionId = widget.conversation.id;
-
-      // 在消息列表中显示用户上传的图片消息
-      final conversationProvider = Provider.of<ConversationProvider>(
-        context,
-        listen: false,
-      );
-
-      // 添加用户消息，使用永久存储的路径
-      await conversationProvider.addMessage(
-        conversationId: widget.conversation.id,
-        role: MessageRole.user,
-        content: "[图片上传中...]",
-        isImage: true,
-        imageLocalPath: localPath,
-      );
-
-      _scrollToBottom();
-
-      // 上传图片到Dify API
-      final response = await _difyService!.uploadFile(File(localPath));
-
-      if (response.containsKey('id')) {
-        final fileId = response['id'];
-        final messageContent = "";
-
-        // 更新最后一条用户消息为实际的图片消息
-        await conversationProvider.updateLastUserMessage(
-          conversationId: widget.conversation.id,
-          content: messageContent,
-          fileId: fileId,
-          isImage: true,
-          imageLocalPath: localPath,
-        );
-
-        final textPrompt = "分析这张图片";
-        final chatResponse = await _difyService!.sendMessage(
-          textPrompt,
-          sessionId: sessionId,
-          fileIds: [fileId],
-        );
-
-        await conversationProvider.addMessage(
-          conversationId: widget.conversation.id,
-          role: MessageRole.assistant,
-          content: chatResponse,
-        );
-      } else {
-        throw Exception("上传成功但服务器未返回文件ID: $response");
-      }
-
-      _showCustomSnackbar('图片上传成功');
-    } catch (e) {
-      print('图片上传失败: $e');
-
-      final conversationProvider = Provider.of<ConversationProvider>(
-        context,
-        listen: false,
-      );
-      await conversationProvider.addMessage(
-        conversationId: widget.conversation.id,
-        role: MessageRole.assistant,
-        content: '图片上传失败: ${e.toString()}',
-      );
-
-      _showCustomSnackbar('图片上传失败: ${e.toString()}');
-    } finally {
-      setState(() {
-        _isLoading = false;
-      });
-      _scrollToBottom();
-    }
   }
 }

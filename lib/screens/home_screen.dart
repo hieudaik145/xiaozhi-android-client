@@ -5,10 +5,9 @@ import 'package:ai_assistant/providers/conversation_provider.dart';
 import 'package:ai_assistant/models/conversation.dart';
 import 'package:ai_assistant/screens/chat_screen.dart';
 import 'package:ai_assistant/screens/settings_screen.dart';
-import 'package:ai_assistant/screens/conversation_type_screen.dart';
+import 'package:ai_assistant/screens/xiaozhi_config_selector_screen.dart';
 import 'package:ai_assistant/widgets/conversation_tile.dart';
 import 'package:ai_assistant/widgets/slidable_delete_tile.dart';
-import 'package:ai_assistant/widgets/discovery_screen.dart';
 import 'package:flutter/rendering.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -19,12 +18,56 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int _selectedIndex = 0;
   final FocusNode _searchFocusNode = FocusNode();
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  // Keep this local to Vietnamese search. Cover precomposed vowels as well
+  // as keyboard input using decomposed tone/shape marks.
+  static const _vowels = {
+    'a': 'àáạảãâầấậẩẫăằắặẳẵ',
+    'e': 'èéẹẻẽêềếệểễ',
+    'i': 'ìíịỉĩ',
+    'o': 'òóọỏõôồốộổỗơờớợởỡ',
+    'u': 'ùúụủũưừứựửữ',
+    'y': 'ỳýỵỷỹ',
+    'd': 'đ',
+  };
+  static final _accented = {
+    for (final group in _vowels.entries)
+      for (final code in group.value.runes) code: group.key,
+  };
+  static final _marks = RegExp(r'[\u0300-\u0303\u0306\u0309\u031b\u0323]');
+  static final _spaces = RegExp(r'\s+');
+
+  static String _searchKey(String value) {
+    final raw = value.toLowerCase().replaceAll(_marks, '');
+    return raw.runes
+        .map((code) => _accented[code] ?? String.fromCharCode(code))
+        .join()
+        .trim()
+        .replaceAll(_spaces, ' ');
+  }
+
+  void _updateSearch(String value) {
+    setState(() => _query = _searchKey(value));
+  }
+
+  List<Conversation> _matching(List<Conversation> source) =>
+      _query.isEmpty
+          ? source
+          : source
+              .where(
+                (conversation) =>
+                    _searchKey(conversation.title).contains(_query) ||
+                    _searchKey(conversation.lastMessage).contains(_query),
+              )
+              .toList();
 
   @override
   void dispose() {
     _searchFocusNode.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -38,231 +81,99 @@ class _HomeScreenState extends State<HomeScreen> {
         SlidableController.instance.closeCurrentTile();
       },
       child: Scaffold(
-        extendBody: true,
-        extendBodyBehindAppBar: true,
         backgroundColor: const Color(0xFFF8F9FA),
-        appBar:
-            _selectedIndex == 1
-                ? null
-                : AppBar(
-                  title: const Text(
-                    '消息',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 28,
-                      color: Colors.black,
-                    ),
-                  ),
-                  elevation: 0,
-                  scrolledUnderElevation: 0,
-                  backgroundColor: const Color(0xFFF8F9FA),
-                  centerTitle: false,
-                  titleSpacing: 20,
-                  toolbarHeight: 65,
-                  actions: [
-                    Padding(
-                      padding: const EdgeInsets.only(right: 16),
-                      child: Material(
-                        color: Colors.transparent,
-                        borderRadius: BorderRadius.circular(12),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(12),
-                          splashColor: Colors.grey.withOpacity(0.1),
-                          highlightColor: Colors.grey.withOpacity(0.1),
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const SettingsScreen(),
-                              ),
-                            );
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Icon(
-                              Icons.settings,
-                              size: 26,
-                              color: Colors.grey.shade700,
-                              shadows: [
-                                Shadow(
-                                  color: Colors.black.withOpacity(0.1),
-                                  blurRadius: 0.5,
-                                  offset: const Offset(0, 0.5),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-        body:
-            _selectedIndex == 1
-                ? const SafeArea(bottom: false, child: DiscoveryScreen())
-                : SafeArea(
-                  bottom: false,
-                  child: Column(
-                    children: [
-                      _buildSearchBar(),
-                      Expanded(child: _buildBody()),
-                    ],
-                  ),
-                ),
-        floatingActionButton:
-            _selectedIndex == 0
-                ? Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(30),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.2),
-                        blurRadius: 10,
-                        spreadRadius: 0,
-                        offset: const Offset(0, 4),
-                      ),
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.1),
-                        blurRadius: 20,
-                        spreadRadius: -2,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
-                  ),
-                  child: FloatingActionButton(
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => const ConversationTypeScreen(),
-                        ),
-                      );
-                    },
-                    backgroundColor: Colors.black,
-                    child: const Icon(Icons.add, size: 30, color: Colors.white),
-                    elevation: 0,
-                    shape: const CircleBorder(),
-                  ),
-                )
-                : null,
-        bottomNavigationBar: ClipRRect(
-          borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(20),
-            topRight: Radius.circular(20),
+        appBar: AppBar(
+          title: const Text(
+            'Tin nhắn',
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 28,
+              color: Colors.black,
+            ),
           ),
-          child: Theme(
-            data: ThemeData(
-              splashColor: Colors.transparent,
-              highlightColor: Colors.transparent,
-            ),
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.08),
-                    blurRadius: 10,
-                    spreadRadius: 0,
-                    offset: const Offset(0, -3),
-                  ),
-                ],
-              ),
-              child: Padding(
-                padding: EdgeInsets.only(
-                  bottom: MediaQuery.of(context).padding.bottom / 2,
-                ),
-                child: BottomNavigationBar(
-                  currentIndex: _selectedIndex,
-                  onTap: (index) {
-                    setState(() {
-                      _selectedIndex = index;
-                    });
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          backgroundColor: const Color(0xFFF8F9FA),
+          centerTitle: false,
+          titleSpacing: 20,
+          toolbarHeight: 65,
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  splashColor: Colors.grey.withOpacity(0.1),
+                  highlightColor: Colors.grey.withOpacity(0.1),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const SettingsScreen(),
+                      ),
+                    );
                   },
-                  selectedItemColor: Colors.black,
-                  unselectedItemColor: Colors.grey.shade600,
-                  showSelectedLabels: true,
-                  showUnselectedLabels: true,
-                  backgroundColor: Colors.white,
-                  elevation: 0,
-                  type: BottomNavigationBarType.fixed,
-                  selectedLabelStyle: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 12,
-                  ),
-                  unselectedLabelStyle: const TextStyle(
-                    fontWeight: FontWeight.w500,
-                    fontSize: 12,
-                  ),
-                  iconSize: 26,
-                  items: [
-                    BottomNavigationBarItem(
-                      icon: Material(
-                        color: Colors.transparent,
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color:
-                                _selectedIndex == 0
-                                    ? Colors.grey.shade100
-                                    : Colors.transparent,
-                            borderRadius: BorderRadius.circular(12),
-                            boxShadow:
-                                _selectedIndex == 0
-                                    ? [
-                                      BoxShadow(
-                                        color: Colors.black.withOpacity(0.05),
-                                        blurRadius: 4,
-                                        spreadRadius: 0,
-                                        offset: const Offset(0, 2),
-                                      ),
-                                    ]
-                                    : null,
-                          ),
-                          child: Icon(
-                            _selectedIndex == 0
-                                ? Icons.chat_bubble
-                                : Icons.chat_bubble_outline,
-                          ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Icon(
+                      Icons.settings,
+                      size: 26,
+                      color: Colors.grey.shade700,
+                      shadows: [
+                        Shadow(
+                          color: Colors.black.withOpacity(0.1),
+                          blurRadius: 0.5,
+                          offset: const Offset(0, 0.5),
                         ),
-                      ),
-                      label: '消息',
+                      ],
                     ),
-                    BottomNavigationBarItem(
-                      icon: Material(
-                        color: Colors.transparent,
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color:
-                                _selectedIndex == 1
-                                    ? Colors.grey.shade100
-                                    : Colors.transparent,
-                            borderRadius: BorderRadius.circular(12),
-                            boxShadow:
-                                _selectedIndex == 1
-                                    ? [
-                                      BoxShadow(
-                                        color: Colors.black.withOpacity(0.05),
-                                        blurRadius: 4,
-                                        spreadRadius: 0,
-                                        offset: const Offset(0, 2),
-                                      ),
-                                    ]
-                                    : null,
-                          ),
-                          child: Icon(
-                            _selectedIndex == 1
-                                ? Icons.search
-                                : Icons.search_outlined,
-                          ),
-                        ),
-                      ),
-                      label: '发现',
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          bottom: false,
+          child: Column(
+            children: [_buildSearchBar(), Expanded(child: _buildBody())],
+          ),
+        ),
+        floatingActionButton: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(30),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.2),
+                blurRadius: 10,
+                spreadRadius: 0,
+                offset: const Offset(0, 4),
+              ),
+              BoxShadow(
+                color: Colors.black.withOpacity(0.1),
+                blurRadius: 20,
+                spreadRadius: -2,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: FloatingActionButton(
+            tooltip: 'Tạo trò chuyện Xiaozhi',
+            onPressed: () {
+              _searchFocusNode.unfocus();
+              Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => const XiaozhiConfigSelectorScreen(),
+                ),
+              );
+            },
+            backgroundColor: Colors.black,
+            child: const Icon(Icons.add, size: 30, color: Colors.white),
+            elevation: 0,
+            shape: const CircleBorder(),
           ),
         ),
       ),
@@ -270,10 +181,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildSearchBar() {
-    if (_selectedIndex == 1) {
-      return const SizedBox.shrink();
-    }
-
     return Container(
       margin: const EdgeInsets.fromLTRB(20, 16, 20, 16),
       decoration: BoxDecoration(
@@ -294,8 +201,11 @@ class _HomeScreenState extends State<HomeScreen> {
           color: Colors.white,
           child: TextField(
             focusNode: _searchFocusNode,
+            controller: _searchController,
+            onChanged: _updateSearch,
+            textInputAction: TextInputAction.search,
             decoration: InputDecoration(
-              hintText: '搜索对话',
+              hintText: 'Tìm cuộc trò chuyện',
               hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 16),
               prefixIcon: Container(
                 padding: const EdgeInsets.all(12),
@@ -305,15 +215,17 @@ class _HomeScreenState extends State<HomeScreen> {
                   size: 22,
                 ),
               ),
-              suffixIcon: Container(
-                padding: const EdgeInsets.all(12),
-                margin: const EdgeInsets.only(right: 4),
-                child: Icon(
-                  Icons.mic_none_outlined,
-                  color: Colors.grey.shade500,
-                  size: 22,
-                ),
-              ),
+              suffixIcon:
+                  _searchController.text.isEmpty
+                      ? null
+                      : IconButton(
+                        tooltip: 'Xóa tìm kiếm',
+                        onPressed: () {
+                          _searchController.clear();
+                          _updateSearch('');
+                        },
+                        icon: const Icon(Icons.clear),
+                      ),
               filled: true,
               fillColor: Colors.white,
               focusColor: Colors.white,
@@ -330,15 +242,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildBody() {
-    // Messages tab
     return Consumer<ConversationProvider>(
       builder: (context, provider, child) {
-        final pinnedConversations = provider.pinnedConversations;
-        final unpinnedConversations = provider.unpinnedConversations;
+        final pinnedConversations = _matching(provider.pinnedConversations);
+        final unpinnedConversations = _matching(provider.unpinnedConversations);
 
         return ListView(
           padding: EdgeInsets.only(
-            bottom: 16 + MediaQuery.of(context).padding.bottom,
+            bottom: 80 + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
             if (pinnedConversations.isNotEmpty) ...[
@@ -350,7 +261,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   bottom: 8,
                 ),
                 child: Text(
-                  '置顶对话',
+                  'Ghim trò chuyện',
                   style: TextStyle(
                     fontWeight: FontWeight.w500,
                     color: Colors.grey,
@@ -379,7 +290,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   bottom: 8,
                 ),
                 child: const Text(
-                  '全部对话',
+                  'Tất cả cuộc trò chuyện',
                   style: TextStyle(
                     fontWeight: FontWeight.w500,
                     color: Colors.grey,
@@ -399,7 +310,19 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
 
-            if (pinnedConversations.isEmpty && unpinnedConversations.isEmpty)
+            if (_query.isNotEmpty &&
+                pinnedConversations.isEmpty &&
+                unpinnedConversations.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(32),
+                child: Text(
+                  'Không tìm thấy cuộc trò chuyện',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            if (_query.isEmpty &&
+                pinnedConversations.isEmpty &&
+                unpinnedConversations.isEmpty)
               Center(
                 child: Padding(
                   padding: const EdgeInsets.all(64.0),
@@ -428,7 +351,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       const SizedBox(height: 24),
                       Text(
-                        '没有对话',
+                        'Chưa có cuộc trò chuyện',
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w500,
@@ -469,11 +392,13 @@ class _HomeScreenState extends State<HomeScreen> {
                               color: Colors.grey.shade400,
                             ),
                             const SizedBox(width: 8),
-                            Text(
-                              '点击 + 创建新对话',
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: Colors.grey.shade500,
+                            Flexible(
+                              child: Text(
+                                'Bấm + để tạo cuộc trò chuyện mới',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: Colors.grey.shade500,
+                                ),
                               ),
                             ),
                           ],
@@ -490,60 +415,61 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildConversationTile(Conversation conversation) {
+    void open() => Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ChatScreen(conversation: conversation),
+      ),
+    );
+
+    if (conversation.isArchived) {
+      return ConversationTile(
+        key: Key(conversation.id),
+        conversation: conversation,
+        onTap: open,
+      );
+    }
+
     return SlidableDeleteTile(
       key: Key(conversation.id),
-      onDelete: () {
-        // 删除对话
-        Provider.of<ConversationProvider>(
-          context,
-          listen: false,
-        ).deleteConversation(conversation.id);
+      onDelete: () => _deleteConversation(conversation),
+      onTap: open,
+      onLongPress: () => _showConversationOptions(conversation),
+      child: ConversationTile(conversation: conversation),
+    );
+  }
 
-        // 显示撤销消息
-        ScaffoldMessenger.of(context).clearSnackBars();
-        ScaffoldMessenger.of(context).showSnackBar(
+  Future<void> _deleteConversation(Conversation conversation) async {
+    final provider = context.read<ConversationProvider>();
+    try {
+      await provider.deleteConversation(conversation.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
           SnackBar(
-            content: Text('${conversation.title} 已删除'),
-            backgroundColor: Colors.grey.shade800,
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 3),
-            margin: EdgeInsets.only(bottom: 70, left: 20, right: 20),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
+            content: Text('Đã xóa ${conversation.title}'),
+            duration: const Duration(seconds: 4),
             action: SnackBarAction(
-              label: '撤销',
-              textColor: Colors.white,
-              onPressed: () {
-                // 恢复被删除的对话
-                Provider.of<ConversationProvider>(
-                  context,
-                  listen: false,
-                ).restoreLastDeletedConversation();
+              label: 'Hoàn tác',
+              onPressed: () async {
+                try {
+                  await provider.restoreLastDeletedConversation();
+                } catch (_) {
+                  if (mounted)
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Không thể hoàn tác.')),
+                    );
+                }
               },
             ),
           ),
         );
-      },
-      onTap: () {
-        // 直接导航到聊天页面
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => ChatScreen(conversation: conversation),
-          ),
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Không thể xóa hội thoại.')),
         );
-      },
-      onLongPress: () {
-        // 显示置顶等选项
-        _showConversationOptions(conversation);
-      },
-      child: ConversationTile(
-        conversation: conversation,
-        onTap: null, // 不再需要处理点击
-        onLongPress: null, // 不再需要处理长按
-      ),
-    );
+    }
   }
 
   void _showConversationOptions(Conversation conversation) {
@@ -626,7 +552,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                       title: Text(
-                        conversation.isPinned ? '取消置顶' : '置顶对话',
+                        conversation.isPinned ? 'Bỏ ghim' : 'Ghim trò chuyện',
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w600,
@@ -693,7 +619,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                       title: const Text(
-                        '删除对话',
+                        'Xóa cuộc trò chuyện',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w600,
@@ -705,20 +631,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       onTap: () {
                         Navigator.pop(context);
-                        Provider.of<ConversationProvider>(
-                          context,
-                          listen: false,
-                        ).deleteConversation(conversation.id);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('${conversation.title} 已删除'),
-                            backgroundColor: Colors.grey.shade800,
-                            behavior: SnackBarBehavior.floating,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                        );
+                        _deleteConversation(conversation);
                       },
                     ),
                   ),

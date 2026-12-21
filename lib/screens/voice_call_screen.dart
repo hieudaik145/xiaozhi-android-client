@@ -1,22 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:provider/provider.dart';
 import 'package:ai_assistant/models/conversation.dart';
-import 'package:ai_assistant/models/message.dart';
-import 'package:ai_assistant/models/xiaozhi_config.dart';
-import 'package:ai_assistant/providers/conversation_provider.dart';
 import 'package:ai_assistant/services/xiaozhi_service.dart';
 import 'dart:async';
 import 'dart:io';
 
 class VoiceCallScreen extends StatefulWidget {
   final Conversation conversation;
-  final XiaozhiConfig xiaozhiConfig;
+  final XiaozhiService service;
 
   const VoiceCallScreen({
     super.key,
     required this.conversation,
-    required this.xiaozhiConfig,
+    required this.service,
   });
 
   @override
@@ -24,14 +20,16 @@ class VoiceCallScreen extends StatefulWidget {
 }
 
 class _VoiceCallScreenState extends State<VoiceCallScreen>
-    with SingleTickerProviderStateMixin {
-  late XiaozhiService _xiaozhiService;
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  XiaozhiService get _xiaozhiService => widget.service;
   bool _isConnected = false;
   bool _isSpeaking = false;
-  String _statusText = '正在连接...';
+  String _statusText = 'Đang kết nối...';
   Timer? _callTimer;
   Duration _callDuration = Duration.zero;
-  bool _serverReady = false;
+  bool _callActive = false;
+  bool _starting = false;
+  XiaozhiAutoVoicePhase _autoPhase = XiaozhiAutoVoicePhase.listening;
 
   late AnimationController _animationController;
   final List<double> _audioLevels = List.filled(30, 0.05);
@@ -40,6 +38,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
 
     // 设置状态栏为透明并使图标为白色
     SystemChrome.setSystemUIOverlayStyle(
@@ -72,107 +71,67 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
       duration: const Duration(milliseconds: 1000),
     )..repeat(reverse: true);
 
-    // 获取XiaozhiService实例
-    _xiaozhiService = XiaozhiService(
-      websocketUrl: widget.xiaozhiConfig.websocketUrl,
-      macAddress: widget.xiaozhiConfig.macAddress,
-      token: widget.xiaozhiConfig.token,
-      sessionId: widget.conversation.id,
-    );
-
-    // 设置消息监听器
-    _xiaozhiService.setMessageListener(_handleServerMessage);
-
-    // 连接并切换到语音通话模式
-    _connectToVoiceService();
+    _xiaozhiService.addListener(_onServiceEvent);
     _startAudioVisualizer();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_startSpeaking());
+    });
   }
 
-  void _handleServerMessage(dynamic message) {
-    // 处理服务器发来的消息
-    if (message is Map<String, dynamic> && message['type'] == 'hello') {
-      print('收到服务器hello消息: $message');
+  void _onServiceEvent(XiaozhiServiceEvent event) {
+    if (!mounted) return;
+    if (event.type == XiaozhiServiceEventType.autoVoicePhase) {
+      if (!_callActive) return;
       setState(() {
-        _serverReady = true;
+        _autoPhase = event.data as XiaozhiAutoVoicePhase;
+        _statusText = switch (_autoPhase) {
+          XiaozhiAutoVoicePhase.listening => 'Đang nghe',
+          XiaozhiAutoVoicePhase.playing => 'Đang phát phản hồi · Mic tạm ngừng',
+          XiaozhiAutoVoicePhase.interrupted =>
+            'Mic tạm ngừng · Bấm Ngắt để tiếp tục',
+        };
       });
+      return;
+    }
+    if (event.type == XiaozhiServiceEventType.disconnected ||
+        event.type == XiaozhiServiceEventType.error) {
+      _callTimer?.cancel();
+      setState(() {
+        _isConnected = false;
+        _isSpeaking = false;
+        _callActive = false;
+        _statusText = 'Đã dừng ghi âm. Bấm mic để thử lại.';
+      });
+    }
+  }
 
-      // 服务器准备好后延迟短暂时间再自动开始录音
-      // 这样可以确保会话ID已经被正确设置
-      if (_isConnected && !_isSpeaking) {
-        // 延迟1秒，确保服务端和客户端都已准备就绪
-        Future.delayed(const Duration(milliseconds: 1000), () {
-          if (mounted && _isConnected && !_isSpeaking) {
-            print('准备开始录音...');
-            _startSpeaking();
-          }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _callActive = false;
+      _callTimer?.cancel();
+      if (mounted)
+        setState(() {
+          _isConnected = false;
+          _isSpeaking = false;
+          _statusText = 'Đã tạm dừng. Bấm mic để tiếp tục.';
         });
-      }
+      unawaited(_xiaozhiService.switchToChatMode().catchError((Object _) {}));
     }
   }
 
   @override
   void dispose() {
-    // 切换回普通聊天模式
-    _xiaozhiService.switchToChatMode();
+    _callActive = false;
+    WidgetsBinding.instance.removeObserver(this);
+    _xiaozhiService.removeListener(_onServiceEvent);
+    unawaited(_xiaozhiService.switchToChatMode().catchError((Object _) {}));
     _callTimer?.cancel();
     _audioVisualizerTimer?.cancel();
     _animationController.dispose();
-
-    // 确保停止所有音频播放
-    _xiaozhiService.stopPlayback();
-
     super.dispose();
-  }
-
-  void _connectToVoiceService() async {
-    setState(() {
-      _statusText = '正在准备...';
-    });
-
-    try {
-      // 切换到语音通话模式
-      await _xiaozhiService.switchToVoiceCallMode();
-
-      setState(() {
-        _statusText = '已连接';
-        _isConnected = true;
-      });
-
-      // 显示连接成功的提示
-      if (mounted) {
-        _showCustomSnackbar(
-          message: '已进入语音通话模式',
-          icon: Icons.check_circle,
-          iconColor: Colors.greenAccent,
-        );
-      }
-
-      _startCallTimer();
-
-      // 添加会话消息
-      Provider.of<ConversationProvider>(context, listen: false).addMessage(
-        conversationId: widget.conversation.id,
-        role: MessageRole.assistant,
-        content: '语音通话已开始',
-      );
-
-      // 直接开始录音
-      _startSpeaking();
-    } catch (e) {
-      setState(() {
-        _statusText = '准备失败';
-        _isConnected = false;
-      });
-      print('准备失败: $e');
-
-      if (mounted) {
-        _showCustomSnackbar(
-          message: '进入语音通话模式失败: $e',
-          icon: Icons.error_outline,
-          iconColor: Colors.redAccent,
-        );
-      }
-    }
   }
 
   void _startCallTimer() {
@@ -207,69 +166,53 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
   }
 
   // 开始录音
-  void _startSpeaking() {
-    if (!_isSpeaking) {
-      setState(() {
-        _isSpeaking = true;
-      });
-
-      try {
-        // 开始录音并订阅音频流
-        _xiaozhiService
-            .startListeningCall()
-            .then((_) {
-              if (mounted) {
-                _showCustomSnackbar(
-                  message: '正在录音...',
-                  icon: Icons.mic,
-                  iconColor: Colors.greenAccent,
-                );
-              }
-            })
-            .catchError((e) {
-              print('开始录音失败: $e');
-              // 如果失败，恢复状态
-              if (mounted) {
-                setState(() {
-                  _isSpeaking = false;
-                });
-
-                _showCustomSnackbar(
-                  message: '开始录音失败: $e',
-                  icon: Icons.error,
-                  iconColor: Colors.redAccent,
-                );
-              }
-            });
-      } catch (e) {
-        print('开始录音失败: $e');
-        // 如果失败，恢复状态
-        setState(() {
-          _isSpeaking = false;
-        });
-
-        if (mounted) {
-          _showCustomSnackbar(
-            message: '开始录音失败: $e',
-            icon: Icons.error,
-            iconColor: Colors.redAccent,
-          );
-        }
+  Future<void> _startSpeaking() async {
+    if (_starting || _isSpeaking) return;
+    _starting = true;
+    _callActive = true;
+    setState(() {
+      _autoPhase = XiaozhiAutoVoicePhase.listening;
+      _statusText = 'Đang kết nối…';
+    });
+    try {
+      await _xiaozhiService.switchToVoiceCallMode();
+      if (!mounted || !_callActive) return;
+      await _xiaozhiService.startListeningCall();
+      if (!mounted || !_callActive) {
+        await _xiaozhiService.switchToChatMode();
+        return;
       }
+      setState(() {
+        _isConnected = true;
+        _isSpeaking = true;
+        if (_autoPhase == XiaozhiAutoVoicePhase.listening) {
+          _statusText = 'Đang nghe';
+        }
+      });
+      _callTimer?.cancel();
+      _startCallTimer();
+    } catch (_) {
+      if (!mounted || !_callActive) return;
+      setState(() {
+        _isConnected = false;
+        _isSpeaking = false;
+        _statusText = 'Không ghi âm được. Kiểm tra mic và kết nối.';
+      });
+    } finally {
+      _starting = false;
     }
   }
 
-  // 发送打断消息
-  void _sendAbortMessage() {
-    // 发送打断消息
-    _xiaozhiService.sendAbortMessage();
-
-    if (mounted) {
-      _showCustomSnackbar(
-        message: '已发送打断信号',
-        icon: Icons.pan_tool,
-        iconColor: Colors.orangeAccent,
-      );
+  Future<void> _sendAbortMessage() async {
+    try {
+      await _xiaozhiService.sendAbortMessage();
+    } catch (_) {
+      if (mounted)
+        _showCustomSnackbar(
+          message: 'Không thể ngắt phản hồi.',
+          icon: Icons.error_outline,
+          iconColor: Colors.redAccent,
+        );
     }
   }
 
@@ -347,142 +290,179 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
               child: Image.asset(
                 'assets/images/wave_pattern.png',
                 fit: BoxFit.cover,
+                // Decoration is optional in source distributions without assets.
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),
             ),
           ),
 
           // 主要内容
           Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                // 圆形头像
-                Hero(
-                  tag: 'avatar_${widget.conversation.id}',
-                  child: Container(
-                    width: 120,
-                    height: 120,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.3),
-                          blurRadius: 15,
-                          spreadRadius: 2,
-                        ),
-                      ],
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          Theme.of(
-                            context,
-                          ).colorScheme.primary.withOpacity(0.9),
-                          Theme.of(context).colorScheme.primaryContainer,
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                MediaQuery.of(context).padding.top + kToolbarHeight,
+                16,
+                16,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  // 圆形头像
+                  Hero(
+                    tag: 'avatar_${widget.conversation.id}',
+                    child: Container(
+                      width: 120,
+                      height: 120,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.3),
+                            blurRadius: 15,
+                            spreadRadius: 2,
+                          ),
                         ],
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Theme.of(
+                              context,
+                            ).colorScheme.primary.withOpacity(0.9),
+                            Theme.of(context).colorScheme.primaryContainer,
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 24),
+                  const SizedBox(height: 24),
 
-                // 名称显示
-                Text(
-                  widget.conversation.title,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
+                  // 名称显示
+                  Text(
+                    widget.conversation.title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
+                  const SizedBox(height: 8),
 
-                // 状态显示 - 使用拟物化样式
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color:
-                        _isConnected
-                            ? Colors.green.withOpacity(0.2)
-                            : Colors.red.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
+                  // 状态显示 - 使用拟物化样式
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
                       color:
                           _isConnected
-                              ? Colors.green.withOpacity(0.6)
-                              : Colors.red.withOpacity(0.6),
-                      width: 1,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
+                              ? Colors.green.withOpacity(0.2)
+                              : Colors.red.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
                         color:
                             _isConnected
-                                ? Colors.green.withOpacity(0.2)
-                                : Colors.red.withOpacity(0.2),
-                        blurRadius: 8,
-                        spreadRadius: 0,
+                                ? Colors.green.withOpacity(0.6)
+                                : Colors.red.withOpacity(0.6),
+                        width: 1,
                       ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _isConnected ? Icons.check_circle : Icons.error_outline,
-                        color: _isConnected ? Colors.green : Colors.red,
-                        size: 16,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        _isSpeaking ? '$_statusText (正在录音)' : _statusText,
-                        style: TextStyle(
-                          color: _isConnected ? Colors.green : Colors.red,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
+                      boxShadow: [
+                        BoxShadow(
+                          color:
+                              _isConnected
+                                  ? Colors.green.withOpacity(0.2)
+                                  : Colors.red.withOpacity(0.2),
+                          blurRadius: 8,
+                          spreadRadius: 0,
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _isConnected
+                              ? Icons.check_circle
+                              : Icons.error_outline,
+                          color: _isConnected ? Colors.green : Colors.red,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            _isSpeaking &&
+                                    _autoPhase ==
+                                        XiaozhiAutoVoicePhase.listening &&
+                                    _xiaozhiService.isMuted
+                                ? 'Đã tắt mic'
+                                : _statusText,
+                            style: TextStyle(
+                              color: _isConnected ? Colors.green : Colors.red,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
+                  const SizedBox(height: 12),
 
-                // 通话时长
-                Text(
-                  '通话时长: ${_formatDuration(_callDuration)}',
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(0.8),
-                    fontSize: 16,
+                  // 通话时长
+                  Text(
+                    'Thời lượng: ${_formatDuration(_callDuration)}',
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.8),
+                      fontSize: 16,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 40),
+                  const SizedBox(height: 40),
 
-                // 音频可视化
-                _buildAudioVisualizer(),
-                const SizedBox(height: 60),
+                  // 音频可视化
+                  _buildAudioVisualizer(),
+                  const SizedBox(height: 60),
 
-                // 通话控制按钮
-                Padding(
-                  padding: EdgeInsets.only(
-                    bottom: MediaQuery.of(context).padding.bottom + 20,
+                  // 通话控制按钮
+                  Padding(
+                    padding: EdgeInsets.only(
+                      bottom: MediaQuery.of(context).padding.bottom + 20,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        _buildControlButton(
+                          icon:
+                              _xiaozhiService.isMuted
+                                  ? Icons.mic_off
+                                  : Icons.mic,
+                          color: Colors.white,
+                          backgroundColor: Colors.blueGrey,
+                          onPressed: () {
+                            if (!_isSpeaking) {
+                              unawaited(_startSpeaking());
+                            } else {
+                              setState(_xiaozhiService.toggleMute);
+                            }
+                          },
+                        ),
+                        const SizedBox(width: 18),
+                        _buildEndCallButton(),
+                        const SizedBox(width: 40),
+                        _buildControlButton(
+                          icon: Icons.pan_tool, // 改为手掌图标表示打断
+                          color: Colors.white,
+                          backgroundColor: Colors.orange,
+                          tooltip: 'Ngắt phản hồi',
+                          onPressed: _sendAbortMessage,
+                        ),
+                      ],
+                    ),
                   ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _buildEndCallButton(),
-                      const SizedBox(width: 40),
-                      _buildControlButton(
-                        icon: Icons.pan_tool, // 改为手掌图标表示打断
-                        color: Colors.white,
-                        backgroundColor: Colors.orange,
-                        onPressed: _sendAbortMessage,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
@@ -547,9 +527,10 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
     required Color color,
     required Color backgroundColor,
     double size = 56,
+    String? tooltip,
     required VoidCallback onPressed,
   }) {
-    return Container(
+    final control = Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
@@ -579,15 +560,21 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
         ),
       ),
     );
+    return tooltip == null
+        ? control
+        : Tooltip(message: tooltip, child: control);
   }
 
   Widget _buildEndCallButton() {
     return GestureDetector(
       onTap: () async {
         // 先发送打断消息
-        await _xiaozhiService.sendAbortMessage();
-        // 然后返回上一级页面
-        Navigator.pop(context);
+        _callActive = false;
+        try {
+          await _xiaozhiService.switchToChatMode();
+        } finally {
+          if (mounted) Navigator.pop(context);
+        }
       },
       child: Container(
         width: 64,

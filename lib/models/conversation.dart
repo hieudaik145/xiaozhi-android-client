@@ -4,8 +4,7 @@ class Conversation {
   final String id;
   final String title;
   final ConversationType type;
-  final String
-  configId; // For both Xiaozhi and Dify conversations, references the config
+  final String configId; // Kept for compatibility with retired profiles.
   final DateTime lastMessageTime;
   final String lastMessage;
   final int unreadCount;
@@ -21,6 +20,14 @@ class Conversation {
     this.unreadCount = 0,
     this.isPinned = false,
   });
+
+  bool get isArchived => type != ConversationType.xiaozhi;
+
+  String? get archiveProviderName => switch (type) {
+    ConversationType.dify => 'Dify',
+    ConversationType.minimax => 'MiniMax',
+    ConversationType.xiaozhi => null,
+  };
 
   factory Conversation.fromJson(Map<String, dynamic> json) {
     return Conversation(

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -10,10 +11,18 @@ import 'package:path_provider/path_provider.dart';
 class ConversationProvider extends ChangeNotifier {
   List<Conversation> _conversations = [];
   Map<String, List<Message>> _messages = {};
+  final Map<String, String> _archivedMetadata = {};
 
-  // 保存最后删除的会话及其消息，用于撤销删除
+  static const undoWindow = Duration(seconds: 5);
+  static const _pendingPrefix = 'robotai.pending_delete.';
+  final Future<Directory> Function() _documents;
+  final Map<String, Timer> _deleteTimers = {};
   Conversation? _lastDeletedConversation;
   List<Message>? _lastDeletedMessages;
+  bool _disposed = false;
+  late final Future<void> initialized;
+  Future<void> _deleteWork = Future.value();
+  Future<void> _saveWork = Future.value();
 
   List<Conversation> get conversations => _conversations;
   List<Conversation> get pinnedConversations =>
@@ -21,83 +30,83 @@ class ConversationProvider extends ChangeNotifier {
   List<Conversation> get unpinnedConversations =>
       _conversations.where((conv) => !conv.isPinned).toList();
 
-  ConversationProvider() {
-    _loadConversations();
+  ConversationProvider({Future<Directory> Function()? documents})
+    : _documents = documents ?? getApplicationDocumentsDirectory {
+    initialized = _loadConversations();
+  }
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    for (final timer in _deleteTimers.values) {
+      timer.cancel();
+    }
+    super.dispose();
   }
 
   Future<void> _loadConversations() async {
     final prefs = await SharedPreferences.getInstance();
-
-    // Load conversations
-    final conversationsJson = prefs.getStringList('conversations') ?? [];
-    _conversations =
-        conversationsJson
-            .map((json) => Conversation.fromJson(jsonDecode(json)))
-            .toList();
-
-    // Load messages for each conversation
+    final raw = prefs.getStringList('conversations') ?? [];
+    for (final record in raw) {
+      final conversation = Conversation.fromJson(jsonDecode(record));
+      _conversations.add(conversation);
+      // Preserve unrecognized legacy fields/encoding even when an unrelated
+      // active chat later causes the conversations list to be rewritten.
+      if (conversation.isArchived) _archivedMetadata[conversation.id] = record;
+    }
     for (final conversation in _conversations) {
-      final messagesJson =
-          prefs.getStringList('messages_${conversation.id}') ?? [];
-
+      final messages = prefs.getStringList('messages_${conversation.id}') ?? [];
+      _messages[conversation.id] =
+          messages.map((json) => Message.fromJson(jsonDecode(json))).toList();
+    }
+    for (final key
+        in prefs
+            .getKeys()
+            .where((key) => key.startsWith(_pendingPrefix))
+            .toList()) {
+      final id = key.substring(_pendingPrefix.length);
+      // If the app was closed after restore but before clearing the tombstone,
+      // the active conversation takes precedence; never delete its images.
       try {
-        _messages[conversation.id] =
-            messagesJson.map((json) {
-              final decoded = jsonDecode(json);
-              return Message.fromJson(decoded);
-            }).toList();
-
-        // 打印图片消息的信息
-        for (final message in _messages[conversation.id] ?? []) {
-          if (message.isImage) {
-            // 检查图片文件是否存在
-            if (message.imageLocalPath != null) {
-              final imageFile = File(message.imageLocalPath!);
-              final exists = await imageFile.exists();
-            }
-          }
+        if (_conversations.any((c) => c.id == id)) {
+          await prefs.remove(key);
+        } else {
+          await _finalizeDelete(id, prefs);
         }
-
-        // 确保每个会话的图片目录存在
-        final appDir = await getApplicationDocumentsDirectory();
-        final conversationDir = Directory(
-          '${appDir.path}/conversations/${conversation.id}/images',
-        );
-        if (!await conversationDir.exists()) {
-          await conversationDir.create(recursive: true);
-        }
-      } catch (e, stackTrace) {
-        print('加载会话 ${conversation.id} 的消息时出错: $e');
-        print('堆栈跟踪: $stackTrace');
-        // 如果某个会话的消息加载失败，继续加载其他会话
-        _messages[conversation.id] = [];
+      } catch (_) {
+        // Keep the durable marker to retry failed cleanup next launch.
       }
     }
-
-    notifyListeners();
+    _changed();
   }
 
-  Future<void> _saveConversations() async {
-    final prefs = await SharedPreferences.getInstance();
-
-    // Save conversations
-    final conversationsJson =
+  Future<void> _saveConversations({String? messagesFor}) {
+    final metadata =
         _conversations
-            .map((conversation) => jsonEncode(conversation.toJson()))
+            .map((c) => _archivedMetadata[c.id] ?? jsonEncode(c.toJson()))
             .toList();
-    await prefs.setStringList('conversations', conversationsJson);
-
-    // Save messages for each conversation
-    for (final entry in _messages.entries) {
-      final messagesJson =
-          entry.value.map((message) => jsonEncode(message.toJson())).toList();
-      await prefs.setStringList('messages_${entry.key}', messagesJson);
-
-      // 打印图片消息的信息
-      for (final message in entry.value) {
-        if (message.isImage) {}
+    final records =
+        messagesFor == null
+            ? null
+            : (_messages[messagesFor] ?? [])
+                .map((message) => jsonEncode(message.toJson()))
+                .toList();
+    final operation = _saveWork.then((_) async {
+      final prefs = await SharedPreferences.getInstance();
+      if (messagesFor != null &&
+          !await prefs.setStringList('messages_$messagesFor', records!)) {
+        throw StateError('Không thể lưu tin nhắn.');
       }
-    }
+      if (!await prefs.setStringList('conversations', metadata)) {
+        throw StateError('Không thể lưu các cuộc trò chuyện.');
+      }
+    });
+    _saveWork = operation.catchError((Object _) {});
+    return operation;
   }
 
   Future<Conversation> createConversation({
@@ -105,6 +114,10 @@ class ConversationProvider extends ChangeNotifier {
     required ConversationType type,
     String configId = '',
   }) async {
+    if (type != ConversationType.xiaozhi) {
+      throw UnsupportedError('Chỉ có thể tạo trò chuyện Xiaozhi.');
+    }
+    await initialized;
     final uuid = const Uuid();
     final conversationId = uuid.v4();
 
@@ -123,98 +136,115 @@ class ConversationProvider extends ChangeNotifier {
     _messages[newConversation.id] = [];
 
     await _saveConversations();
-    notifyListeners();
-
-    print('ConversationProvider: 创建新会话，ID = $conversationId');
+    _changed();
     return newConversation;
   }
 
-  Future<void> deleteConversation(String id) async {
-    // 寻找要删除的会话
-    final conversationIndex = _conversations.indexWhere(
-      (conversation) => conversation.id == id,
-    );
-
-    if (conversationIndex != -1) {
-      // 保存最后删除的会话和消息用于恢复
-      _lastDeletedConversation = _conversations[conversationIndex];
-      _lastDeletedMessages = _messages[id]?.toList();
-
-      // 清理图片文件
-      try {
-        final appDir = await getApplicationDocumentsDirectory();
-        final conversationDir = Directory('${appDir.path}/conversations/$id');
-        if (await conversationDir.exists()) {
-          await conversationDir.delete(recursive: true);
-          print('已清理会话相关的图片文件: ${conversationDir.path}');
-        }
-      } catch (e) {
-        print('清理图片文件失败: $e');
-      }
-
-      // 从列表中移除
-      _conversations.removeAt(conversationIndex);
-      _messages.remove(id);
-
-      await _saveConversations();
-      notifyListeners();
-    }
+  Future<void> _serializeDeletion(Future<void> Function() action) {
+    final operation = _deleteWork.then((_) async {
+      await initialized;
+      await action();
+    });
+    _deleteWork = operation.catchError((Object _) {});
+    return operation;
   }
 
-  // 恢复最后删除的会话
-  Future<void> restoreLastDeletedConversation() async {
-    if (_lastDeletedConversation != null) {
-      // 恢复图片文件
-      if (_lastDeletedMessages != null) {
-        for (final message in _lastDeletedMessages!) {
-          if (message.isImage && message.imageLocalPath != null) {
-            try {
-              final imageFile = File(message.imageLocalPath!);
-              if (!await imageFile.parent.exists()) {
-                await imageFile.parent.create(recursive: true);
-              }
-              // 如果文件不存在，说明已被删除，无法恢复
-              print('注意：图片文件 ${message.imageLocalPath} 已被删除，无法恢复');
-            } catch (e) {
-              print('恢复图片文件失败: $e');
+  Future<void> _finalizeDelete(String id, SharedPreferences prefs) async {
+    if (_conversations.any((conversation) => conversation.id == id)) return;
+    // Image folders are allocated by this provider from UUID conversation IDs.
+    if (RegExp(
+      r'^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$',
+    ).hasMatch(id)) {
+      final base = await _documents();
+      final folder = Directory('${base.path}/conversations/$id');
+      if (await FileSystemEntity.type(folder.path, followLinks: false) ==
+          FileSystemEntityType.directory) {
+        await folder.delete(recursive: true);
+      }
+    }
+    if (!await prefs.remove('messages_$id'))
+      throw StateError('Không thể xóa tin nhắn của cuộc trò chuyện.');
+    if (!await prefs.remove('$_pendingPrefix$id'))
+      throw StateError('Không thể hoàn tất việc dọn dữ liệu trò chuyện.');
+  }
+
+  Future<void> deleteConversation(String id) => _serializeDeletion(() async {
+    final index = _conversations.indexWhere((c) => c.id == id);
+    if (index < 0 || _conversations[index].isArchived) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setBool('$_pendingPrefix$id', true)) {
+      throw StateError('Không thể lên lịch dọn dữ liệu trò chuyện.');
+    }
+    final conversation = _conversations.removeAt(index);
+    final messages = _messages.remove(id);
+    try {
+      await _saveConversations();
+    } catch (_) {
+      _conversations.insert(index, conversation);
+      if (messages != null) _messages[id] = messages;
+      await prefs.remove('$_pendingPrefix$id');
+      rethrow;
+    }
+    _lastDeletedConversation = conversation;
+    _lastDeletedMessages = messages;
+    if (!_disposed) {
+      _deleteTimers[id] = Timer(undoWindow, () {
+        _deleteTimers.remove(id);
+        unawaited(
+          _serializeDeletion(() async {
+            if (_lastDeletedConversation?.id == id) {
+              _lastDeletedConversation = null;
+              _lastDeletedMessages = null;
             }
-          }
-        }
-      }
-
-      _conversations.add(_lastDeletedConversation!);
-      if (_lastDeletedMessages != null) {
-        _messages[_lastDeletedConversation!.id] = _lastDeletedMessages!;
-      } else {
-        _messages[_lastDeletedConversation!.id] = [];
-      }
-
-      // 重置删除记录
-      _lastDeletedConversation = null;
-      _lastDeletedMessages = null;
-
-      await _saveConversations();
-      notifyListeners();
+            await _finalizeDelete(id, prefs);
+          }).catchError((Object _) {}),
+        );
+      });
     }
-  }
+    _changed();
+  });
+
+  Future<void> restoreLastDeletedConversation() => _serializeDeletion(() async {
+    final conversation = _lastDeletedConversation;
+    if (conversation == null) return;
+    final id = conversation.id;
+    _conversations.add(conversation);
+    _messages[id] = _lastDeletedMessages ?? [];
+    try {
+      await _saveConversations(messagesFor: id);
+    } catch (_) {
+      _conversations.remove(conversation);
+      _messages.remove(id);
+      rethrow;
+    }
+    _deleteTimers.remove(id)?.cancel();
+    _lastDeletedConversation = null;
+    _lastDeletedMessages = null;
+    await (await SharedPreferences.getInstance()).remove('$_pendingPrefix$id');
+    _changed();
+  });
 
   Future<void> togglePinConversation(String id) async {
+    await initialized;
     final index = _conversations.indexWhere(
       (conversation) => conversation.id == id,
     );
-    if (index != -1) {
+    if (index != -1 && !_conversations[index].isArchived) {
       final updatedConversation = _conversations[index].copyWith(
         isPinned: !_conversations[index].isPinned,
       );
       _conversations[index] = updatedConversation;
 
       await _saveConversations();
-      notifyListeners();
+      _changed();
     }
   }
 
   List<Message> getMessages(String conversationId) {
-    return _messages[conversationId] ?? [];
+    final messages = _messages[conversationId] ?? const <Message>[];
+    return _archivedMetadata.containsKey(conversationId)
+        ? List.unmodifiable(messages)
+        : messages;
   }
 
   Future<void> addMessage({
@@ -226,12 +256,16 @@ class ConversationProvider extends ChangeNotifier {
     String? imageLocalPath,
     String? fileId,
   }) async {
+    await initialized;
+    if (!_conversations.any((c) => c.id == conversationId && !c.isArchived)) {
+      return;
+    }
     final messageId = id ?? const Uuid().v4();
 
     // 如果是图片消息，确保目录存在
     if (isImage && imageLocalPath != null) {
       try {
-        final appDir = await getApplicationDocumentsDirectory();
+        final appDir = await _documents();
         final conversationDir = Directory(
           '${appDir.path}/conversations/$conversationId/images',
         );
@@ -241,12 +275,8 @@ class ConversationProvider extends ChangeNotifier {
 
         // 检查图片文件是否存在
         final imageFile = File(imageLocalPath);
-        if (!await imageFile.exists()) {
-          print('警告：添加图片消息时文件不存在: $imageLocalPath');
-        }
-      } catch (e) {
-        print('创建图片目录失败: $e');
-      }
+        if (!await imageFile.exists()) {}
+      } catch (e) {}
     }
 
     final newMessage = Message(
@@ -282,136 +312,16 @@ class ConversationProvider extends ChangeNotifier {
       _conversations[index] = updatedConversation;
     }
 
-    await _saveConversations();
-    notifyListeners();
-  }
-
-  // 更新最后一条用户消息，用于图片上传后更新fileId等信息
-  Future<void> updateLastUserMessage({
-    required String conversationId,
-    required String content,
-    bool isImage = false,
-    String? imageLocalPath,
-    String? fileId,
-  }) async {
-    if (!_messages.containsKey(conversationId) ||
-        _messages[conversationId]!.isEmpty) {
-      print('警告：找不到会话 $conversationId 或会话为空');
-      return;
-    }
-
-    // 找到最后一条用户消息
-    final messages = _messages[conversationId]!;
-    int lastUserMessageIndex = -1;
-
-    // 从后向前找最后一条用户消息
-    for (int i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role == MessageRole.user) {
-        lastUserMessageIndex = i;
-        break;
-      }
-    }
-
-    // 如果找到了用户消息，则更新它
-    if (lastUserMessageIndex != -1) {
-      final oldMessage = messages[lastUserMessageIndex];
-
-      // 如果是图片消息，保留原有的图片相关字段
-      final updatedMessage = Message(
-        id: oldMessage.id,
-        conversationId: oldMessage.conversationId,
-        role: oldMessage.role,
-        content: content,
-        timestamp: oldMessage.timestamp,
-        isRead: oldMessage.isRead,
-        isImage: isImage || oldMessage.isImage,
-        imageLocalPath: imageLocalPath ?? oldMessage.imageLocalPath,
-        fileId: fileId ?? oldMessage.fileId,
-      );
-
-      // 替换消息
-      _messages[conversationId]![lastUserMessageIndex] = updatedMessage;
-
-      // 如果这是最后一条消息，也更新会话的lastMessage
-      if (lastUserMessageIndex == messages.length - 1) {
-        final conversationIndex = _conversations.indexWhere(
-          (conversation) => conversation.id == conversationId,
-        );
-
-        if (conversationIndex != -1) {
-          final updatedConversation = _conversations[conversationIndex]
-              .copyWith(lastMessage: content);
-          _conversations[conversationIndex] = updatedConversation;
-        }
-      }
-
-      await _saveConversations();
-      notifyListeners();
-    } else {
-      print('警告：在会话 $conversationId 中找不到用户消息');
-    }
-  }
-
-  Future<void> updateMessage({
-    required String messageId,
-    required String content,
-  }) async {
-    // 查找包含该消息的会话
-    String? targetConversationId;
-    int messageIndex = -1;
-
-    for (final entry in _messages.entries) {
-      final index = entry.value.indexWhere(
-        (message) => message.id == messageId,
-      );
-      if (index != -1) {
-        targetConversationId = entry.key;
-        messageIndex = index;
-        break;
-      }
-    }
-
-    if (targetConversationId != null && messageIndex != -1) {
-      // 更新消息内容
-      final oldMessage = _messages[targetConversationId]![messageIndex];
-      final updatedMessage = Message(
-        id: oldMessage.id,
-        conversationId: oldMessage.conversationId,
-        role: oldMessage.role,
-        content: content,
-        timestamp: oldMessage.timestamp,
-        isRead: oldMessage.isRead,
-        isImage: oldMessage.isImage,
-        imageLocalPath: oldMessage.imageLocalPath,
-        fileId: oldMessage.fileId,
-      );
-
-      _messages[targetConversationId]![messageIndex] = updatedMessage;
-
-      // 更新会话的最后一条消息
-      final conversationIndex = _conversations.indexWhere(
-        (conversation) => conversation.id == targetConversationId,
-      );
-
-      if (conversationIndex != -1) {
-        final updatedConversation = _conversations[conversationIndex].copyWith(
-          lastMessage: content,
-        );
-        _conversations[conversationIndex] = updatedConversation;
-      }
-
-      await _saveConversations();
-      notifyListeners();
-    } else {
-      print('警告：找不到消息 $messageId');
-    }
+    await _saveConversations(messagesFor: conversationId);
+    _changed();
   }
 
   Future<void> markConversationAsRead(String conversationId) async {
+    await initialized;
     final index = _conversations.indexWhere(
       (conversation) => conversation.id == conversationId,
     );
-    if (index != -1) {
+    if (index != -1 && !_conversations[index].isArchived) {
       final updatedConversation = _conversations[index].copyWith(
         unreadCount: 0,
       );
@@ -435,8 +345,8 @@ class ConversationProvider extends ChangeNotifier {
             }).toList();
       }
 
-      await _saveConversations();
-      notifyListeners();
+      await _saveConversations(messagesFor: conversationId);
+      _changed();
     }
   }
 }

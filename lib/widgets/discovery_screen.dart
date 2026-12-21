@@ -9,7 +9,7 @@ class DiscoveryScreen extends StatelessWidget {
       children: [
         AppBar(
           title: const Text(
-            '发现',
+            'Khám phá',
             style: TextStyle(
               fontWeight: FontWeight.bold,
               fontSize: 28,
@@ -32,7 +32,7 @@ class DiscoveryScreen extends StatelessWidget {
                 const Padding(
                   padding: EdgeInsets.fromLTRB(20, 16, 20, 16),
                   child: Text(
-                    '实用工具',
+                    'Công cụ hữu ích',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
@@ -46,7 +46,7 @@ class DiscoveryScreen extends StatelessWidget {
                 const Padding(
                   padding: EdgeInsets.fromLTRB(20, 16, 20, 16),
                   child: Text(
-                    '精选推荐',
+                    'Gợi ý nổi bật',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
@@ -66,76 +66,84 @@ class DiscoveryScreen extends StatelessWidget {
   }
 
   Widget _buildFeaturesGrid(BuildContext context) {
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      mainAxisSpacing: 16,
-      crossAxisSpacing: 16,
-      childAspectRatio: 1.3,
-      children: [
-        _buildFeatureCard(
-          context,
-          '阅读助手',
-          '高效理解和总结文章',
-          Icons.menu_book_outlined,
-          const Color(0xFFFF6D00),
-          onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('阅读助手功能开发中...'),
-                duration: Duration(seconds: 2),
-              ),
-            );
-          },
-        ),
-        _buildFeatureCard(
-          context,
-          '翻译工具',
-          '多语言实时翻译',
-          Icons.translate_outlined,
-          const Color(0xFF2979FF),
-          onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('翻译工具功能开发中...'),
-                duration: Duration(seconds: 2),
-              ),
-            );
-          },
-        ),
-        _buildFeatureCard(
-          context,
-          '语音助手',
-          '智能语音交互',
-          Icons.mic_outlined,
-          const Color(0xFF6200EA),
-          onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('语音助手功能开发中...'),
-                duration: Duration(seconds: 2),
-              ),
-            );
-          },
-        ),
-        _buildFeatureCard(
-          context,
-          '文档解析',
-          '智能分析文档内容',
-          Icons.description_outlined,
-          const Color(0xFF00BFA5),
-          onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('文档解析功能开发中...'),
-                duration: Duration(seconds: 2),
-              ),
-            );
-          },
-        ),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = (constraints.maxWidth - 48) / 2;
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Wrap(
+            spacing: 16,
+            runSpacing: 16,
+            children:
+                [
+                  _buildFeatureCard(
+                    context,
+                    'Trợ lý đọc',
+                    'Hiểu và tóm tắt bài viết nhanh hơn',
+                    Icons.menu_book_outlined,
+                    const Color(0xFFFF6D00),
+                    onTap: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Trợ lý đọc đang được phát triển...'),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                  ),
+                  _buildFeatureCard(
+                    context,
+                    'Công cụ dịch',
+                    'Dịch nhiều ngôn ngữ theo thời gian thực',
+                    Icons.translate_outlined,
+                    const Color(0xFF2979FF),
+                    onTap: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Công cụ dịch đang được phát triển...'),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                  ),
+                  _buildFeatureCard(
+                    context,
+                    'Trợ lý giọng nói',
+                    'Tương tác thông minh bằng giọng nói',
+                    Icons.mic_outlined,
+                    const Color(0xFF6200EA),
+                    onTap: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Trợ lý giọng nói đang được phát triển...',
+                          ),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                  ),
+                  _buildFeatureCard(
+                    context,
+                    'Phân tích tài liệu',
+                    'Phân tích nội dung tài liệu thông minh',
+                    Icons.description_outlined,
+                    const Color(0xFF00BFA5),
+                    onTap: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Phân tích tài liệu đang được phát triển...',
+                          ),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                  ),
+                ].map((child) => SizedBox(width: width, child: child)).toList(),
+          ),
+        );
+      },
     );
   }
 
@@ -183,7 +191,7 @@ class DiscoveryScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(icon, color: Colors.white, size: 28),
-                  const Spacer(),
+                  const SizedBox(height: 16),
                   Text(
                     title,
                     style: const TextStyle(
@@ -210,35 +218,37 @@ class DiscoveryScreen extends StatelessWidget {
   }
 
   Widget _buildRecommendations(BuildContext context) {
-    return SizedBox(
-      height: 180,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        children: [
-          _buildRecommendationCard(
-            context,
-            'AI写作助手',
-            '让你的文章更专业',
-            'assets/images/writing.png',
-            const Color(0xFFE91E63),
-          ),
-          _buildRecommendationCard(
-            context,
-            '智能提醒',
-            '不错过重要事项',
-            'assets/images/reminder.png',
-            const Color(0xFF4CAF50),
-          ),
-          _buildRecommendationCard(
-            context,
-            '语音笔记',
-            '随时随地记录灵感',
-            'assets/images/voice_note.png',
-            const Color(0xFF3F51B5),
-          ),
-        ],
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildRecommendationCard(
+              context,
+              'Trợ lý viết AI',
+              'Giúp bài viết của bạn chuyên nghiệp hơn',
+              'assets/images/writing.png',
+              const Color(0xFFE91E63),
+            ),
+            _buildRecommendationCard(
+              context,
+              'Nhắc nhở thông minh',
+              'Không bỏ lỡ việc quan trọng',
+              'assets/images/reminder.png',
+              const Color(0xFF4CAF50),
+            ),
+            _buildRecommendationCard(
+              context,
+              'Ghi chú giọng nói',
+              'Lưu ý tưởng mọi lúc, mọi nơi',
+              'assets/images/voice_note.png',
+              const Color(0xFF3F51B5),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -273,7 +283,7 @@ class DiscoveryScreen extends StatelessWidget {
             onTap: () {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text('$title 功能开发中...'),
+                  content: Text('$title đang được phát triển...'),
                   duration: const Duration(seconds: 2),
                 ),
               );
