@@ -5,7 +5,9 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<string>vi</string>
+	<key>CFBundleLocalizations</key>
+	<array><string>vi</string></array>
 	<key>CFBundleDisplayName</key>
 	<string>AI-LHHT</string>
 	<key>CFBundleExecutable</key>
@@ -26,26 +28,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsArbitraryLoads</key>
-		<true/>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_http._tcp</string>
-		<string>_ws._tcp</string>
-	</array>
-	<key>NSCameraUsageDescription</key>
-	<string>需要使用相机拍摄照片进行分析</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>需要访问本地网络以连接服务</string>
+	<string>Kết nối máy chủ Xiaozhi do bạn cấu hình trên mạng nội bộ.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>需要使用麦克风进行语音通话</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>需要访问相册以选择照片进行分析</string>
+	<string>Dùng mic để trò chuyện bằng giọng nói khi bạn yêu cầu.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

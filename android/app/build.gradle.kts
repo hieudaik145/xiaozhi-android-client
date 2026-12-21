@@ -32,9 +32,7 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Do not sign distribution builds with a debug identity.
             // 启用R8优化
             isMinifyEnabled = true
             isDebuggable = false
@@ -43,6 +41,7 @@ android {
         }
         
         debug {
+            applicationIdSuffix = ".robotai.debug"
             // 启用更好的调试性能
             isMinifyEnabled = false
             isShrinkResources = false

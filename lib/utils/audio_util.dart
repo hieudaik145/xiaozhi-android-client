@@ -1,341 +1,281 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:typed_data';
-import 'dart:collection';
-import 'package:record/record.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:opus_dart/opus_dart.dart';
-import 'package:just_audio/just_audio.dart' as ja;
 import 'package:audio_session/audio_session.dart';
-import 'package:collection/collection.dart';
 import 'package:flutter_pcm_player/flutter_pcm_player.dart';
+import 'package:flutter/widgets.dart';
+import 'package:opus_dart/opus_dart.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:record/record.dart';
+import 'pcm_frame_buffer.dart';
+import 'voice_diagnostics.dart';
 
-/// 音频工具类，用于处理Opus音频编解码和录制播放
 class AudioUtil {
-  static const String TAG = "AudioUtil";
-  static const int SAMPLE_RATE = 16000;
-  static const int CHANNELS = 1;
-  static const int FRAME_DURATION = 60; // 毫秒
-
-  static final AudioRecorder _audioRecorder = AudioRecorder();
-  static ja.AudioPlayer? _player;
-  static bool _isRecorderInitialized = false;
-  static bool _isPlayerInitialized = false;
+  static const int sampleRate = 16000;
+  static const int channels = 1;
+  static final _recorder = AudioRecorder();
+  static final _buffer = PcmFrameBuffer();
+  static final _frames = StreamController<Uint8List>.broadcast(sync: true);
+  static StreamSubscription<Uint8List>? _recording;
+  static FlutterPcmPlayer? _player;
   static bool _isRecording = false;
-  static bool _isPlaying = false;
-  static final StreamController<Uint8List> _audioStreamController =
-      StreamController<Uint8List>.broadcast();
-  static String? _tempFilePath;
-  static Timer? _audioProcessingTimer;
-
-  // Opus相关
+  static bool _muted = false;
+  static int _playEpoch = 0;
+  static Future<void> _playback = Future.value();
   static final _encoder = SimpleOpusEncoder(
-    sampleRate: SAMPLE_RATE,
-    channels: CHANNELS,
+    sampleRate: sampleRate,
+    channels: channels,
     application: Application.voip,
   );
   static final _decoder = SimpleOpusDecoder(
-    sampleRate: SAMPLE_RATE,
-    channels: CHANNELS,
+    sampleRate: sampleRate,
+    channels: channels,
   );
 
-  // FlutterPcmPlayer实例
-  static FlutterPcmPlayer? _pcmPlayer;
-
-  /// 获取音频流
-  static Stream<Uint8List> get audioStream => _audioStreamController.stream;
-
-  /// 初始化音频录制器
-  static Future<void> initRecorder() async {
-    if (_isRecorderInitialized) return;
-
-    print('$TAG: 开始初始化录音器');
-
-    // 更积极地请求所有可能需要的权限
-    if (Platform.isAndroid) {
-      print('$TAG: 请求Android所需的所有权限');
-      Map<Permission, PermissionStatus> statuses =
-          await [
-            Permission.microphone,
-            Permission.storage,
-            Permission.manageExternalStorage,
-            Permission.bluetooth,
-            Permission.bluetoothConnect,
-            Permission.bluetoothScan,
-          ].request();
-
-      print('$TAG: 权限状态:');
-      statuses.forEach((permission, status) {
-        print('$TAG: $permission: $status');
-      });
-
-      if (statuses[Permission.microphone] != PermissionStatus.granted) {
-        print('$TAG: 麦克风权限被拒绝');
-        throw Exception('需要麦克风权限');
-      }
-    } else {
-      // iOS/其他平台只请求麦克风权限
-      final status = await Permission.microphone.request();
-      if (status != PermissionStatus.granted) {
-        print('$TAG: 麦克风权限被拒绝');
-        throw Exception('需要麦克风权限');
-      }
-    }
-
-    // 检查是否可用
-    print('$TAG: 检查PCM16编码是否支持');
-    final isAvailable = await _audioRecorder.isEncoderSupported(
-      AudioEncoder.pcm16bits,
-    );
-    print('$TAG: PCM16编码支持状态: $isAvailable');
-
-    // 设置音频模式 - 参考Android原生实现
-    print('$TAG: 配置音频会话');
-    final session = await AudioSession.instance;
-
-    // 使用与原生Android实现更接近的配置
-    if (Platform.isAndroid) {
-      await session.configure(
-        const AudioSessionConfiguration(
-          avAudioSessionCategory: AVAudioSessionCategory.playAndRecord,
-          avAudioSessionCategoryOptions:
-              AVAudioSessionCategoryOptions.allowBluetooth,
-          avAudioSessionMode: AVAudioSessionMode.voiceChat,
-          androidAudioAttributes: AndroidAudioAttributes(
-            contentType: AndroidAudioContentType.speech,
-            usage: AndroidAudioUsage.voiceCommunication,
-            flags: AndroidAudioFlags.audibilityEnforced,
-          ),
-          androidAudioFocusGainType:
-              AndroidAudioFocusGainType.gainTransientExclusive,
-          androidWillPauseWhenDucked: false,
-        ),
-      );
-    } else {
-      await session.configure(
-        const AudioSessionConfiguration(
-          avAudioSessionCategory: AVAudioSessionCategory.playAndRecord,
-          avAudioSessionCategoryOptions:
-              AVAudioSessionCategoryOptions.allowBluetooth,
-          avAudioSessionMode: AVAudioSessionMode.voiceChat,
-        ),
-      );
-      await session.setActive(true);
-    }
-
-    _isRecorderInitialized = true;
-    print('$TAG: 录音器初始化成功');
-  }
-
-  /// 初始化音频播放器
-  static Future<void> initPlayer() async {
-    // 确保任何旧播放器被释放
-    await stopPlaying();
-
-    try {
-      print('$TAG: 使用简单方式初始化PCM播放器');
-
-      // 创建新的播放器实例 - 完全按照官方示例的简单方式
-      _pcmPlayer = FlutterPcmPlayer();
-      await _pcmPlayer!.initialize();
-      await _pcmPlayer!.play();
-
-      _isPlayerInitialized = true;
-      print('$TAG: PCM播放器初始化成功');
-    } catch (e) {
-      print('$TAG: PCM播放器初始化失败: $e');
-      _isPlayerInitialized = false;
-    }
-  }
-
-  /// 播放Opus音频数据
-  static Future<void> playOpusData(Uint8List opusData) async {
-    try {
-      // 如果播放器未初始化，先初始化
-      if (!_isPlayerInitialized || _pcmPlayer == null) {
-        await initPlayer();
-      }
-
-      // 解码Opus数据
-      final Int16List pcmData = _decoder.decode(input: opusData);
-
-      // 准备PCM数据（按照示例直接方式）
-      final Uint8List pcmBytes = Uint8List(pcmData.length * 2);
-      ByteData bytes = ByteData.view(pcmBytes.buffer);
-
-      // 使用小端字节序
-      for (int i = 0; i < pcmData.length; i++) {
-        bytes.setInt16(i * 2, pcmData[i], Endian.little);
-      }
-
-      // 直接发送到播放器
-      if (_pcmPlayer != null) {
-        await _pcmPlayer!.feed(pcmBytes);
-      }
-    } catch (e) {
-      print('$TAG: 播放失败: $e');
-
-      // 简单重置并重新初始化
-      await stopPlaying();
-      await initPlayer();
-    }
-  }
-
-  /// 停止播放
-  static Future<void> stopPlaying() async {
-    if (_pcmPlayer != null) {
-      try {
-        await _pcmPlayer!.stop();
-        print('$TAG: 播放器已停止');
-      } catch (e) {
-        print('$TAG: 停止播放失败: $e');
-      }
-      _pcmPlayer = null;
-      _isPlayerInitialized = false;
-    }
-  }
-
-  /// 释放资源
-  static Future<void> dispose() async {
-    _audioStreamController.close();
-    print('$TAG: 资源已释放');
-  }
-
-  /// 开始录音
-  static Future<void> startRecording() async {
-    if (!_isRecorderInitialized) {
-      await initRecorder();
-    }
-
-    if (_isRecording) return;
-
-    try {
-      print('$TAG: 尝试启动录音');
-
-      // 确保麦克风权限已获取 - 使用不同方式检查权限
-      final status = await Permission.microphone.status;
-      print('$TAG: 麦克风权限状态: $status');
-
-      if (status != PermissionStatus.granted) {
-        final result = await Permission.microphone.request();
-        print('$TAG: 请求麦克风权限结果: $result');
-        if (result != PermissionStatus.granted) {
-          print('$TAG: 麦克风权限被拒绝');
-          return;
-        }
-      }
-
-      // 尝试直接使用音频流
-      try {
-        print('$TAG: 尝试启动流式录音');
-        final stream = await _audioRecorder.startStream(
-          const RecordConfig(
-            encoder: AudioEncoder.pcm16bits,
-            sampleRate: SAMPLE_RATE,
-            numChannels: CHANNELS,
-          ),
-        );
-
-        _isRecording = true;
-        print('$TAG: 流式录音启动成功');
-
-        // 直接从流中处理数据
-        stream.listen(
-          (data) async {
-            if (data.isNotEmpty && data.length % 2 == 0) {
-              final opusData = await encodeToOpus(data);
-              if (opusData != null) {
-                _audioStreamController.add(opusData);
-              }
-            }
-          },
-          onError: (error) {
-            print('$TAG: 音频流错误: $error');
-            _isRecording = false;
-          },
-          onDone: () {
-            print('$TAG: 音频流结束');
-            _isRecording = false;
-          },
-        );
-      } catch (e) {
-        print('$TAG: 流式录音失败: $e');
-        _isRecording = false;
-        rethrow;
-      }
-    } catch (e, stackTrace) {
-      print('$TAG: 启动录音失败: $e');
-      print(stackTrace);
-      _isRecording = false;
-    }
-  }
-
-  /// 停止录音
-  static Future<String?> stopRecording() async {
-    if (!_isRecorderInitialized || !_isRecording) return null;
-
-    // 取消定时器
-    _audioProcessingTimer?.cancel();
-
-    // 停止录音
-    try {
-      final path = await _audioRecorder.stop();
-      _isRecording = false;
-      print('$TAG: 停止录音: $path');
-      return path;
-    } catch (e) {
-      print('$TAG: 停止录音失败: $e');
-      _isRecording = false;
-      return null;
-    }
-  }
-
-  /// 将PCM数据编码为Opus格式
-  static Future<Uint8List?> encodeToOpus(Uint8List pcmData) async {
-    try {
-      // 删除频繁日志
-      // 转换PCM数据为Int16List (小端字节序，与Android一致)
-      final Int16List pcmInt16 = Int16List.fromList(
-        List.generate(
-          pcmData.length ~/ 2,
-          (i) => (pcmData[i * 2]) | (pcmData[i * 2 + 1] << 8),
-        ),
-      );
-
-      // 确保数据长度符合Opus要求（必须是2.5ms、5ms、10ms、20ms、40ms或60ms的采样数）
-      final int samplesPerFrame = (SAMPLE_RATE * FRAME_DURATION) ~/ 1000;
-
-      Uint8List encoded;
-
-      // 处理过短的数据
-      if (pcmInt16.length < samplesPerFrame) {
-        // 对于过短的数据，可以通过添加静音来填充到所需长度
-        final Int16List paddedData = Int16List(samplesPerFrame);
-        for (int i = 0; i < pcmInt16.length; i++) {
-          paddedData[i] = pcmInt16[i];
-        }
-
-        // 编码填充后的数据
-        encoded = Uint8List.fromList(_encoder.encode(input: paddedData));
-      } else {
-        // 对于足够长的数据，裁剪到精确的帧长度
-        encoded = Uint8List.fromList(
-          _encoder.encode(input: pcmInt16.sublist(0, samplesPerFrame)),
-        );
-      }
-
-      return encoded;
-    } catch (e, stackTrace) {
-      print('$TAG: Opus编码失败: $e');
-      print(stackTrace);
-      return null;
-    }
-  }
-
-  /// 检查是否正在录音
+  static Stream<Uint8List> get audioStream => _frames.stream;
   static bool get isRecording => _isRecording;
 
-  /// 检查是否正在播放
-  static bool get isPlaying => _isPlaying;
+  static Future<void> initRecorder({VoiceDiagnostics? diagnostics}) async {
+    diagnostics?.count(VoiceMetric.micPermissionCheck);
+    final bool granted;
+    try {
+      granted = (await Permission.microphone.request()).isGranted;
+    } catch (_) {
+      diagnostics?.count(VoiceMetric.micPermissionError);
+      rethrow;
+    }
+    diagnostics?.count(
+      granted ? VoiceMetric.micAllowed : VoiceMetric.micDenied,
+    );
+    if (!granted) {
+      throw StateError('Cần cấp quyền dùng mic.');
+    }
+    if (!await _recorder.isEncoderSupported(AudioEncoder.pcm16bits)) {
+      diagnostics?.count(VoiceMetric.pcmUnsupported);
+      throw StateError('Thiết bị này không hỗ trợ ghi âm PCM.');
+    }
+    final session = await AudioSession.instance;
+    await session.configure(
+      const AudioSessionConfiguration(
+        avAudioSessionCategory: AVAudioSessionCategory.playAndRecord,
+        avAudioSessionCategoryOptions:
+            AVAudioSessionCategoryOptions.allowBluetooth,
+        avAudioSessionMode: AVAudioSessionMode.voiceChat,
+        androidAudioAttributes: AndroidAudioAttributes(
+          contentType: AndroidAudioContentType.speech,
+          usage: AndroidAudioUsage.voiceCommunication,
+        ),
+      ),
+    );
+    if (!await session.setActive(true)) {
+      diagnostics?.count(VoiceMetric.audioFocusDenied);
+      throw StateError('Phiên âm thanh hiện không khả dụng.');
+    }
+  }
+
+  static Future<void> initPlayer({VoiceDiagnostics? diagnostics}) async {
+    if (_player != null) return;
+    final player = FlutterPcmPlayer();
+    try {
+      await player.initialize();
+      await player.play();
+      _player = player;
+      diagnostics?.count(VoiceMetric.playerInitOk);
+    } catch (_) {
+      diagnostics?.count(VoiceMetric.playerInitError);
+      rethrow;
+    }
+  }
+
+  static void setMuted(bool muted) {
+    _muted = muted;
+    _buffer.finish(flush: false);
+  }
+
+  static Future<void> startRecording({VoiceDiagnostics? diagnostics}) async {
+    if (_isRecording) {
+      diagnostics?.count(VoiceMetric.recorderAlreadyRunning);
+      return;
+    }
+    await initRecorder(diagnostics: diagnostics);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+      diagnostics?.count(VoiceMetric.foregroundRequired);
+      throw StateError('Mở ứng dụng để ghi âm.');
+    }
+    _buffer.finish(flush: false);
+    final stream = await _recorder.startStream(
+      const RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: sampleRate,
+        numChannels: channels,
+      ),
+    );
+    _isRecording = true;
+    _recording = stream.listen(
+      (data) {
+        if (!_isRecording) return;
+        diagnostics?.count(VoiceMetric.pcmChunks);
+        diagnostics?.count(VoiceMetric.pcmBytes, data.length);
+        if (_muted) {
+          diagnostics?.count(VoiceMetric.pcmMutedChunks);
+          return;
+        }
+        try {
+          for (final frame in _buffer.add(data)) {
+            _emitFrame(frame, diagnostics);
+          }
+        } catch (_) {
+          diagnostics?.count(VoiceMetric.encodeErrors);
+          _frames.addError(StateError('Mã hóa âm thanh thất bại.'));
+        }
+      },
+      onError: (Object _) {
+        if (_isRecording) {
+          diagnostics?.count(VoiceMetric.recorderStreamError);
+          _frames.addError(StateError('Luồng ghi âm bị lỗi.'));
+        }
+      },
+      onDone: () {
+        if (_isRecording) {
+          diagnostics?.count(VoiceMetric.recorderStreamEnded);
+          _frames.addError(StateError('Luồng ghi âm đã kết thúc.'));
+        }
+      },
+    );
+  }
+
+  static void _emitFrame(Uint8List bytes, VoiceDiagnostics? diagnostics) {
+    final data = ByteData.sublistView(bytes);
+    final pcm = Int16List(bytes.length ~/ 2);
+    var checkSignal =
+        diagnostics != null && diagnostics.active && !diagnostics.hasPcmSignal;
+    for (var i = 0; i < pcm.length; i++) {
+      final sample = data.getInt16(i * 2, Endian.little);
+      pcm[i] = sample;
+      if (checkSignal && sample.abs() >= 128) {
+        // One coarse non-silence bit for the attempt. No amplitude, samples,
+        // audio timings or audio bytes exposed to the diagnostics.
+        diagnostics?.count(VoiceMetric.pcmSignalSeen);
+        checkSignal = false;
+      }
+    }
+    final encoded = _encoder.encode(input: pcm);
+    diagnostics?.count(VoiceMetric.encodedFrames);
+    _frames.add(Uint8List.fromList(encoded));
+  }
+
+  static Future<void> stopRecording({
+    bool flush = false,
+    VoiceDiagnostics? diagnostics,
+  }) async {
+    if (!_isRecording) return;
+    if (!flush) _isRecording = false;
+    try {
+      await _recorder.stop();
+      final tail = _buffer.finish(flush: flush);
+      if (tail != null) {
+        try {
+          _emitFrame(tail, diagnostics);
+        } catch (_) {
+          diagnostics?.count(VoiceMetric.encodeErrors);
+          rethrow;
+        }
+      }
+    } finally {
+      _isRecording = false;
+      _buffer.finish(flush: false);
+      await _recording?.cancel();
+      _recording = null;
+    }
+  }
+
+  static Future<void> playOpusData(
+    Uint8List opusData, {
+    VoiceDiagnostics? diagnostics,
+  }) {
+    final epoch = _playEpoch;
+    final play = _playback.then((_) async {
+      if (epoch != _playEpoch) {
+        diagnostics?.count(VoiceMetric.playbackDiscarded);
+        return;
+      }
+      await initPlayer(diagnostics: diagnostics);
+      if (epoch != _playEpoch) {
+        diagnostics?.count(VoiceMetric.playbackDiscarded);
+        return;
+      }
+      final Int16List pcm;
+      try {
+        pcm = _decoder.decode(input: opusData);
+        diagnostics?.count(VoiceMetric.decodedFrames);
+      } catch (_) {
+        diagnostics?.count(VoiceMetric.decodeErrors);
+        rethrow;
+      }
+      final bytes = Uint8List(pcm.length * 2);
+      final data = ByteData.sublistView(bytes);
+      for (var i = 0; i < pcm.length; i++) {
+        data.setInt16(i * 2, pcm[i], Endian.little);
+      }
+      final player = _player;
+      if (player == null) {
+        diagnostics?.count(VoiceMetric.playbackDiscarded);
+        return;
+      }
+      try {
+        await player.feed(bytes);
+        // Plugin channel accepted it; native queue/speaker output is unproven.
+        diagnostics?.count(VoiceMetric.playerFeedOk);
+        diagnostics?.count(VoiceMetric.playerPcmBytes, bytes.length);
+      } catch (_) {
+        diagnostics?.count(VoiceMetric.playerFeedError);
+        rethrow;
+      }
+    });
+    _playback = play.catchError((Object _) {});
+    return play;
+  }
+
+  /// Wait for the native playback cursor, not the Dart feed futures alone.
+  /// A stalled or unsupported player fails closed; the call can be interrupted.
+  static Future<bool> waitForPlaybackDrain() async {
+    final epoch = _playEpoch;
+    const limit = Duration(seconds: 4);
+    const interval = Duration(milliseconds: 40);
+    const acousticTail = Duration(milliseconds: 120);
+    final elapsed = Stopwatch()..start();
+    try {
+      await _playback.timeout(limit);
+      while (_playEpoch == epoch && elapsed.elapsed < limit) {
+        final player = _player;
+        if (player == null) return true;
+        final pending = await player.pendingPcmFrames().timeout(
+          limit - elapsed.elapsed,
+        );
+        if (pending < 0) return false;
+        if (pending == 0) {
+          if (elapsed.elapsed + acousticTail >= limit) return false;
+          await Future<void>.delayed(acousticTail);
+          if (_playEpoch != epoch) return false;
+          final afterTail = await player.pendingPcmFrames().timeout(
+            limit - elapsed.elapsed,
+          );
+          if (afterTail <= 0) return afterTail == 0;
+        } else {
+          await Future<void>.delayed(interval);
+        }
+      }
+    } catch (_) {
+      // Method errors/timeout are not evidence the speaker is clear.
+    }
+    return false;
+  }
+
+  static Future<void> stopPlaying() async {
+    ++_playEpoch;
+    await _playback;
+    final player = _player;
+    _player = null;
+    await player?.release();
+  }
 }

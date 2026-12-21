@@ -18,7 +18,6 @@ class DeviceUtil {
 
     // 如果已有设备ID，直接返回
     if (deviceId != null && deviceId.isNotEmpty) {
-      print('$TAG: 从缓存获取设备ID: $deviceId');
       return deviceId;
     }
 
@@ -39,10 +38,7 @@ class DeviceUtil {
     // 如果无法获取设备信息，生成一个随机UUID
     if (deviceId == null || deviceId.isEmpty) {
       deviceId = const Uuid().v4();
-      print('$TAG: 生成随机设备ID: $deviceId');
-    } else {
-      print('$TAG: 从设备获取名称: $deviceId');
-    }
+    } else {}
 
     // 保存设备ID到缓存
     await prefs.setString(DEVICE_ID_KEY, deviceId);

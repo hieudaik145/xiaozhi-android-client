@@ -1,9 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:timeago/timeago.dart' as timeago;
 import 'package:ai_assistant/models/conversation.dart';
-import 'package:ai_assistant/models/xiaozhi_config.dart';
-import 'package:ai_assistant/models/dify_config.dart';
 import 'package:ai_assistant/providers/config_provider.dart';
 
 class ConversationTile extends StatelessWidget {
@@ -51,24 +48,23 @@ class ConversationTile extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      Text(
+                        conversation.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                          color: Colors.black,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Expanded(
-                            child: Row(
-                              children: [
-                                Text(
-                                  conversation.title,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16,
-                                    color: Colors.black,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                _buildTypeTag(context),
-                              ],
-                            ),
-                          ),
+                          _buildTypeTag(context),
                           Text(
                             _formatTime(conversation.lastMessageTime),
                             style: TextStyle(
@@ -108,55 +104,35 @@ class ConversationTile extends StatelessWidget {
   }
 
   Widget _buildTypeTag(BuildContext context) {
-    final bool isDify = conversation.type == ConversationType.dify;
-    String label = isDify ? '文本' : '语音';
-
-    // 如果有配置ID且不为空，则显示配置名称
-    if (conversation.configId.isNotEmpty) {
-      final configProvider = Provider.of<ConfigProvider>(
-        context,
-        listen: false,
-      );
-
-      if (isDify) {
-        // 尝试查找匹配的Dify配置
-        final matchingConfig =
-            configProvider.difyConfigs
-                .where((config) => config.id == conversation.configId)
-                .firstOrNull;
-        if (matchingConfig != null) {
-          label = '${matchingConfig.name}';
-        }
-      } else {
-        // 尝试查找匹配的小智配置
-        final matchingConfig =
-            configProvider.xiaozhiConfigs
-                .where((config) => config.id == conversation.configId)
-                .firstOrNull;
-        if (matchingConfig != null) {
-          label = '${matchingConfig.name}';
-        }
-      }
-    }
-
+    final archived = conversation.isArchived;
+    final label =
+        archived
+            ? '${conversation.archiveProviderName} \u00b7 Ch\u1ec9 \u0111\u1ecdc'
+            : context
+                    .watch<ConfigProvider>()
+                    .xiaozhiConfigs
+                    .where((profile) => profile.id == conversation.configId)
+                    .firstOrNull
+                    ?.name ??
+                'Gi\u1ecdng n\u00f3i';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
-        color: isDify ? Colors.blue.shade50 : Colors.purple.shade50,
+        color: archived ? Colors.blue.shade50 : Colors.purple.shade50,
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
         label,
         style: TextStyle(
           fontSize: 12,
-          color: isDify ? Colors.blue.shade600 : Colors.purple.shade600,
+          color: archived ? Colors.blue.shade600 : Colors.purple.shade600,
         ),
       ),
     );
   }
 
   Widget _buildAvatar() {
-    if (conversation.type == ConversationType.dify) {
+    if (conversation.isArchived) {
       return CircleAvatar(
         radius: 24,
         backgroundColor: Colors.blue.shade400,
@@ -180,9 +156,9 @@ class ConversationTile extends StatelessWidget {
     final difference = now.difference(dateTime);
 
     if (difference.inDays > 0 && difference.inDays <= 1) {
-      return '昨天';
+      return 'Hôm qua';
     } else if (difference.inDays > 1 && difference.inDays <= 7) {
-      return '周${_getWeekday(dateTime.weekday)}';
+      return '${_getWeekday(dateTime.weekday)}';
     } else {
       // 当天显示时间
       final hour = dateTime.hour.toString().padLeft(2, '0');
@@ -194,19 +170,19 @@ class ConversationTile extends StatelessWidget {
   String _getWeekday(int weekday) {
     switch (weekday) {
       case 1:
-        return '一';
+        return 'Thứ Hai';
       case 2:
-        return '二';
+        return 'Thứ Ba';
       case 3:
-        return '三';
+        return 'Thứ Tư';
       case 4:
-        return '四';
+        return 'Thứ Năm';
       case 5:
-        return '五';
+        return 'Thứ Sáu';
       case 6:
-        return '六';
+        return 'Thứ Bảy';
       case 7:
-        return '日';
+        return 'Chủ nhật';
       default:
         return '';
     }

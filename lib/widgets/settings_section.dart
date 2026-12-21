@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 class SettingsSection extends StatelessWidget {
   final String title;
   final List<Widget> children;
-  
+
   const SettingsSection({
     super.key,
     required this.title,
@@ -31,12 +31,9 @@ class SettingsSection extends StatelessWidget {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
-          child: Column(
-            children: children,
-          ),
+          child: Column(children: children),
         ),
       ],
     );
   }
 }
-

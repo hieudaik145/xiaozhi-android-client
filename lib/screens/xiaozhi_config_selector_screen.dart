@@ -1,70 +1,134 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:ai_assistant/providers/config_provider.dart';
-import 'package:ai_assistant/providers/conversation_provider.dart';
 import 'package:ai_assistant/models/conversation.dart';
 import 'package:ai_assistant/models/xiaozhi_config.dart';
+import 'package:ai_assistant/providers/config_provider.dart';
+import 'package:ai_assistant/providers/conversation_provider.dart';
 import 'package:ai_assistant/screens/chat_screen.dart';
+import 'package:ai_assistant/screens/settings_screen.dart';
+import 'package:ai_assistant/screens/xiaozhi_ota_screen.dart';
 
-class XiaozhiConfigSelectorScreen extends StatelessWidget {
+class XiaozhiConfigSelectorScreen extends StatefulWidget {
   const XiaozhiConfigSelectorScreen({super.key});
 
   @override
+  State<XiaozhiConfigSelectorScreen> createState() =>
+      _XiaozhiConfigSelectorScreenState();
+}
+
+class _XiaozhiConfigSelectorScreenState
+    extends State<XiaozhiConfigSelectorScreen> {
+  bool _creating = false;
+
+  @override
   Widget build(BuildContext context) {
-    final xiaozhiConfigs = Provider.of<ConfigProvider>(context).xiaozhiConfigs;
-    
+    final profiles = context.watch<ConfigProvider>();
+    final configs = profiles.xiaozhiConfigs;
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('选择小智服务'),
-      ),
-      body: ListView.builder(
-        padding: const EdgeInsets.all(16),
-        itemCount: xiaozhiConfigs.length,
-        itemBuilder: (context, index) {
-          final config = xiaozhiConfigs[index];
-          return Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              title: Text(
-                config.name,
-                style: const TextStyle(fontWeight: FontWeight.bold),
+      appBar: AppBar(title: const Text('Chọn hồ sơ Xiaozhi')),
+      body:
+          !profiles.isLoaded
+              ? const Center(child: CircularProgressIndicator())
+              : profiles.loadFailed
+              ? const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'Không mở được kho hồ sơ an toàn. Mở khóa thiết bị rồi thử lại.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              )
+              : configs.isEmpty
+              ? _buildSetup(context)
+              : ListView.builder(
+                padding: const EdgeInsets.all(16),
+                itemCount: configs.length,
+                itemBuilder: (context, index) {
+                  final config = configs[index];
+                  return Card(
+                    key: ValueKey('xiaozhi-profile-${config.id}'),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    child: ListTile(
+                      leading: const Icon(Icons.mic_none),
+                      title: Text(config.name),
+                      subtitle: Text(
+                        config.otaEndpoint != null
+                            ? 'Đã kích hoạt qua OTA'
+                            : 'WebSocket thủ công',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap:
+                          _creating ? null : () => _createConversation(config),
+                    ),
+                  );
+                },
               ),
-              subtitle: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('WebSocket: ${config.websocketUrl}'),
-                  Text('MAC: ${config.macAddress}'),
-                ],
-              ),
-              trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-              onTap: () => _createXiaozhiConversation(context, config),
-            ),
-          );
-        },
-      ),
     );
   }
-  
-  void _createXiaozhiConversation(BuildContext context, XiaozhiConfig config) async {
-    final conversation = await Provider.of<ConversationProvider>(context, listen: false)
-        .createConversation(
-          title: '与 ${config.name} 的对话',
-          type: ConversationType.xiaozhi,
-          configId: config.id,
-        );
-    
-    if (context.mounted) {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (context) => ChatScreen(conversation: conversation),
+
+  Widget _buildSetup(BuildContext context) => ListView(
+    padding: const EdgeInsets.all(24),
+    children: [
+      Text(
+        'Chưa có hồ sơ Xiaozhi',
+        style: Theme.of(context).textTheme.headlineSmall,
+      ),
+      const SizedBox(height: 8),
+      const Text(
+        'Kích hoạt qua OTA để kết nối Xiaozhi. Nếu đã có địa chỉ '
+        'WebSocket, bạn có thể thêm hồ sơ thủ công trong Cài đặt.',
+      ),
+      const SizedBox(height: 20),
+      FilledButton.icon(
+        onPressed:
+            () => Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(builder: (_) => const XiaozhiOtaScreen()),
+            ),
+        icon: const Icon(Icons.link),
+        label: const Text('Kích hoạt qua OTA'),
+      ),
+      const SizedBox(height: 8),
+      OutlinedButton(
+        onPressed:
+            () => Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                builder: (_) => const SettingsScreen(openXiaozhi: true),
+              ),
+            ),
+        child: const Text('Cài đặt WebSocket thủ công'),
+      ),
+    ],
+  );
+
+  Future<void> _createConversation(XiaozhiConfig config) async {
+    if (_creating) return;
+    final profiles = context.read<ConfigProvider>();
+    if (!profiles.xiaozhiConfigs.any((profile) => profile.id == config.id)) {
+      return;
+    }
+    setState(() => _creating = true);
+    try {
+      final conversation = await context
+          .read<ConversationProvider>()
+          .createConversation(
+            title: 'Trò chuyện với ${config.name}',
+            type: ConversationType.xiaozhi,
+            configId: config.id,
+          );
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement<void, void>(
+        MaterialPageRoute<void>(
+          builder: (_) => ChatScreen(conversation: conversation),
         ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _creating = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Không thể tạo cuộc trò chuyện.')),
       );
     }
   }
 }
-

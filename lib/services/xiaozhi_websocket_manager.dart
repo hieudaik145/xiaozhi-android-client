@@ -1,304 +1,368 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
-import 'package:web_socket_channel/status.dart' as status;
-// 尝试导入io.dart，但在web平台会抛出异常
-import 'package:web_socket_channel/io.dart'
-    if (dart.library.html) 'package:web_socket_channel/html.dart';
 
-/// 小智WebSocket事件类型
-enum XiaozhiEventType { connected, disconnected, message, error, binaryMessage }
-
-/// 小智WebSocket事件
-class XiaozhiEvent {
-  final XiaozhiEventType type;
-  final dynamic data;
-
-  XiaozhiEvent({required this.type, this.data});
+enum XiaozhiConnectionState {
+  disconnected,
+  connecting,
+  awaitingHello,
+  ready,
+  failed,
 }
 
-/// 小智WebSocket监听器接口
-typedef XiaozhiWebSocketListener = void Function(XiaozhiEvent event);
+enum XiaozhiConnectionFailure {
+  invalidEndpoint,
+  unauthorized,
+  timedOut,
+  unavailable,
+  cancelled,
+  protocol,
+}
 
-/// 小智WebSocket管理器
+class XiaozhiConnectionException implements Exception {
+  const XiaozhiConnectionException(this.failure);
+  final XiaozhiConnectionFailure failure;
+
+  @override
+  String toString() => switch (failure) {
+    XiaozhiConnectionFailure.invalidEndpoint =>
+      'Địa chỉ Xiaozhi không hợp lệ. Dùng WSS khi có thông tin xác thực.',
+    XiaozhiConnectionFailure.unauthorized =>
+      'Xiaozhi từ chối thiết bị hoặc token này.',
+    XiaozhiConnectionFailure.timedOut =>
+      'Xiaozhi chưa mở phiên trong thời gian chờ.',
+    XiaozhiConnectionFailure.unavailable => 'Xiaozhi hiện không khả dụng.',
+    XiaozhiConnectionFailure.cancelled => 'Đã hủy kết nối Xiaozhi.',
+    XiaozhiConnectionFailure.protocol =>
+      'Phản hồi phiên Xiaozhi không tương thích.',
+  };
+}
+
+typedef XiaozhiSocketOpener =
+    Future<WebSocketChannel> Function(
+      Uri endpoint,
+      Map<String, String> headers,
+    );
+
+/// Keep Dart's native handshake and TLS validation, but do not forward
+/// credentials to redirected URLs, even on the same host.
+class _NoRedirectWebSocketClient implements HttpClient {
+  final _delegate =
+      HttpClient()..connectionTimeout = const Duration(seconds: 8);
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async =>
+      (await _delegate.openUrl(method, url))..followRedirects = false;
+
+  @override
+  void close({bool force = false}) => _delegate.close(force: force);
+
+  // WebSocket.connect uses only openUrl on the supplied client.
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class XiaozhiWebSocketManager {
-  static const String TAG = "XiaozhiWebSocket";
-  static const int RECONNECT_DELAY = 3000; // 3秒后重连
+  XiaozhiWebSocketManager({
+    required this.deviceId,
+    this.clientId,
+    required this.onState,
+    required this.onMessage,
+    XiaozhiSocketOpener? openSocket,
+    this.timeout = const Duration(seconds: 10),
+    this.retryDelays = const [
+      Duration(seconds: 1),
+      Duration(seconds: 2),
+      Duration(seconds: 5),
+    ],
+  }) : _openSocket = openSocket ?? _openNative;
 
+  final String deviceId;
+  final String? clientId;
+  final void Function(XiaozhiConnectionState, XiaozhiConnectionException?)
+  onState;
+  final void Function(Object?) onMessage;
+  final Duration timeout;
+  final List<Duration> retryDelays;
+  final XiaozhiSocketOpener _openSocket;
   WebSocketChannel? _channel;
-  String? _serverUrl;
-  String? _deviceId;
-  String? _token;
-  bool _enableToken;
+  StreamSubscription<dynamic>? _sub;
+  Completer<String>? _hello;
+  Completer<void>? _connection;
+  Timer? _retry;
+  int _generation = 0;
+  int _retries = 0;
+  String? sessionId;
+  XiaozhiConnectionState state = XiaozhiConnectionState.disconnected;
 
-  final List<XiaozhiWebSocketListener> _listeners = [];
-  bool _isReconnecting = false;
-  Timer? _reconnectTimer;
-  StreamSubscription? _streamSubscription;
-
-  /// 构造函数
-  XiaozhiWebSocketManager({required String deviceId, bool enableToken = false})
-    : _deviceId = deviceId,
-      _enableToken = enableToken;
-
-  /// 添加事件监听器
-  void addListener(XiaozhiWebSocketListener listener) {
-    if (!_listeners.contains(listener)) {
-      _listeners.add(listener);
-    }
-  }
-
-  /// 移除事件监听器
-  void removeListener(XiaozhiWebSocketListener listener) {
-    _listeners.remove(listener);
-  }
-
-  /// 分发事件到所有监听器
-  void _dispatchEvent(XiaozhiEvent event) {
-    for (var listener in _listeners) {
-      listener(event);
-    }
-  }
-
-  /// 连接到WebSocket服务器
-  Future<void> connect(String url, String token) async {
-    if (url.isEmpty) {
-      _dispatchEvent(
-        XiaozhiEvent(type: XiaozhiEventType.error, data: "WebSocket地址不能为空"),
-      );
-      return;
-    }
-
-    // 保存连接参数
-    _serverUrl = url;
-    _token = token;
-
-    // 如果已连接，先断开
-    if (_channel != null) {
-      await disconnect();
-    }
-
+  static Future<WebSocketChannel> _openNative(
+    Uri endpoint,
+    Map<String, String> headers,
+  ) async {
+    final client = _NoRedirectWebSocketClient();
     try {
-      // 创建WebSocket连接
-      Uri uri = Uri.parse(url);
-
-      print('$TAG: 正在连接 $url');
-      print('$TAG: 设备ID: $_deviceId');
-      print('$TAG: Token启用: $_enableToken');
-
-      if (_enableToken) {
-        print('$TAG: 使用Token: $token');
-      }
-
-      // 尝试使用headers (这在非Web平台上有效)
-      try {
-        // 创建headers
-        Map<String, dynamic> headers = {
-          'device-id': _deviceId ?? '',
-          'client-id': _deviceId ?? '',
-          'protocol-version': '1',
-        };
-
-        // 添加Authorization头，参考Java实现
-        if (_enableToken && token.isNotEmpty) {
-          headers['Authorization'] = 'Bearer $token';
-          print('$TAG: 添加Authorization头: Bearer $token');
-        } else {
-          headers['Authorization'] = 'Bearer test-token';
-          print('$TAG: 添加默认Authorization头: Bearer test-token');
-        }
-
-        // 使用IOWebSocketChannel并传递headers
-        _channel = IOWebSocketChannel.connect(uri, headers: headers);
-
-        print('$TAG: 使用headers方式连接WebSocket成功');
-      } catch (e) {
-        // 如果不支持IOWebSocketChannel（web平台），则回退到使用基本连接
-        print('$TAG: 不支持使用headers方式，回退到基本连接: $e');
-
-        // 创建基本连接
-        _channel = WebSocketChannel.connect(uri);
-
-        // 在连接成功后作为第一条消息发送认证信息
-        Timer(Duration(milliseconds: 100), () {
-          if (_channel != null && isConnected) {
-            // 发送认证信息作为第一条消息
-            String authMessage =
-                'Authorization: Bearer ${_enableToken && token.isNotEmpty ? token : "test-token"}';
-            _channel!.sink.add(authMessage);
-            print('$TAG: 发送认证消息: $authMessage');
-
-            // 发送设备ID信息
-            String deviceIdMessage = 'Device-ID: $_deviceId';
-            _channel!.sink.add(deviceIdMessage);
-            print('$TAG: 发送设备ID消息: $deviceIdMessage');
-          }
-        });
-      }
-
-      // 监听WebSocket事件
-      _streamSubscription = _channel!.stream.listen(
-        _onMessage,
-        onDone: _onDisconnected,
-        onError: _onError,
-        cancelOnError: false,
+      final socket = await WebSocket.connect(
+        endpoint.toString(),
+        headers: headers,
+        customClient: client,
       );
+      return IOWebSocketChannel(socket);
+    } finally {
+      client.close();
+    }
+  }
 
-      // 连接成功后发送Hello消息
-      _dispatchEvent(
-        XiaozhiEvent(type: XiaozhiEventType.connected, data: null),
-      );
+  bool get isReady =>
+      state == XiaozhiConnectionState.ready && sessionId != null;
 
-      // 在发送认证信息之后发送Hello消息
-      Timer(Duration(milliseconds: 200), () {
-        _sendHelloMessage();
-      });
+  void _set(XiaozhiConnectionState next, [XiaozhiConnectionException? error]) {
+    state = next;
+    onState(next, error);
+  }
 
-      print('$TAG: 已连接到 $uri');
-    } catch (e) {
-      print('$TAG: 连接失败: $e');
-      _dispatchEvent(
-        XiaozhiEvent(type: XiaozhiEventType.error, data: "创建WebSocket失败: $e"),
+  static Uri endpointFor(String url, String token) {
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasFragment ||
+        uri.hasQuery ||
+        !(uri.scheme == 'wss' || (uri.scheme == 'ws' && token.isEmpty))) {
+      throw const XiaozhiConnectionException(
+        XiaozhiConnectionFailure.invalidEndpoint,
       );
     }
+    return uri;
   }
 
-  /// 断开WebSocket连接
-  Future<void> disconnect() async {
-    // 取消重连
-    _reconnectTimer?.cancel();
-    _isReconnecting = false;
-
-    // 取消订阅
-    await _streamSubscription?.cancel();
-    _streamSubscription = null;
-
-    // 关闭连接
-    if (_channel != null) {
-      await _channel!.sink.close(status.normalClosure);
-      _channel = null;
-      print('$TAG: 连接已断开');
-    }
+  Future<void> connect(String url, String token) {
+    if (isReady) return Future.value();
+    final pending = _connection;
+    if (pending != null) return pending.future;
+    _retry?.cancel();
+    return _begin(url, token);
   }
 
-  /// 发送Hello消息
-  void _sendHelloMessage() {
-    final hello = {
-      "type": "hello",
-      "version": 1,
-      "transport": "websocket",
-      "audio_params": {
-        "format": "opus",
-        "sample_rate": 16000,
-        "channels": 1,
-        "frame_duration": 60,
-      },
-    };
-
-    sendMessage(jsonEncode(hello));
+  Future<void> _begin(String url, String token) {
+    final ready = Completer<void>();
+    _connection = ready;
+    final epoch = ++_generation;
+    unawaited(_attempt(url, token, epoch, ready));
+    return ready.future;
   }
 
-  /// 发送文本消息
-  void sendMessage(String message) {
-    if (_channel != null && isConnected) {
-      _channel!.sink.add(message);
-    } else {
-      print('$TAG: 发送失败，连接未建立');
-    }
-  }
-
-  /// 发送二进制数据
-  void sendBinaryMessage(List<int> data) {
-    if (_channel != null && isConnected) {
-      // 调试：打印前20个字节的十六进制表示
-      if (data.length > 0) {
-        String hexData = '';
-        for (int i = 0; i < data.length && i < 20; i++) {
-          hexData += '${data[i].toRadixString(16).padLeft(2, '0')} ';
-        }
-      }
-
-      try {
-        _channel!.sink.add(data);
-      } catch (e) {
-        print('$TAG: 二进制数据发送失败: $e');
-      }
-    } else {
-      print('$TAG: 发送失败，连接未建立');
-    }
-  }
-
-  /// 发送文本请求
-  void sendTextRequest(String text) {
-    if (!isConnected) {
-      print('$TAG: 发送失败，连接未建立');
-      return;
-    }
-
+  Future<void> _attempt(
+    String url,
+    String token,
+    int epoch,
+    Completer<void> ready,
+  ) async {
     try {
-      // 构造消息格式，与Java实现保持一致
-      final jsonMessage = {
-        "type": "listen",
-        "state": "detect",
-        "text": text,
-        "source": "text",
+      final uri = endpointFor(url, token);
+      _set(XiaozhiConnectionState.connecting);
+      final socket = await _openSocket(uri, {
+            'device-id': deviceId,
+            'client-id': clientId ?? deviceId,
+            'protocol-version': '1',
+            if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+          })
+          .then((socket) {
+            // A dial may complete after user cancellation/timeout. It cannot
+            // install listeners or emit frames for the replacement profile.
+            if (epoch != _generation) {
+              unawaited(_closeSocket(socket));
+              throw const XiaozhiConnectionException(
+                XiaozhiConnectionFailure.cancelled,
+              );
+            }
+            return socket;
+          })
+          .timeout(timeout);
+      if (epoch != _generation) {
+        await _closeSocket(socket);
+        return;
+      }
+      _channel = socket;
+      final hello = Completer<String>();
+      _hello = hello;
+      final verified = hello.future.timeout(timeout);
+      _set(XiaozhiConnectionState.awaitingHello);
+      _sub = socket.stream.listen(
+        (packet) => _receive(epoch, packet),
+        onError: (Object _) => _lost(epoch, url, token),
+        onDone: () => _lost(epoch, url, token),
+      );
+      try {
+        socket.sink.add(
+          jsonEncode({
+            'type': 'hello',
+            'version': 1,
+            'transport': 'websocket',
+            'audio_params': {
+              'format': 'opus',
+              'sample_rate': 16000,
+              'channels': 1,
+              'frame_duration': 60,
+            },
+          }),
+        );
+      } catch (_) {
+        _rejectHello(XiaozhiConnectionFailure.unavailable);
+      }
+      final id = await verified;
+      if (epoch != _generation) return;
+      _hello = null;
+      sessionId = id;
+      _retries = 0;
+      _set(XiaozhiConnectionState.ready);
+      if (!ready.isCompleted) ready.complete();
+    } catch (error) {
+      if (epoch != _generation) return;
+      ++_generation;
+      final kind = switch (error) {
+        XiaozhiConnectionException(:final failure) => failure,
+        WebSocketException(httpStatusCode: 401 || 403) =>
+          XiaozhiConnectionFailure.unauthorized,
+        TimeoutException() => XiaozhiConnectionFailure.timedOut,
+        _ => XiaozhiConnectionFailure.unavailable,
       };
-
-      print('$TAG: 发送文本请求: ${jsonEncode(jsonMessage)}');
-      sendMessage(jsonEncode(jsonMessage));
-    } catch (e) {
-      print('$TAG: 发送文本请求失败: $e');
+      await _teardown();
+      if (epoch + 1 != _generation) return;
+      final safeError = XiaozhiConnectionException(kind);
+      _set(XiaozhiConnectionState.failed, safeError);
+      if (!ready.isCompleted) ready.completeError(safeError);
+      if (kind == XiaozhiConnectionFailure.unavailable ||
+          kind == XiaozhiConnectionFailure.timedOut) {
+        _schedule(url, token);
+      }
+    } finally {
+      if (identical(_connection, ready)) _connection = null;
     }
   }
 
-  /// 处理收到的消息
-  void _onMessage(dynamic message) {
-    if (message is String) {
-      // 文本消息
-      print('$TAG: 收到消息: $message');
-      _dispatchEvent(
-        XiaozhiEvent(type: XiaozhiEventType.message, data: message),
+  void _receive(int epoch, Object? packet) {
+    if (epoch != _generation) return;
+    if (packet is String) {
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(packet);
+      } on FormatException {
+        return;
+      }
+      if (decoded is! Map<String, dynamic>) return;
+      if (state == XiaozhiConnectionState.awaitingHello) {
+        final id = decoded['session_id'];
+        if (decoded['type'] == 'hello' &&
+            id is String &&
+            id.isNotEmpty &&
+            (decoded['transport'] == null ||
+                decoded['transport'] == 'websocket')) {
+          final hello = _hello;
+          if (hello != null && !hello.isCompleted) hello.complete(id);
+        } else if (decoded['type'] == 'hello') {
+          _rejectHello(XiaozhiConnectionFailure.protocol);
+        }
+        return;
+      }
+      if (isReady &&
+          (decoded['session_id'] == null ||
+              decoded['session_id'] == sessionId)) {
+        onMessage(decoded);
+      }
+    } else if (isReady && packet is List<int>) {
+      onMessage(packet);
+    }
+  }
+
+  void _rejectHello(XiaozhiConnectionFailure kind) {
+    final hello = _hello;
+    if (hello != null && !hello.isCompleted) {
+      hello.completeError(XiaozhiConnectionException(kind));
+    }
+  }
+
+  void _lost(int epoch, String url, String token) {
+    if (epoch != _generation) return;
+    final unauthorized = const [1008, 4401, 4403].contains(_channel?.closeCode);
+    if (!isReady) {
+      _rejectHello(
+        unauthorized
+            ? XiaozhiConnectionFailure.unauthorized
+            : XiaozhiConnectionFailure.unavailable,
       );
-    } else if (message is List<int>) {
-      // 二进制消息
-      _dispatchEvent(
-        XiaozhiEvent(type: XiaozhiEventType.binaryMessage, data: message),
+      return;
+    }
+    ++_generation;
+    unawaited(_teardown());
+    final failure =
+        unauthorized
+            ? XiaozhiConnectionFailure.unauthorized
+            : XiaozhiConnectionFailure.unavailable;
+    _set(XiaozhiConnectionState.failed, XiaozhiConnectionException(failure));
+    if (!unauthorized) _schedule(url, token);
+  }
+
+  void _schedule(String url, String token) {
+    if (_retry?.isActive == true || _retries >= retryDelays.length) return;
+    final delay = retryDelays[_retries++];
+    _retry = Timer(delay, () {
+      _retry = null;
+      unawaited(_begin(url, token).catchError((Object _) {}));
+    });
+  }
+
+  void send(Object frame) {
+    final channel = _channel;
+    if (!isReady || channel == null) {
+      throw const XiaozhiConnectionException(
+        XiaozhiConnectionFailure.unavailable,
+      );
+    }
+    try {
+      channel.sink.add(frame);
+    } catch (_) {
+      throw const XiaozhiConnectionException(
+        XiaozhiConnectionFailure.unavailable,
       );
     }
   }
 
-  /// 处理断开连接事件
-  void _onDisconnected() {
-    print('$TAG: 连接已断开');
-    _dispatchEvent(
-      XiaozhiEvent(type: XiaozhiEventType.disconnected, data: null),
-    );
+  static Future<void> _closeSocket(WebSocketChannel socket) async {
+    try {
+      await socket.sink.close(1000).timeout(const Duration(seconds: 2));
+    } catch (_) {}
+  }
 
-    // 尝试自动重连
-    if (!_isReconnecting && _serverUrl != null && _token != null) {
-      _isReconnecting = true;
-      _reconnectTimer = Timer(
-        const Duration(milliseconds: RECONNECT_DELAY),
-        () {
-          _isReconnecting = false;
-          if (_serverUrl != null && _token != null) {
-            connect(_serverUrl!, _token!);
-          }
-        },
-      );
+  Future<void> _teardown() async {
+    final sub = _sub;
+    final socket = _channel;
+    _sub = null;
+    _channel = null;
+    _hello = null;
+    sessionId = null;
+    try {
+      await sub?.cancel();
+    } finally {
+      if (socket != null) await _closeSocket(socket);
     }
   }
 
-  /// 处理错误事件
-  void _onError(error) {
-    print('$TAG: 错误: $error');
-    _dispatchEvent(
-      XiaozhiEvent(type: XiaozhiEventType.error, data: error.toString()),
-    );
-  }
-
-  /// 判断是否已连接
-  bool get isConnected {
-    return _channel != null && _streamSubscription != null;
+  Future<void> disconnect() async {
+    ++_generation;
+    _retry?.cancel();
+    _retry = null;
+    _retries = 0;
+    _rejectHello(XiaozhiConnectionFailure.cancelled);
+    final pending = _connection;
+    _connection = null;
+    if (pending != null && !pending.isCompleted) {
+      pending.completeError(
+        const XiaozhiConnectionException(XiaozhiConnectionFailure.cancelled),
+      );
+    }
+    _set(XiaozhiConnectionState.disconnected);
+    await _teardown();
   }
 }

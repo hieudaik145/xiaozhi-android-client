@@ -1,0 +1,170 @@
+package com.example.flutter_pcm_player;
+
+ import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioTrack;
+import android.os.Handler;
+import android.os.HandlerThread;
+ import android.util.Log;
+
+enum PlayState {
+    stopped,
+    playing,
+    paused,
+}
+
+enum PCMType {
+    pcm8,
+    pcm16,
+    pcm32,
+}
+
+public class PcmPlayer {
+    private static final String TAG = "PcmPlayer";
+
+    private AudioTrack mAudioTrack;
+    private int mBufferSize = 0;
+    private int mBytesPerFrame = 0;
+    private final Handler mHandler;
+    private volatile Playback mPlayback;
+
+    // A queued runnable from an aborted player cannot write to the next track.
+    private static final class Playback {
+        final AudioTrack track;
+        final int bufferSize;
+        final int bytesPerFrame;
+        long queuedBytes; // main/platform thread only
+        volatile long writtenBytes;
+        volatile boolean failed;
+
+        Playback(AudioTrack track, int bufferSize, int bytesPerFrame) {
+            this.track = track;
+            this.bufferSize = bufferSize;
+            this.bytesPerFrame = bytesPerFrame;
+        }
+    }
+
+    PcmPlayer() {
+        HandlerThread thread = new HandlerThread("pcmplayer");
+        thread.start();
+        mHandler = new Handler(thread.getLooper());
+    }
+
+    void init(final int nChannels, final int sampleRate, final int pcmType) {
+        PCMType type = PCMType.values()[(int)pcmType];
+        int format = type == PCMType.pcm8 ? AudioFormat.ENCODING_PCM_8BIT :
+                type == PCMType.pcm16 ? AudioFormat.ENCODING_PCM_16BIT : AudioFormat.ENCODING_PCM_FLOAT;
+        int channelConfig = nChannels == 1 ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
+        mBufferSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, format);
+        mBytesPerFrame = nChannels * (type == PCMType.pcm8 ? 1 : type == PCMType.pcm16 ? 2 : 4);
+
+        mAudioTrack = new AudioTrack(AudioManager.STREAM_MUSIC, sampleRate,
+                channelConfig, format, mBufferSize, AudioTrack.MODE_STREAM);
+        Log.d(TAG, "init() channel:" + nChannels + ", sampleRate:" + sampleRate + ", type:" + type);
+
+    }
+
+    private void cancelWrites() {
+        mPlayback = null;
+        mHandler.removeCallbacksAndMessages(null);
+    }
+
+    void release() {
+        cancelWrites();
+        if (mAudioTrack != null) {
+            mAudioTrack.release();
+            mAudioTrack = null;
+        }
+    }
+
+    void play() {
+        if (mAudioTrack != null) {
+            mAudioTrack.play();
+            if (mPlayback == null) {
+                mPlayback = new Playback(mAudioTrack, mBufferSize, mBytesPerFrame);
+            }
+        }
+    }
+
+    void stop() {
+        cancelWrites();
+        if (mAudioTrack != null && mAudioTrack.getPlayState() != AudioTrack.PLAYSTATE_STOPPED) {
+            // AudioTrack.stop alone may drain pending audio in MODE_STREAM.
+            mAudioTrack.pause();
+            mAudioTrack.flush();
+            mAudioTrack.stop();
+        }
+    }
+
+    void pause() {
+        if (mAudioTrack != null) mAudioTrack.pause();
+    }
+
+    void write(byte[] data) {
+        Playback playback = mPlayback;
+        if (playback == null) return;
+        playback.queuedBytes += data.length;
+        if (!mHandler.post(() -> {
+            try {
+                int pos = 0;
+                while (pos < data.length && mPlayback == playback) {
+                    int len = Math.min(data.length - pos, playback.bufferSize);
+                    int wrote = playback.track.write(data, pos, len);
+                    if (wrote <= 0) {
+                        playback.failed = true;
+                        return;
+                    }
+                    pos += wrote;
+                    playback.writtenBytes += wrote;
+                }
+            } catch (IllegalStateException e) {
+                // Release/abort can invalidate the old track mid-write.
+                playback.failed = true;
+            }
+        })) playback.failed = true;
+    }
+
+    long pendingPcmFrames() {
+        Playback playback = mPlayback;
+        if (playback == null) return 0;
+        if (playback.failed) return -1;
+        long played = playback.track.getPlaybackHeadPosition() & 0xffffffffL;
+        long written = playback.writtenBytes / playback.bytesPerFrame;
+        // Include both Java handler backlog and bytes accepted by AudioTrack.
+        long queued = (playback.queuedBytes + playback.bytesPerFrame - 1) / playback.bytesPerFrame;
+        return Math.max(0L, queued - Math.min(written, played));
+    }
+
+    int getBufferSize() {
+        return mBufferSize;
+    }
+    int getFormat() {
+        if(mAudioTrack != null)
+            return mAudioTrack.getAudioFormat();
+        else
+            return 0;
+    }
+
+    int getPlayState() {
+        if(mAudioTrack == null)
+            return PlayState.stopped.ordinal();
+        int state = mAudioTrack.getPlayState();
+        switch(state) {
+            case AudioTrack.PLAYSTATE_PAUSED:
+                return PlayState.paused.ordinal();
+            case AudioTrack.PLAYSTATE_PLAYING:
+                return PlayState.playing.ordinal();
+            default:
+            case AudioTrack.PLAYSTATE_STOPPED:
+                return PlayState.stopped.ordinal();
+        }
+    }
+
+    void setVolume(double gain) {
+        /*Message msg = Message.obtain();
+        msg.what = CMD_SET_VOLUME;
+        msg.obj = gain;
+        mHandler.sendMessage(msg);*/
+    }
+
+}

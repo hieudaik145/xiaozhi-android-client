@@ -1,3 +1,4 @@
+import 'package:ai_assistant/utils/app_display_text.dart';
 import 'dart:math';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -107,15 +108,20 @@ class MessageBubble extends StatelessWidget {
           isMinimax
               ? Colors.teal.shade400
               : isDify
-                  ? Colors.blue.shade400
-                  : Colors.grey.shade700,
+              ? Colors.blue.shade400
+              : Colors.grey.shade700,
       child: Icon(
         isMinimax
             ? Icons.auto_awesome
             : isDify
-                ? Icons.chat_bubble_outline
-                : Icons.mic,
-        size: isMinimax ? 16 : isDify ? 16 : 18,
+            ? Icons.chat_bubble_outline
+            : Icons.mic,
+        size:
+            isMinimax
+                ? 16
+                : isDify
+                ? 16
+                : 18,
         color: Colors.white,
       ),
     );
@@ -155,7 +161,7 @@ class MessageBubble extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
           ),
           child: Text(
-            message.content,
+            AppDisplayText.systemMessage(message.content),
             style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
           ),
         ),
@@ -171,7 +177,7 @@ class MessageBubble extends StatelessWidget {
     if (message.imageLocalPath != null && message.imageLocalPath!.isNotEmpty) {
       final imageFile = File(message.imageLocalPath!);
       if (!imageFile.existsSync()) {
-        return _buildImagePlaceholder(isUser, "图片已被删除");
+        return _buildImagePlaceholder(isUser, "Ảnh đã bị xóa");
       }
 
       return Column(
@@ -185,13 +191,12 @@ class MessageBubble extends StatelessWidget {
               width: 200,
               fit: BoxFit.cover,
               errorBuilder: (context, error, stackTrace) {
-                print('图片加载失败: $error');
-                return _buildImagePlaceholder(isUser, "图片加载失败");
+                return _buildImagePlaceholder(isUser, "Không thể tải ảnh");
               },
             ),
           ),
           if (message.content.isNotEmpty &&
-              !message.content.startsWith("[图片上传中"))
+              !AppDisplayText.isImageUploadPlaceholder(message.content))
             Padding(
               padding: const EdgeInsets.only(top: 8, left: 8, right: 8),
               child: Text(
@@ -206,7 +211,10 @@ class MessageBubble extends StatelessWidget {
       );
     }
 
-    return _buildImagePlaceholder(isUser, message.content);
+    return _buildImagePlaceholder(
+      isUser,
+      AppDisplayText.imagePlaceholder(message.content),
+    );
   }
 
   Widget _buildImagePlaceholder(bool isUser, String message) {

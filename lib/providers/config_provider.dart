@@ -1,218 +1,271 @@
 import 'dart:convert';
-import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
-import 'package:ai_assistant/models/xiaozhi_config.dart';
-import 'package:ai_assistant/models/dify_config.dart';
-import 'package:ai_assistant/models/minimax_config.dart';
+import '../models/xiaozhi_config.dart';
+import '../services/credential_store.dart';
+import '../services/xiaozhi_ota_service.dart';
 
 class ConfigProvider extends ChangeNotifier {
-  List<XiaozhiConfig> _xiaozhiConfigs = [];
-  List<DifyConfig> _difyConfigs = [];
-  List<MiniMaxConfig> _minimaxConfigs = [];
+  static const _xiaozhiKey = 'xiaozhiConfigs';
+  final CredentialStore _credentials;
+  final List<XiaozhiConfig> _xiaozhiConfigs = [];
   bool _isLoaded = false;
+  bool _loadFailed = false;
+  bool _disposed = false;
+  late final Future<void> initialized;
+  Future<void> _writes = Future.value();
 
-  List<XiaozhiConfig> get xiaozhiConfigs => _xiaozhiConfigs;
-  List<DifyConfig> get difyConfigs => _difyConfigs;
-  List<MiniMaxConfig> get minimaxConfigs => _minimaxConfigs;
-  DifyConfig? get difyConfig =>
-      _difyConfigs.isNotEmpty ? _difyConfigs.first : null;
+  ConfigProvider({CredentialStore? credentials})
+    : _credentials = credentials ?? const PlatformCredentialStore() {
+    initialized = _loadConfigs();
+  }
+
+  List<XiaozhiConfig> get xiaozhiConfigs => List.unmodifiable(_xiaozhiConfigs);
   bool get isLoaded => _isLoaded;
+  bool get loadFailed => _loadFailed;
 
-  ConfigProvider() {
-    _loadConfigs();
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  String _key(String group, String id) => 'robotai.$group.$id';
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  static Map<String, dynamic> _map(String value) =>
+      jsonDecode(value) as Map<String, dynamic>;
+
+  Future<void> _save(
+    SharedPreferences prefs,
+    String group,
+    Iterable<Map<String, dynamic>> metadata,
+  ) async {
+    if (!await prefs.setStringList(group, metadata.map(jsonEncode).toList())) {
+      throw StateError('Không thể lưu cài đặt hồ sơ.');
+    }
+  }
+
+  // Only read Xiaozhi. Retired provider preferences/keychain entries are
+  // intentionally neither inspected, migrated nor deleted on upgrade.
+  Future<List<XiaozhiConfig>> _loadXiaozhi(SharedPreferences prefs) async {
+    final originals = (prefs.getStringList(_xiaozhiKey) ?? []).map(_map);
+    final profiles = <XiaozhiConfig>[];
+    final metadata = <Map<String, dynamic>>[];
+    var migrated = false;
+    for (final input in originals) {
+      final clean = Map<String, dynamic>.from(input);
+      final key = _key(_xiaozhiKey, clean['id'] as String);
+      final oldToken = clean.remove('token');
+      var token = await _credentials.read(key);
+      if (input.containsKey('token')) {
+        migrated = true;
+        if (token == null &&
+            oldToken is String &&
+            oldToken.isNotEmpty &&
+            oldToken != 'test-token') {
+          await _credentials.write(key, oldToken);
+          token = oldToken;
+        }
+      }
+      metadata.add(clean);
+      profiles.add(XiaozhiConfig.fromJson({...clean, 'token': token ?? ''}));
+    }
+    // Remove only legacy Xiaozhi plaintext after secure writes have succeeded.
+    if (migrated) await _save(prefs, _xiaozhiKey, metadata);
+    return profiles;
   }
 
   Future<void> _loadConfigs() async {
-    final prefs = await SharedPreferences.getInstance();
-
-    // Load Xiaozhi configs
-    final xiaozhiConfigsJson = prefs.getStringList('xiaozhiConfigs') ?? [];
-    _xiaozhiConfigs =
-        xiaozhiConfigsJson
-            .map((json) => XiaozhiConfig.fromJson(jsonDecode(json)))
-            .toList();
-
-    // 加载多个Dify配置
-    final difyConfigsJson = prefs.getStringList('difyConfigs') ?? [];
-    _difyConfigs =
-        difyConfigsJson
-            .map((json) => DifyConfig.fromJson(jsonDecode(json)))
-            .toList();
-
-    // Load MiniMax configs
-    final minimaxConfigsJson = prefs.getStringList('minimaxConfigs') ?? [];
-    _minimaxConfigs =
-        minimaxConfigsJson
-            .map((json) => MiniMaxConfig.fromJson(jsonDecode(json)))
-            .toList();
-
-    // 向后兼容：加载旧版单个Dify配置
-    final oldDifyConfigJson = prefs.getString('difyConfig');
-    if (oldDifyConfigJson != null && _difyConfigs.isEmpty) {
-      final oldConfig = DifyConfig.fromJson(jsonDecode(oldDifyConfigJson));
-      // 添加ID和名称，转换为新格式
-      final updatedConfig = DifyConfig(
-        id: const Uuid().v4(),
-        name: "默认Dify",
-        apiUrl: oldConfig.apiUrl,
-        apiKey: oldConfig.apiKey,
-      );
-      _difyConfigs.add(updatedConfig);
-
-      // 保存为新格式并删除旧数据
-      await _saveConfigs();
-      await prefs.remove('difyConfig');
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _xiaozhiConfigs.addAll(await _loadXiaozhi(prefs));
+    } catch (_) {
+      // Fail closed; profiles cannot be replaced while secure storage is locked.
+      _loadFailed = true;
+    } finally {
+      _isLoaded = true;
+      _changed();
     }
-
-    _isLoaded = true;
-    notifyListeners();
   }
 
-  Future<void> _saveConfigs() async {
+  Future<void> _serial(Future<void> Function() action) {
+    final operation = _writes.then((_) async {
+      await initialized;
+      if (_loadFailed)
+        throw StateError('Kho hồ sơ an toàn hiện không khả dụng.');
+      await action();
+    });
+    _writes = operation.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace __) {},
+    );
+    return operation;
+  }
+
+  Future<void> _put<T>(
+    List<T> items,
+    String group,
+    String id,
+    T entry,
+    String secret,
+    String Function(T) getId,
+    Map<String, dynamic> Function(T) serialize, {
+    required bool create,
+  }) => _serial(() async {
+    final index = items.indexWhere((item) => getId(item) == id);
+    if (!create && index < 0) throw StateError('Không tìm thấy hồ sơ.');
+    final key = _key(group, id);
+    final previous = await _credentials.read(key);
+    if (secret.isEmpty) {
+      await _credentials.delete(key);
+    } else {
+      await _credentials.write(key, secret);
+    }
+    final next = List<T>.of(items);
+    if (create) {
+      next.add(entry);
+    } else {
+      next[index] = entry;
+    }
+    try {
+      await _save(
+        await SharedPreferences.getInstance(),
+        group,
+        next.map(serialize),
+      );
+    } catch (_) {
+      if (previous == null) {
+        await _credentials.delete(key);
+      } else {
+        await _credentials.write(key, previous);
+      }
+      rethrow;
+    }
+    items
+      ..clear()
+      ..addAll(next);
+    _changed();
+  });
+
+  Future<void> _delete<T>(
+    List<T> items,
+    String group,
+    String id,
+    String Function(T) getId,
+    Map<String, dynamic> Function(T) serialize,
+  ) => _serial(() async {
+    final next = items.where((item) => getId(item) != id).toList();
+    if (next.length == items.length) return;
     final prefs = await SharedPreferences.getInstance();
+    await _save(prefs, group, next.map(serialize));
+    try {
+      await _credentials.delete(_key(group, id));
+    } catch (_) {
+      await _save(prefs, group, items.map(serialize));
+      rethrow;
+    }
+    items
+      ..clear()
+      ..addAll(next);
+    _changed();
+  });
 
-    // Save Xiaozhi configs
-    final xiaozhiConfigsJson =
-        _xiaozhiConfigs.map((config) => jsonEncode(config.toJson())).toList();
-    await prefs.setStringList('xiaozhiConfigs', xiaozhiConfigsJson);
-
-    // 保存多个Dify配置
-    final difyConfigsJson =
-        _difyConfigs.map((config) => jsonEncode(config.toJson())).toList();
-    await prefs.setStringList('difyConfigs', difyConfigsJson);
-
-    // Save MiniMax configs
-    final minimaxConfigsJson =
-        _minimaxConfigs.map((config) => jsonEncode(config.toJson())).toList();
-    await prefs.setStringList('minimaxConfigs', minimaxConfigsJson);
+  void _validateEndpoint(String value, Set<String> schemes, String message) {
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        !schemes.contains(uri.scheme) ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment) {
+      throw ArgumentError(message);
+    }
   }
 
   Future<void> addXiaozhiConfig(
     String name,
     String websocketUrl, {
     String? customMacAddress,
+    String token = '',
   }) async {
-    // 如果提供了自定义MAC地址，直接使用；否则使用设备ID生成
-    final macAddress = customMacAddress ?? await _getDeviceMacAddress();
-
-    final newConfig = XiaozhiConfig(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
+    _validateEndpoint(
+      websocketUrl,
+      token.isEmpty ? {'ws', 'wss'} : {'wss'},
+      'Dùng URL WebSocket không chứa thông tin đăng nhập hoặc tham số truy vấn.',
+    );
+    final config = XiaozhiConfig(
+      id: const Uuid().v4(),
       name: name,
       websocketUrl: websocketUrl,
-      macAddress: macAddress,
-      token: 'test-token',
+      macAddress: customMacAddress ?? await _getDeviceMacAddress(),
+      token: token,
     );
-
-    _xiaozhiConfigs.add(newConfig);
-    await _saveConfigs();
-    notifyListeners();
+    await _putXiaozhi(config, create: true);
   }
 
-  Future<void> updateXiaozhiConfig(XiaozhiConfig updatedConfig) async {
-    final index = _xiaozhiConfigs.indexWhere(
-      (config) => config.id == updatedConfig.id,
+  Future<void> saveXiaozhiEnrollment(XiaozhiOtaEnrollment enrollment) async {
+    await initialized;
+    final ota = XiaozhiOtaSession.parseEndpoint(
+      enrollment.otaEndpoint.toString(),
     );
-    if (index != -1) {
-      _xiaozhiConfigs[index] = updatedConfig;
-      await _saveConfigs();
-      notifyListeners();
+    final ws = XiaozhiOtaSession.trustedWebsocket(
+      ota,
+      enrollment.websocket.toString(),
+      enrollment.token,
+    );
+    final previous =
+        _xiaozhiConfigs
+            .where((item) => item.otaEndpoint == ota.toString())
+            .firstOrNull;
+    await _putXiaozhi(
+      XiaozhiConfig(
+        id: previous?.id ?? const Uuid().v4(),
+        name:
+            previous?.name ??
+            (ota.toString() == defaultXiaozhiOtaUrl
+                ? 'Xiaozhi'
+                : 'Xiaozhi · ${ota.host}'),
+        websocketUrl: ws.toString(),
+        macAddress: enrollment.identity.deviceId,
+        clientId: enrollment.identity.clientId,
+        otaEndpoint: ota.toString(),
+        token: enrollment.token,
+      ),
+      create: previous == null,
+    );
+  }
+
+  Future<void> updateXiaozhiConfig(XiaozhiConfig config) async {
+    if (config.otaEndpoint != null) {
+      throw StateError('Cần kích hoạt lại qua OTA để cập nhật hồ sơ OTA.');
     }
-  }
-
-  Future<void> deleteXiaozhiConfig(String id) async {
-    _xiaozhiConfigs.removeWhere((config) => config.id == id);
-    await _saveConfigs();
-    notifyListeners();
-  }
-
-  // 添加Dify配置
-  Future<void> addDifyConfig(String name, String apiKey, String apiUrl) async {
-    final newConfig = DifyConfig(
-      id: const Uuid().v4(),
-      name: name,
-      apiUrl: apiUrl,
-      apiKey: apiKey,
+    _validateEndpoint(
+      config.websocketUrl,
+      config.token.isEmpty ? {'ws', 'wss'} : {'wss'},
+      'Dùng URL WebSocket không chứa thông tin đăng nhập hoặc tham số truy vấn.',
     );
-
-    _difyConfigs.add(newConfig);
-    await _saveConfigs();
-    notifyListeners();
+    await _putXiaozhi(config);
   }
 
-  // 更新Dify配置
-  Future<void> updateDifyConfig(DifyConfig updatedConfig) async {
-    final index = _difyConfigs.indexWhere(
-      (config) => config.id == updatedConfig.id,
-    );
-    if (index != -1) {
-      _difyConfigs[index] = updatedConfig;
-      await _saveConfigs();
-      notifyListeners();
-    }
-  }
+  Future<void> _putXiaozhi(XiaozhiConfig c, {bool create = false}) => _put(
+    _xiaozhiConfigs,
+    _xiaozhiKey,
+    c.id,
+    c,
+    c.token,
+    (v) => v.id,
+    (v) => v.toJson(),
+    create: create,
+  );
+  Future<void> deleteXiaozhiConfig(String id) =>
+      _delete(_xiaozhiConfigs, _xiaozhiKey, id, (v) => v.id, (v) => v.toJson());
 
-  // 删除Dify配置
-  Future<void> deleteDifyConfig(String id) async {
-    _difyConfigs.removeWhere((config) => config.id == id);
-    await _saveConfigs();
-    notifyListeners();
-  }
-
-  // 添加MiniMax配置
-  Future<void> addMiniMaxConfig(
-    String name,
-    String apiKey, {
-    String model = 'MiniMax-M2.7',
-  }) async {
-    final newConfig = MiniMaxConfig(
-      id: const Uuid().v4(),
-      name: name,
-      apiKey: apiKey,
-      model: model,
-    );
-
-    _minimaxConfigs.add(newConfig);
-    await _saveConfigs();
-    notifyListeners();
-  }
-
-  // 更新MiniMax配置
-  Future<void> updateMiniMaxConfig(MiniMaxConfig updatedConfig) async {
-    final index = _minimaxConfigs.indexWhere(
-      (config) => config.id == updatedConfig.id,
-    );
-    if (index != -1) {
-      _minimaxConfigs[index] = updatedConfig;
-      await _saveConfigs();
-      notifyListeners();
-    }
-  }
-
-  // 删除MiniMax配置
-  Future<void> deleteMiniMaxConfig(String id) async {
-    _minimaxConfigs.removeWhere((config) => config.id == id);
-    await _saveConfigs();
-    notifyListeners();
-  }
-
-  // 向后兼容的旧方法，设置第一个Dify配置
-  Future<void> setDifyConfig(String apiKey, String apiUrl) async {
-    if (_difyConfigs.isEmpty) {
-      await addDifyConfig("默认Dify", apiKey, apiUrl);
-    } else {
-      final updated = _difyConfigs.first.copyWith(
-        apiKey: apiKey,
-        apiUrl: apiUrl,
-      );
-      await updateDifyConfig(updated);
-    }
-  }
-
-  // 简化版的设备ID获取方法，不依赖上下文
   Future<String> _getSimpleDeviceId() async {
     final deviceInfo = DeviceInfoPlugin();
     String deviceId = '';

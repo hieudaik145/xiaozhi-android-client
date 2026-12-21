@@ -1,0 +1,20 @@
+name: flutter_pcm_player
+description: Vendored flutter_pcm_player 0.0.1 with Android Gradle namespace compatibility.
+version: 0.0.1
+homepage: https://github.com/rocchen/flutter_pcm_player
+publish_to: none
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+  flutter: '>=3.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  plugin_platform_interface: ^2.0.2
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.example.flutter_pcm_player
+        pluginClass: FlutterPcmPlayerPlugin
+      ios:
+        pluginClass: FlutterPcmPlayerPlugin
