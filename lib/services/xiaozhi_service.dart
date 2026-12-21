@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import '../utils/audio_util.dart';
 import '../utils/voice_diagnostics.dart';
+import 'xiaozhi_connection_check.dart';
 import 'xiaozhi_websocket_manager.dart';
 
 enum XiaozhiServiceEventType {
@@ -107,6 +108,7 @@ class XiaozhiService {
     this.clientId,
     XiaozhiSocketOpener? openSocket,
     XiaozhiAudio? audio,
+    XiaozhiNetworkActivity? networkActivity,
     bool voiceDiagnosticsEnabled = true,
     Duration connectionTimeout = const Duration(seconds: 10),
     Duration firstTextTimeout = const Duration(seconds: 15),
@@ -118,7 +120,8 @@ class XiaozhiService {
       Duration(seconds: 2),
       Duration(seconds: 5),
     ],
-  }) : _audio = audio ?? const _DeviceAudio(),
+  }) : _networkActivity = networkActivity ?? XiaozhiNetworkActivity.shared,
+       _audio = audio ?? const _DeviceAudio(),
        _voiceDiagnosticsEnabled = voiceDiagnosticsEnabled,
        _firstTextTimeout = firstTextTimeout,
        _textStopTimeout = textStopTimeout,
@@ -139,6 +142,9 @@ class XiaozhiService {
   final String macAddress;
   final String token;
   final String? clientId;
+  final XiaozhiNetworkActivity _networkActivity;
+  void Function()? _networkUse;
+  Future<void>? _disconnecting;
   final XiaozhiAudio _audio;
   final bool _voiceDiagnosticsEnabled;
   VoiceDiagnostics? _voiceDiagnostics;
@@ -178,9 +184,17 @@ class XiaozhiService {
   }
 
   Future<void> connect() async {
+    final disconnecting = _disconnecting;
+    if (disconnecting != null) await disconnecting;
     if (_disposed) {
       throw const XiaozhiConnectionException(
         XiaozhiConnectionFailure.cancelled,
+      );
+    }
+    _networkUse ??= _networkActivity.beginConversation();
+    if (_networkUse == null) {
+      throw const XiaozhiConnectionException(
+        XiaozhiConnectionFailure.checkInProgress,
       );
     }
     await _socket.connect(websocketUrl, token);
@@ -222,7 +236,14 @@ class XiaozhiService {
           XiaozhiConnectionFailure.unavailable =>
             VoiceMetric.connectionUnavailable,
           XiaozhiConnectionFailure.cancelled => VoiceMetric.connectionCancelled,
-          XiaozhiConnectionFailure.protocol => VoiceMetric.connectionProtocol,
+          XiaozhiConnectionFailure.protocol ||
+          XiaozhiConnectionFailure
+              .helloMissing => VoiceMetric.connectionProtocol,
+          XiaozhiConnectionFailure.httpRejected =>
+            VoiceMetric.connectionUnauthorized,
+          XiaozhiConnectionFailure.tls => VoiceMetric.connectionUnavailable,
+          XiaozhiConnectionFailure.checkInProgress =>
+            VoiceMetric.connectionCancelled,
         });
       }
       final captureStop = _endCapture(flush: false).catchError((Object _) {});
@@ -842,8 +863,16 @@ class XiaozhiService {
   }
 
   Future<void> stopPlayback() => _audio.stopPlaying();
-  Future<void> disconnect() async {
+  Future<void> disconnect() {
+    final pending = _disconnecting;
+    if (pending != null) return pending;
     _cancelAutoVoice();
+    return _disconnecting = Future<void>.microtask(
+      _disconnectSession,
+    ).whenComplete(() => _disconnecting = null);
+  }
+
+  Future<void> _disconnectSession() async {
     final turn = _textTurn;
     if (turn != null) {
       _finishText(
@@ -859,6 +888,11 @@ class XiaozhiService {
       await stopPlayback();
     } finally {
       _activeVoiceDiagnostics?.finish(VoiceDiagnosticEnd.disconnected);
+      final release = _networkUse;
+      _networkUse = null;
+      if (release != null) {
+        _socket.releaseWhenQuiescent(release);
+      }
     }
   }
 
