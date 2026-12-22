@@ -30,6 +30,9 @@ class VoiceHomeView extends StatefulWidget {
     this.onStopWake,
     this.wakeActive = false,
     this.wakeError = false,
+    this.onArmLockWake,
+    this.onStopLockWake,
+    this.lockWakeStatus,
   });
 
   final VoiceHomePhase phase;
@@ -47,6 +50,11 @@ class VoiceHomeView extends StatefulWidget {
   final VoidCallback? onStopWake;
   final bool wakeActive;
   final bool wakeError;
+  final VoidCallback? onArmLockWake;
+  final VoidCallback? onStopLockWake;
+
+  /// Localized status from the host. Null means lock-screen wake is off.
+  final String? lockWakeStatus;
 
   @override
   State<VoiceHomeView> createState() => _VoiceHomeViewState();
@@ -63,6 +71,11 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
 
   bool _showWakeConsent = false;
   final _wakeConsentPanel = GlobalKey();
+  bool _showLockWakeConsent = false;
+  final _lockConsentPanel = GlobalKey();
+  final _lockOfferFocus = FocusNode(debugLabel: 'RobotAI lock wake offer');
+  final _lockConfirmFocus = FocusNode(debugLabel: 'RobotAI lock wake consent');
+  final _lockStopFocus = FocusNode(debugLabel: 'RobotAI lock wake stop');
 
   final _faceFocus = FocusNode(debugLabel: 'RobotAI face');
   final _wakeStopFocus = FocusNode(debugLabel: 'RobotAI stop microphone');
@@ -73,6 +86,12 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
   @override
   void didUpdateWidget(VoiceHomeView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!_canOfferLockWake) _showLockWakeConsent = false;
+    if (oldWidget.lockWakeStatus != null &&
+        widget.lockWakeStatus == null &&
+        _lockStopFocus.hasFocus) {
+      _restoreLockOfferFocus();
+    }
     if (_wakeStopFocus.hasFocus &&
         (!widget.wakeActive || widget.phase == VoiceHomePhase.stopping)) {
       _restoreWakeFocus = true;
@@ -107,12 +126,16 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
     _faceFocus.dispose();
     _wakeStopFocus.dispose();
     _wakeOfferFocus.dispose();
+    _lockOfferFocus.dispose();
+    _lockConfirmFocus.dispose();
+    _lockStopFocus.dispose();
     _trayFocus.dispose();
     super.dispose();
   }
 
   String? get _faceAction {
     if (!widget.trayVisible) return 'Hiện Tin nhắn và Cài đặt';
+    if (widget.lockWakeStatus != null) return null;
     return switch (widget.phase) {
       VoiceHomePhase.wakeStarting => 'Hủy mở mic',
       VoiceHomePhase.wakeStandby ||
@@ -247,6 +270,15 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
 
   bool get _canOfferWake =>
       widget.onArmWake != null &&
+      widget.lockWakeStatus == null &&
+      !_showLockWakeConsent &&
+      !widget.wakeActive &&
+      (widget.phase == VoiceHomePhase.standby ||
+          (widget.phase == VoiceHomePhase.error && widget.wakeError));
+
+  bool get _canOfferLockWake =>
+      widget.onArmLockWake != null &&
+      widget.lockWakeStatus == null &&
       !widget.wakeActive &&
       (widget.phase == VoiceHomePhase.standby ||
           (widget.phase == VoiceHomePhase.error && widget.wakeError));
@@ -256,11 +288,22 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
     if (widget.phase == VoiceHomePhase.loading) {
       return const RobotAiBootView();
     }
-    final appearance = _appearance;
+    final lockStatus = widget.lockWakeStatus;
+    final appearance =
+        lockStatus == null
+            ? _appearance
+            : (
+              mood: SignalFaceMood.resting,
+              mic: 'Hey Robot · Thử nghiệm',
+              title: lockStatus,
+              hint: 'Có thể dừng ở đây hoặc từ thông báo Android.',
+              color: _accent,
+            );
     final allowCaption =
-        widget.phase == VoiceHomePhase.listening ||
-        widget.phase == VoiceHomePhase.wakeProcessing ||
-        widget.phase == VoiceHomePhase.replying;
+        lockStatus == null &&
+        (widget.phase == VoiceHomePhase.listening ||
+            widget.phase == VoiceHomePhase.wakeProcessing ||
+            widget.phase == VoiceHomePhase.replying);
     final caption = allowCaption ? widget.caption : null;
     final hasSetup =
         widget.phase == VoiceHomePhase.noProfile ||
@@ -324,7 +367,23 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
                                 ),
                               ),
                             ),
-                            if (widget.wakeActive && widget.onStopWake != null)
+                            if (lockStatus != null)
+                              Flexible(
+                                child: TextButton(
+                                  key: const ValueKey(
+                                    'voice-home-lock-wake-stop',
+                                  ),
+                                  focusNode: _lockStopFocus,
+                                  onPressed: widget.onStopLockWake,
+                                  style: _wakeButtonStyle(_amber),
+                                  child: const Text(
+                                    'Tắt Hey Robot',
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              )
+                            else if (widget.wakeActive &&
+                                widget.onStopWake != null)
                               TextButton(
                                 key: const ValueKey('voice-home-wake-stop'),
                                 focusNode: _wakeStopFocus,
@@ -370,6 +429,7 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
                                           color: appearance.color,
                                           showHint:
                                               widget.trayVisible ||
+                                              lockStatus != null ||
                                               hasSetup ||
                                               widget.phase ==
                                                   VoiceHomePhase.wakeStandby ||
@@ -378,8 +438,12 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
                                         if (caption != null &&
                                             caption.text.trim().isNotEmpty)
                                           _caption(caption),
-                                        if (hasSetup) _setupActions(),
+                                        if (hasSetup && lockStatus == null)
+                                          _setupActions(),
                                         if (_canOfferWake) _wakeOptIn(),
+                                        if (_canOfferLockWake &&
+                                            !_showWakeConsent)
+                                          _lockWakeOptIn(),
                                       ],
                                     ),
                                   ),
@@ -482,6 +546,100 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
               TextButton(
                 key: const ValueKey('voice-home-wake-cancel'),
                 onPressed: () => setState(() => _showWakeConsent = false),
+                style: _wakeButtonStyle(_secondary),
+                child: const Text('Không bật'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _restoreLockOfferFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _canOfferLockWake &&
+          !_showWakeConsent &&
+          !_showLockWakeConsent &&
+          ModalRoute.isCurrentOf(context) == true) {
+        _lockOfferFocus.requestFocus();
+      }
+    });
+  }
+
+  Widget _lockWakeOptIn() {
+    if (!_showLockWakeConsent) {
+      return TextButton(
+        key: const ValueKey('voice-home-lock-wake-offer'),
+        focusNode: _lockOfferFocus,
+        onPressed: () {
+          final fromFocusedOffer = _lockOfferFocus.hasFocus;
+          setState(() => _showLockWakeConsent = true);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final panel = _lockConsentPanel.currentContext;
+            if (mounted && _showLockWakeConsent && panel != null) {
+              Scrollable.ensureVisible(panel, alignment: 1);
+              if (fromFocusedOffer) _lockConfirmFocus.requestFocus();
+            }
+          });
+        },
+        style: _wakeButtonStyle(_accent),
+        child: const Text(
+          'Hey Robot khi khóa màn',
+          textAlign: TextAlign.center,
+        ),
+      );
+    }
+    return Container(
+      key: _lockConsentPanel,
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xff141d31),
+        border: Border.all(color: const Color(0xff465778)),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: const Text(
+              'Thử nghiệm Android: mic vẫn hoạt động khi khóa màn. Android '
+              'cần quyền thông báo để luôn hiện nút Dừng, tối đa 10 phút mỗi lần bật. Nói “Hey Robot”, chờ tiếng bíp rồi '
+              'mới nói yêu cầu. App chỉ nhận diện câu gọi trên máy. Chỉ âm '
+              'thanh của yêu cầu sau tiếng bíp mới có thể được gửi tới máy chủ. '
+              'TV hoặc người khác nói câu gọi cũng có thể kích hoạt. Tính '
+              'năng tắt nếu bạn đóng hẳn app hoặc Android dừng dịch vụ; không tự bật lại.',
+              style: TextStyle(color: _ink, height: 1.4),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              FilledButton(
+                key: const ValueKey('voice-home-lock-wake-confirm'),
+                focusNode: _lockConfirmFocus,
+                onPressed: () {
+                  setState(() => _showLockWakeConsent = false);
+                  widget.onArmLockWake?.call();
+                },
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  backgroundColor: _accent,
+                  foregroundColor: _navy,
+                ),
+                child: const Text('Bật Hey Robot'),
+              ),
+              TextButton(
+                key: const ValueKey('voice-home-lock-wake-cancel'),
+                onPressed: () {
+                  setState(() => _showLockWakeConsent = false);
+                  _restoreLockOfferFocus();
+                },
                 style: _wakeButtonStyle(_secondary),
                 child: const Text('Không bật'),
               ),

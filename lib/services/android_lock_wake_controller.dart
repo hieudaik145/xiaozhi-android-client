@@ -1,0 +1,526 @@
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import '../models/xiaozhi_config.dart';
+import '../utils/audio_util.dart';
+import 'android_voice_wake_port.dart';
+import 'voice_home_controller.dart';
+import 'xiaozhi_service.dart';
+
+typedef LockWakeMessage = void Function(String event, Object? data);
+
+abstract interface class LockWakeBridge {
+  void attach(LockWakeMessage receive);
+  void detach();
+  Future<void> call(String action);
+}
+
+class AndroidLockWakeBridge implements LockWakeBridge {
+  static const _channel = MethodChannel('robotai/lock-wake');
+  static AndroidLockWakeBridge? _attached;
+
+  @override
+  void attach(LockWakeMessage receive) {
+    _attached = this;
+    _channel.setMethodCallHandler((call) async {
+      if (identical(_attached, this)) receive(call.method, call.arguments);
+    });
+  }
+
+  @override
+  void detach() {
+    if (!identical(_attached, this)) return;
+    _attached = null;
+    _channel.setMethodCallHandler(null);
+  }
+
+  @override
+  Future<void> call(String action) async {
+    if (await _channel.invokeMethod<bool>(action) != true) {
+      throw StateError('Android chưa xác nhận thao tác mic.');
+    }
+  }
+}
+
+typedef LockWakeTurnFactory =
+    HomeWakePort Function(
+      XiaozhiConfig profile,
+      VoiceWakeCapture capture,
+      VoiceWakePlayback playback,
+      bool Function() current,
+    );
+
+/// This controller does not own a physical microphone. Only the Android
+/// foreground service decides when to detect a keyword and lets a bounded,
+/// strictly post-cue command stream reach the existing single-turn pipeline.
+class AndroidLockWakeController extends ChangeNotifier {
+  AndroidLockWakeController({
+    LockWakeBridge? bridge,
+    LockWakeTurnFactory? createTurn,
+    VoiceWakePlayback? output,
+  }) : _bridge = bridge ?? AndroidLockWakeBridge(),
+       _createTurn = createTurn ?? _androidTurn,
+       _testOutput = output {
+    _bridge.attach(_receive);
+  }
+
+  final LockWakeBridge _bridge;
+  final LockWakeTurnFactory _createTurn;
+  final VoiceWakePlayback? _testOutput;
+  var _generation = 0;
+  var _enabled = false;
+  var _disposed = false;
+  var _uncertain = false;
+  var _finishingTurn = false;
+  var _mayAcceptKeyword = false;
+  var _ui = '';
+  XiaozhiConfig? _profile;
+  _LockTurn? _turn;
+  _LockTurn? _closingTurn;
+  Future<void>? _stopping;
+  Future<void>? _retiring;
+  XiaozhiVoiceCaption? _caption;
+
+  bool get active => _enabled || _stopping != null || _uncertain;
+  String? get status => active ? _ui : null;
+  XiaozhiVoiceCaption? get caption => _caption;
+
+  static HomeWakePort _androidTurn(
+    XiaozhiConfig profile,
+    VoiceWakeCapture capture,
+    VoiceWakePlayback playback,
+    bool Function() current,
+  ) => AndroidVoiceWakePort(
+    profile,
+    capture: capture,
+    playback: playback,
+    isForeground: current,
+  );
+
+  void _changed(String value) {
+    _ui = value;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// An Activity/engine recreation never assumes a still-running service is
+  /// ours. Prove its microphone stopped before the ordinary Home may start.
+  Future<void> clearOrphanedService() async {
+    if (active || _disposed) return;
+    try {
+      await _bridge.call('stop').timeout(const Duration(seconds: 3));
+    } catch (_) {
+      _uncertain = true;
+      _changed('Chưa xác nhận mic đã tắt');
+    }
+  }
+
+  Future<void> start(XiaozhiConfig profile) async {
+    if (active || _disposed) return;
+    final generation = ++_generation;
+    _enabled = true;
+    _mayAcceptKeyword = false;
+    _profile = profile;
+    _caption = null;
+    _changed('Đang bật Hey Robot…');
+    try {
+      await _bridge.call('start');
+    } catch (_) {
+      if (generation == _generation) await stop();
+      throw StateError('Không bật được Hey Robot.');
+    }
+  }
+
+  bool _current(int generation) =>
+      _enabled && !_disposed && _stopping == null && generation == _generation;
+
+  void _receive(String event, Object? data) {
+    if (_disposed || !_enabled) return;
+    switch (event) {
+      case 'state':
+        switch (data) {
+          case 'armed':
+            if (_turn == null && !_finishingTurn) {
+              _mayAcceptKeyword = true;
+              _changed('Đang chờ Hey Robot · tối đa 10 phút');
+            }
+          case 'cue':
+            _changed('Sắp đến lượt bạn…');
+          case 'command':
+            _changed('Nói câu hỏi sau tiếng báo');
+          case 'stopping':
+          case 'off':
+          case 'error':
+            _mayAcceptKeyword = false;
+            unawaited(stop().catchError((Object _) {}));
+        }
+      case 'keyword':
+        if (!_mayAcceptKeyword || _turn != null || _finishingTurn) return;
+        _mayAcceptKeyword = false;
+        _openTurn();
+      case 'pcm':
+        final turn = _turn;
+        if (turn != null && data is Uint8List && _current(turn.generation)) {
+          if (!turn.capture.add(data)) {
+            unawaited(stop().catchError((Object _) {}));
+          }
+        }
+      case 'commandExpired':
+        final turn = _turn;
+        if (turn == null) {
+          // A cue arrived but there was no accepted command owner.
+          if (!_finishingTurn) unawaited(stop().catchError((Object _) {}));
+        } else if (turn.phase != VoiceHomePhase.wakeProcessing &&
+            turn.phase != VoiceHomePhase.replying &&
+            turn.phase != VoiceHomePhase.wakeReturning) {
+          _finishTurn(turn);
+        }
+    }
+  }
+
+  void _openTurn() {
+    final generation = _generation;
+    final profile = _profile;
+    if (profile == null || !_current(generation)) return;
+    final capture = _PostCueCapture();
+    late final _LockTurn turn;
+    bool current() =>
+        _current(generation) && identical(_turn, turn) && !_finishingTurn;
+    final playback = _HeldWakePlayback(
+      bridge: _bridge,
+      delegate:
+          _testOutput ??
+          _LockWakeOutput(() {
+            if (current()) unawaited(stop().catchError((Object _) {}));
+          }),
+      isCurrent: current,
+      unavailable: () {
+        if (current()) unawaited(stop().catchError((Object _) {}));
+      },
+    );
+    try {
+      final port = _createTurn(profile, capture, playback, current);
+      turn = _LockTurn(generation, port, capture);
+      _turn = turn;
+      turn.listener = (event) {
+        if (!current()) return;
+        if (event.type == XiaozhiServiceEventType.error ||
+            event.type == XiaozhiServiceEventType.disconnected) {
+          _finishTurn(turn);
+        } else if (event.type == XiaozhiServiceEventType.voiceCaption &&
+            event.data is XiaozhiVoiceCaption) {
+          _caption = event.data as XiaozhiVoiceCaption;
+          notifyListeners();
+        } else if (event.type == XiaozhiServiceEventType.autoVoicePhase &&
+            event.data == XiaozhiAutoVoicePhase.playing) {
+          turn.phase = VoiceHomePhase.replying;
+          _changed('Robot đang trả lời');
+        }
+      };
+      port.addListener(turn.listener);
+      unawaited(_armTurn(turn));
+    } catch (_) {
+      capture.invalidate();
+      unawaited(stop().catchError((Object _) {}));
+    }
+  }
+
+  Future<void> _armTurn(_LockTurn turn) async {
+    bool isTurn() =>
+        _current(turn.generation) && identical(_turn, turn) && !_finishingTurn;
+    try {
+      await turn.port.arm((phase) {
+        if (!isTurn()) return;
+        final previous = turn.phase;
+        turn.phase = phase;
+        switch (phase) {
+          case VoiceHomePhase.wakeStandby:
+            if (previous == VoiceHomePhase.wakeReturning) {
+              _finishTurn(turn);
+            } else {
+              _changed('Nói câu hỏi sau tiếng báo');
+            }
+          case VoiceHomePhase.connecting:
+            _changed('Đang kết nối cho câu hỏi…');
+          case VoiceHomePhase.listening:
+            _changed('Đang gửi câu hỏi…');
+          case VoiceHomePhase.wakeProcessing:
+            _changed('Đang đợi phản hồi…');
+          case VoiceHomePhase.wakeReturning:
+            _changed('Quay về chờ Hey Robot…');
+          default:
+            break;
+        }
+      });
+      if (isTurn()) turn.capture.release();
+    } catch (_) {
+      if (isTurn()) _finishTurn(turn);
+    }
+  }
+
+  void _finishTurn(_LockTurn turn) {
+    if (!identical(_turn, turn) || _finishingTurn) return;
+    _finishingTurn = true;
+    _turn = null;
+    _caption = null;
+    turn.capture.invalidate();
+    turn.port.removeListener(turn.listener);
+    _closingTurn = turn;
+    final close = _retiring = Future<void>.sync(turn.port.stop);
+    _changed('Quay về chờ Hey Robot…');
+    unawaited(
+      close
+          .then<void>(
+            (_) async {
+              if (!identical(_retiring, close)) return;
+              _retiring = null;
+              _closingTurn = null;
+              _finishingTurn = false;
+              if (!_current(turn.generation)) return;
+              try {
+                // The wire has been retired before native KWS resumes. The native
+                // callback "armed", not the preceding command or hold, enables a hit.
+                await _bridge.call('rearm');
+              } catch (_) {
+                if (_current(turn.generation)) await stop();
+              }
+            },
+            onError: (Object _) async {
+              if (_current(turn.generation))
+                await stop().catchError((Object _) {});
+            },
+          )
+          .catchError((Object _) {}),
+    );
+  }
+
+  Future<void> stop() {
+    if (_stopping case final pending?) return pending;
+    if (!active) return Future.value();
+    ++_generation;
+    _enabled = false;
+    _mayAcceptKeyword = false;
+    _profile = null;
+    _caption = null;
+    final turn = _turn;
+    _turn = null;
+    if (turn != null) {
+      turn.capture.invalidate();
+      turn.port.removeListener(turn.listener);
+      _closingTurn = turn;
+    }
+    final settling = _retiring;
+    final stop =
+        _stopping = _settleStop(
+          settling == null ? _closingTurn : null,
+          settling,
+        );
+    _changed('Đang tắt mic Hey Robot…');
+    return stop;
+  }
+
+  Future<void> _settleStop(_LockTurn? turn, Future<void>? settling) async {
+    try {
+      await Future.wait<void>([
+        Future<void>.sync(() => _bridge.call('stop')),
+        if (turn != null) Future<void>.sync(turn.port.stop),
+        if (settling != null) settling,
+      ]);
+      _closingTurn = null;
+      _uncertain = false;
+    } catch (_) {
+      _uncertain = true;
+      throw StateError('Chưa xác nhận đã tắt mic Hey Robot.');
+    } finally {
+      _finishingTurn = false;
+      _stopping = null;
+      _retiring = null;
+      _changed(_uncertain ? 'Chưa xác nhận mic đã tắt' : '');
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    final closing = stop();
+    _disposed = true;
+    _bridge.detach();
+    unawaited(closing.catchError((Object _) {}));
+    super.dispose();
+  }
+}
+
+class _LockTurn {
+  _LockTurn(this.generation, this.port, this.capture);
+  final int generation;
+  final HomeWakePort port;
+  final _PostCueCapture capture;
+  late final XiaozhiServiceListener listener;
+  VoiceHomePhase phase = VoiceHomePhase.wakeStarting;
+}
+
+class _PostCueCapture implements VoiceWakeCapture {
+  static const _limit = 8;
+  final _buffer = ListQueue<Uint8List>();
+  void Function(Uint8List)? _pcm;
+  bool _ready = false;
+  bool _valid = true;
+
+  @override
+  Future<void> open(
+    bool Function() current,
+    void Function(Uint8List) pcm,
+    VoidCallback onInputLost,
+  ) async {
+    if (!_valid || !current()) throw StateError('Lượt nói đã hủy.');
+    _pcm = pcm;
+  }
+
+  bool add(Uint8List bytes) {
+    if (!_valid) return true;
+    if (bytes.isEmpty || bytes.length > 1280 || bytes.length.isOdd)
+      return false;
+    if (_ready) {
+      _pcm?.call(bytes);
+    } else {
+      if (_buffer.length >= _limit) return false;
+      _buffer.addLast(Uint8List.fromList(bytes));
+    }
+    return true;
+  }
+
+  void release() {
+    if (!_valid) return;
+    _ready = true;
+    while (_buffer.isNotEmpty) {
+      final frame = _buffer.removeFirst();
+      try {
+        _pcm?.call(frame);
+      } finally {
+        frame.fillRange(0, frame.length, 0);
+      }
+    }
+  }
+
+  void invalidate() {
+    _valid = false;
+    _pcm = null;
+    while (_buffer.isNotEmpty) {
+      final frame = _buffer.removeFirst();
+      frame.fillRange(0, frame.length, 0);
+    }
+  }
+
+  @override
+  Future<void> close() async => invalidate();
+}
+
+/// Do not play a downlink packet until native has synchronously closed its
+/// microphone command gate and promoted the explicitly started service.
+class _HeldWakePlayback implements VoiceWakePlayback {
+  _HeldWakePlayback({
+    required LockWakeBridge bridge,
+    required VoiceWakePlayback delegate,
+    required bool Function() isCurrent,
+    required VoidCallback unavailable,
+  }) : _bridge = bridge,
+       _delegate = delegate,
+       _isCurrent = isCurrent,
+       _unavailable = unavailable;
+
+  final LockWakeBridge _bridge;
+  final VoiceWakePlayback _delegate;
+  final bool Function() _isCurrent;
+  final VoidCallback _unavailable;
+  bool _stopped = false;
+  bool _focus = false;
+  Future<void>? _prepared;
+  bool get _current => !_stopped && _isCurrent();
+
+  @override
+  Future<bool> acquire() async => _current;
+
+  Future<void> _prepare() async {
+    if (!_current) return;
+    await _bridge.call('hold');
+    if (!_current) return;
+    _focus = await _delegate.acquire();
+    if (_current && !_focus) throw StateError('Không mở được âm thanh.');
+  }
+
+  @override
+  Future<void> play(Uint8List packet) async {
+    try {
+      await (_prepared ??= _prepare());
+      if (_current && _focus) await _delegate.play(packet);
+    } catch (_) {
+      if (_current) _unavailable();
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> stop() async {
+    _stopped = true;
+    try {
+      await _prepared;
+    } catch (_) {
+      // Focus failure cannot authorize playback.
+    }
+    await _delegate.stop();
+  }
+
+  @override
+  Future<void> release() async {
+    if (!_focus) return;
+    await _delegate.release();
+    _focus = false;
+  }
+
+  @override
+  Future<bool> waitForPlaybackDrain() async {
+    await _prepared;
+    return _current && await _delegate.waitForPlaybackDrain();
+  }
+}
+
+class _LockWakeOutput implements VoiceWakePlayback {
+  _LockWakeOutput(this._interrupt);
+  final VoidCallback _interrupt;
+  StreamSubscription<AudioInterruptionEvent>? _interruptions;
+  StreamSubscription<void>? _noisy;
+
+  @override
+  Future<bool> acquire() async {
+    final session = await AudioSession.instance;
+    _interruptions = session.interruptionEventStream.listen((event) {
+      if (event.begin) _interrupt();
+    });
+    _noisy = session.becomingNoisyEventStream.listen((_) => _interrupt());
+    await session.configure(const AudioSessionConfiguration.speech());
+    return session.setActive(true);
+  }
+
+  @override
+  Future<void> release() async {
+    final session = await AudioSession.instance;
+    await session.setActive(false);
+  }
+
+  @override
+  Future<void> play(Uint8List packet) => AudioUtil.playOpusData(packet);
+  @override
+  Future<void> stop() async {
+    await _interruptions?.cancel();
+    await _noisy?.cancel();
+    _interruptions = null;
+    _noisy = null;
+    await AudioUtil.stopPlaying();
+  }
+
+  @override
+  Future<bool> waitForPlaybackDrain() => AudioUtil.waitForPlaybackDrain();
+}

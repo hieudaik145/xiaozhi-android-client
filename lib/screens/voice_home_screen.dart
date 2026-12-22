@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
@@ -11,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/xiaozhi_config.dart';
 import '../providers/config_provider.dart';
 import '../providers/conversation_provider.dart';
+import '../services/android_lock_wake_controller.dart';
 import '../services/android_voice_wake_port.dart';
 import '../services/voice_home_controller.dart';
 import '../services/voice_home_history.dart';
@@ -26,10 +28,16 @@ import 'xiaozhi_ota_screen.dart';
 /// No port is constructed until the controller accepts an eligible foreground
 /// start. Selecting a profile and opening Home do not create a conversation.
 class VoiceHomeScreen extends StatefulWidget {
-  const VoiceHomeScreen({super.key, this.controller, this.preferences});
+  const VoiceHomeScreen({
+    super.key,
+    this.controller,
+    this.preferences,
+    this.lockWake,
+  });
 
   final VoiceHomeController? controller;
   final SharedPreferences? preferences;
+  final AndroidLockWakeController? lockWake;
 
   static const profileKey = ConfigProvider.voiceHomeProfileKey;
   static const autoListenKey = ConfigProvider.voiceHomeAutoListenKey;
@@ -41,6 +49,8 @@ class VoiceHomeScreen extends StatefulWidget {
 class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     with WidgetsBindingObserver {
   VoiceHomeController? _controller;
+  AndroidLockWakeController? _lockWake;
+  bool _askingLockWake = false;
   SharedPreferences? _prefs;
   ConfigProvider? _profiles;
   VoiceHomeHistory? _history;
@@ -99,13 +109,31 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
               ),
           onAcceptedEvent: _onAcceptedEvent,
         );
+    final lockWake =
+        _lockWake =
+            widget.lockWake ??
+            (!kIsWeb &&
+                    Platform.isAndroid &&
+                    defaultTargetPlatform == TargetPlatform.android &&
+                    widget.controller == null
+                ? AndroidLockWakeController()
+                : null);
+    lockWake?.addListener(_changed);
+    // A new Activity cannot inherit consent or race a retiring native mic.
+    await lockWake?.clearOrphanedService();
+    if (!mounted) {
+      if (widget.controller == null) controller.dispose();
+      return;
+    }
     controller.addListener(_changed);
     profiles.addListener(_profileChanged);
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     setState(() => _controller = controller);
     await controller.initialize(
       profile: _selectedProfile(),
-      autoListen: preferences.get(VoiceHomeScreen.autoListenKey) == true,
+      autoListen:
+          (lockWake?.active != true) &&
+          preferences.get(VoiceHomeScreen.autoListenKey) == true,
       foreground: lifecycle == AppLifecycleState.resumed,
     );
     if (!mounted) return;
@@ -171,6 +199,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         !ConfigProvider.hasSameVoiceTrust(controller.profile, next);
     final replacing = controller.replaceProfile(next);
     try {
+      await _lockWake?.stop();
       if (trustChanged && controller.autoListen) {
         await controller.setAutoListen(false);
       }
@@ -199,7 +228,10 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
 
   Future<void> _pause() async {
     _history?.resetSession();
-    await _controller?.pauseAndHide();
+    await Future.wait<void>([
+      if (_controller != null) _controller!.pauseAndHide(),
+      if (_lockWake != null) _lockWake!.stop(),
+    ]);
   }
 
   void _run(Future<void> operation) {
@@ -223,6 +255,13 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     WidgetsBinding.instance.removeObserver(this);
     _profiles?.removeListener(_profileChanged);
     _history?.dispose();
+    final lockWake = _lockWake;
+    lockWake?.removeListener(_changed);
+    if (widget.lockWake == null) {
+      lockWake?.dispose();
+    } else if (lockWake != null) {
+      _run(lockWake.stop());
+    }
     final controller = _controller;
     controller?.removeListener(_changed);
     if (widget.controller == null) {
@@ -255,6 +294,80 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     } finally {
       _opening = false;
     }
+  }
+
+  Future<void> _armLockWake() async {
+    final lockWake = _lockWake;
+    final controller = _controller;
+    final profile = controller?.profile;
+    if (_askingLockWake ||
+        _opening ||
+        lockWake == null ||
+        lockWake.active ||
+        controller == null ||
+        profile == null ||
+        ModalRoute.isCurrentOf(context) != true ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _askingLockWake = true;
+    bool visible() =>
+        mounted &&
+        !_opening &&
+        controller.foreground &&
+        identical(controller.profile, profile) &&
+        ModalRoute.isCurrentOf(context) == true &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    try {
+      if (Uri.tryParse(profile.websocketUrl)?.scheme != 'wss') {
+        _lockWakeNotice(
+          'Hey Robot khi khóa màn cần hồ sơ WebSocket bảo mật (WSS).',
+        );
+        return;
+      }
+      // Never hand a live/closing ordinary recorder to the native service.
+      await controller.pauseAndHide();
+      if (!visible()) return;
+      if (!(await Permission.microphone.status).isGranted) {
+        _lockWakeNotice('Cấp quyền mic trước khi bật Hey Robot.');
+        return;
+      }
+      var notification = await Permission.notification.status;
+      if (!notification.isGranted &&
+          !notification.isPermanentlyDenied &&
+          !notification.isRestricted &&
+          visible()) {
+        notification = await Permission.notification.request();
+      }
+      if (!notification.isGranted) {
+        if (mounted)
+          _lockWakeNotice('Bật thông báo Android để có nút Tắt mic.');
+        return;
+      }
+      if (!visible()) {
+        if (mounted && !_opening && identical(controller.profile, profile)) {
+          _lockWakeNotice('Quay lại màn robot rồi bật Hey Robot.');
+        }
+        return;
+      }
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      await lockWake.start(profile);
+    } catch (_) {
+      if (mounted) {
+        _lockWakeNotice(
+          'Chưa bật được Hey Robot. Kiểm tra quyền mic và thông báo.',
+        );
+      }
+    } finally {
+      _askingLockWake = false;
+    }
+  }
+
+  void _lockWakeNotice(String message) {
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   bool _openingMicSettings = false;
@@ -391,6 +504,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         !_opening &&
         !controller.trayVisible &&
         !controller.cleanupUncertain &&
+        _lockWake?.active != true &&
         {
           VoiceHomePhase.noProfile,
           VoiceHomePhase.permissionRequired,
@@ -413,12 +527,21 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
                     ? VoiceHomePhase.error
                     : controller?.phase ?? VoiceHomePhase.loading,
             trayVisible: controller?.trayVisible ?? false,
-            caption: controller?.caption,
+            caption:
+                _lockWake?.active == true
+                    ? _lockWake?.caption
+                    : controller?.caption,
+            lockWakeStatus: _lockWake?.status,
+            onArmLockWake:
+                _lockWake == null ? null : () => _run(_armLockWake()),
+            onStopLockWake:
+                _lockWake == null ? null : () => _run(_lockWake!.stop()),
             microphonePermission: controller?.microphonePermission,
             onArmWake:
                 controller?.supportsWake == true
                     ? () {
                       if (!_opening &&
+                          _lockWake?.active != true &&
                           ModalRoute.isCurrentOf(context) == true) {
                         _run(controller!.armWake());
                       }
@@ -430,6 +553,10 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
             wakeError: controller?.wakeError ?? false,
             onFaceTap: () {
               if (_opening || controller == null) return;
+              if (_lockWake?.active == true) {
+                controller.tapBackground();
+                return;
+              }
               if (controller.trayVisible) _history?.resetSession();
               _run(controller.tapFace());
             },

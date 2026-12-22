@@ -1,8 +1,40 @@
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// The opt-in lock-screen experiment must not silently pull an opaque
+// native dependency into release builds. See ROBOTAI-ANDROID-LOCK-WAKE.vi.md.
+val lockWakeAar = file("local-deps/sherpa-onnx-lockwake.aar")
+val lockWakeDigest = file("local-deps/sherpa-onnx-lockwake.sha256")
+val lockWakeExpectedDigest = "733a861f807b9ba02e1debfbd37e986fb2baa77c2d11b3d2daac635852e406e5"
+check(lockWakeAar.isFile && lockWakeDigest.isFile) {
+    "Missing verified Sherpa lock-wake dependency. See ROBOTAI-ANDROID-LOCK-WAKE.vi.md."
+}
+val sha = MessageDigest.getInstance("SHA-256")
+lockWakeAar.inputStream().use { input ->
+    val bytes = ByteArray(65536)
+    while (true) {
+        val count = input.read(bytes)
+        if (count < 0) break
+        sha.update(bytes, 0, count)
+    }
+}
+val lockWakeActualDigest = sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+check(lockWakeDigest.readText().trim() == lockWakeActualDigest &&
+    lockWakeActualDigest == lockWakeExpectedDigest) {
+    "Sherpa lock-wake dependency SHA-256 mismatch."
+}
+dependencies {
+    debugImplementation(files(lockWakeAar))
+}
+
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { it.enable = false }
 }
 
 android {
