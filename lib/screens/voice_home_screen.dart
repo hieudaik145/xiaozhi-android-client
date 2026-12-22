@@ -29,8 +29,8 @@ class VoiceHomeScreen extends StatefulWidget {
   final VoiceHomeController? controller;
   final SharedPreferences? preferences;
 
-  static const profileKey = 'robotai.voiceHome.profile.v1';
-  static const autoListenKey = 'robotai.voiceHome.autoListen.v1';
+  static const profileKey = ConfigProvider.voiceHomeProfileKey;
+  static const autoListenKey = ConfigProvider.voiceHomeAutoListenKey;
 
   @override
   State<VoiceHomeScreen> createState() => _VoiceHomeScreenState();
@@ -47,6 +47,8 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
   bool _ready = false;
   bool _loadFailed = false;
   bool _changedWhileOpening = false;
+  XiaozhiConfig? _pendingOptIn;
+  bool _writingVoicePreference = false;
   static const _surface = Color(0xff0a0e1a);
 
   @override
@@ -86,14 +88,11 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
               () async => (await Permission.microphone.status).isGranted,
           requestMicPermission:
               () async => (await Permission.microphone.request()).isGranted,
-          persistAutoListen: (enabled) async {
-            if (!await preferences.setBool(
-              VoiceHomeScreen.autoListenKey,
-              enabled,
-            )) {
-              throw StateError('Không lưu được tùy chọn giọng nói.');
-            }
-          },
+          persistAutoListen:
+              (enabled) => profiles.setVoiceHomeAutoListen(
+                enabled,
+                _controller?.profile,
+              ),
           onAcceptedEvent: _onAcceptedEvent,
         );
     controller.addListener(_changed);
@@ -103,7 +102,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     await controller.initialize(
       profile: _selectedProfile(),
       autoListen: preferences.get(VoiceHomeScreen.autoListenKey) == true,
-      foreground: lifecycle == null || lifecycle == AppLifecycleState.resumed,
+      foreground: lifecycle == AppLifecycleState.resumed,
     );
     if (!mounted) return;
     _ready = true;
@@ -164,9 +163,13 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     final controller = _controller;
     if (controller == null) return;
     // replaceProfile invalidates a pending start synchronously and never dials.
+    final trustChanged =
+        !ConfigProvider.hasSameVoiceTrust(controller.profile, next);
     final replacing = controller.replaceProfile(next);
     try {
-      if (controller.autoListen) await controller.setAutoListen(false);
+      if (trustChanged && controller.autoListen) {
+        await controller.setAutoListen(false);
+      }
     } finally {
       await replacing;
     }
@@ -318,6 +321,9 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
                     controller.profile == null
                         ? null
                         : (enabled) async {
+                          if (_writingVoicePreference) return;
+                          _writingVoicePreference = true;
+                          _pendingOptIn = enabled ? controller.profile : null;
                           try {
                             await controller.setAutoListen(enabled);
                           } catch (_) {
@@ -329,6 +335,9 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
                                 ),
                               ),
                             );
+                          } finally {
+                            _pendingOptIn = null;
+                            _writingVoicePreference = false;
                           }
                         },
               ),

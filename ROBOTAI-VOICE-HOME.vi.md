@@ -4,7 +4,7 @@
 
 - Mở app vào màn robot. Lần chạm đầu chỉ hiện **Tin nhắn** và **Cài đặt**; không bắt đầu/dừng mic hoặc thay phụ đề. Khi thanh đã hiện, chạm mặt robot để nghe tiếp hoặc dừng; chạm vùng trống để ẩn thanh. Có nhãn điều khiển cho trình đọc màn hình.
 - Tin nhắn và Cài đặt mở màn riêng. Màn Tin nhắn vẫn có các hội thoại, tìm kiếm cũ và tìm trong nội dung tin nhắn lưu trên máy; hội thoại dịch vụ cũ chỉ đọc. Về robot luôn ở trạng thái nghỉ; không bật mic lại. Back ở màn đang thu âm dừng phiên; chỉ truyền Back bình thường khi trạng thái đã an toàn và thanh đã ẩn.
-- Vào **Thiết lập Xiaozhi** để chọn hồ sơ dành riêng cho màn robot, kích hoạt OTA hoặc cấu hình WebSocket thủ công. Việc chọn hồ sơ, cấp quyền mic hoặc quay lại từ Cài đặt không tự mở mic. Tùy chọn **Tự nghe khi mở app** mặc định tắt. Nếu đã bật, chỉ lượt khởi tạo app ở tiền cảnh khi hồ sơ đã chọn còn hợp lệ và Android đã cấp quyền mới được tự nghe; app không hỏi quyền trong lúc tự mở. Chọn hồ sơ khác sẽ cần bật lại tùy chọn này.
+- Vào **Thiết lập Xiaozhi** để chọn hồ sơ dành riêng cho màn robot, kích hoạt OTA hoặc cấu hình WebSocket thủ công. Việc chọn hồ sơ, cấp quyền mic hoặc quay lại từ Cài đặt không tự mở mic. Tùy chọn **Tự nghe khi mở app** mặc định tắt. Nếu đã bật, chỉ lượt khởi tạo app ở tiền cảnh khi hồ sơ đã chọn còn hợp lệ và Android đã cấp quyền mới được tự nghe; app không hỏi quyền trong lúc tự mở. Chọn hồ sơ khác sẽ cần bật lại tùy chọn này. Nếu thay đổi địa chỉ, token hoặc định danh kết nối của hồ sơ đang chọn, app lưu tắt tự nghe trước khi ghi thay đổi hồ sơ. Nếu việc tắt không lưu được, app giữ nguyên cấu hình. Đổi tên đơn thuần không hủy tùy chọn.
 
 ## An toàn và tài nguyên
 

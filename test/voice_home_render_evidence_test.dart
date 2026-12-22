@@ -170,6 +170,8 @@ Future<_Fixture> _mount(
   tester.view.physicalSize = size;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  // Flutter widget tests have no platform-pushed initial lifecycle.
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   SharedPreferences.setMockInitialValues(
     _seed(profile: profile, sampleChats: sampleChats),
   );

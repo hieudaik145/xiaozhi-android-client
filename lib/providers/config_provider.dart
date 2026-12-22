@@ -10,6 +10,8 @@ import '../services/xiaozhi_ota_service.dart';
 
 class ConfigProvider extends ChangeNotifier {
   static const _xiaozhiKey = 'xiaozhiConfigs';
+  static const voiceHomeProfileKey = 'robotai.voiceHome.profile.v1';
+  static const voiceHomeAutoListenKey = 'robotai.voiceHome.autoListen.v1';
   final CredentialStore _credentials;
   final List<XiaozhiConfig> _xiaozhiConfigs = [];
   bool _isLoaded = false;
@@ -117,9 +119,12 @@ class ConfigProvider extends ChangeNotifier {
     String Function(T) getId,
     Map<String, dynamic> Function(T) serialize, {
     required bool create,
+    Future<void> Function(SharedPreferences, T?)? beforeWrite,
   }) => _serial(() async {
     final index = items.indexWhere((item) => getId(item) == id);
     if (!create && index < 0) throw StateError('Không tìm thấy hồ sơ.');
+    final prefs = await SharedPreferences.getInstance();
+    await beforeWrite?.call(prefs, index < 0 ? null : items[index]);
     final key = _key(group, id);
     final previous = await _credentials.read(key);
     if (secret.isEmpty) {
@@ -134,11 +139,7 @@ class ConfigProvider extends ChangeNotifier {
       next[index] = entry;
     }
     try {
-      await _save(
-        await SharedPreferences.getInstance(),
-        group,
-        next.map(serialize),
-      );
+      await _save(prefs, group, next.map(serialize));
     } catch (_) {
       if (previous == null) {
         await _credentials.delete(key);
@@ -262,7 +263,59 @@ class ConfigProvider extends ChangeNotifier {
     (v) => v.id,
     (v) => v.toJson(),
     create: create,
+    beforeWrite: (prefs, previous) async {
+      if (previous != null &&
+          prefs.get(voiceHomeProfileKey) == previous.id &&
+          !hasSameVoiceTrust(previous, c)) {
+        // Always write before changing credential or metadata, even if the
+        // prefs cache now reads false after a failed earlier platform write.
+        await _writeVoiceConsent(prefs, false);
+      }
+    },
   );
+
+  /// Consent changes and connection edits share the same write queue.
+  /// An enable request must still match the exact Home-selected connection.
+  Future<void> setVoiceHomeAutoListen(bool enabled, XiaozhiConfig? expected) =>
+      _serial(() async {
+        final prefs = await SharedPreferences.getInstance();
+        if (enabled) {
+          final selected = prefs.get(voiceHomeProfileKey);
+          final current =
+              _xiaozhiConfigs
+                  .where((profile) => profile.id == selected)
+                  .firstOrNull;
+          if (current == null ||
+              expected == null ||
+              !hasSameVoiceTrust(current, expected)) {
+            throw StateError('Hồ sơ giọng nói đã thay đổi.');
+          }
+        }
+        await _writeVoiceConsent(prefs, enabled);
+      });
+
+  static Future<void> _writeVoiceConsent(
+    SharedPreferences prefs,
+    bool enabled,
+  ) async {
+    if (!await prefs.setBool(voiceHomeAutoListenKey, enabled)) {
+      // SharedPreferences caches values before the platform confirms the
+      // write. A failed revoke must never authorize changing the profile.
+      throw StateError('Không lưu được tùy chọn tự nghe; hồ sơ chưa đổi.');
+    }
+  }
+
+  static bool hasSameVoiceTrust(XiaozhiConfig? a, XiaozhiConfig? b) =>
+      identical(a, b) ||
+      a != null &&
+          b != null &&
+          a.id == b.id &&
+          a.websocketUrl == b.websocketUrl &&
+          a.macAddress == b.macAddress &&
+          a.clientId == b.clientId &&
+          a.otaEndpoint == b.otaEndpoint &&
+          a.token == b.token;
+
   Future<void> deleteXiaozhiConfig(String id) =>
       _delete(_xiaozhiConfigs, _xiaozhiKey, id, (v) => v.id, (v) => v.toJson());
 
