@@ -13,9 +13,20 @@ enum XiaozhiServiceEventType {
   error,
   userMessage,
   autoVoicePhase,
+  voiceCaption,
 }
 
 enum XiaozhiAutoVoicePhase { listening, playing, interrupted }
+
+enum XiaozhiCaptionSpeaker { user, assistant }
+
+/// Ephemeral display data for hands-free calls, distinct from chat messages.
+class XiaozhiVoiceCaption {
+  const XiaozhiVoiceCaption(this.speaker, this.text);
+
+  final XiaozhiCaptionSpeaker speaker;
+  final String text;
+}
 
 class XiaozhiServiceEvent {
   const XiaozhiServiceEvent(this.type, [this.data]);
@@ -72,6 +83,7 @@ class _AutoVoiceTurn {
   bool terminal = false;
   bool draining = false;
   bool interrupting = false;
+  bool captionWaitingForSpeech = false;
   bool warned = false;
   int revision = 0;
   Timer? watchdog;
@@ -428,6 +440,28 @@ class XiaozhiService {
     _autoPhase(XiaozhiAutoVoicePhase.listening);
   }
 
+  void _emitVoiceCaption(
+    _AutoVoiceTurn? call,
+    XiaozhiCaptionSpeaker speaker,
+    String rawText,
+  ) {
+    final text = rawText.trim();
+    if (call == null || !_isCurrentAuto(call) || text.isEmpty) return;
+    if (call.captionWaitingForSpeech) {
+      // No turn IDs are available. After an explicit abort, require the next
+      // recognized speech while listening before showing reply fragments again.
+      // This only gates captions; audio and chat events are unchanged.
+      if (speaker != XiaozhiCaptionSpeaker.user || call.gated) return;
+      call.captionWaitingForSpeech = false;
+    }
+    _emit(
+      XiaozhiServiceEvent(
+        XiaozhiServiceEventType.voiceCaption,
+        XiaozhiVoiceCaption(speaker, text),
+      ),
+    );
+  }
+
   void _onMessage(Object? packet) {
     final turn = _textTurn;
     final diagnostics = _activeVoiceDiagnostics;
@@ -470,6 +504,7 @@ class XiaozhiService {
         if (text is String && text.isNotEmpty) {
           diagnostics?.count(VoiceMetric.sttNonempty);
           _emit(XiaozhiServiceEvent(XiaozhiServiceEventType.userMessage, text));
+          _emitVoiceCaption(auto, XiaozhiCaptionSpeaker.user, text);
         }
       case 'tts':
         final state = packet['state'];
@@ -512,6 +547,7 @@ class XiaozhiService {
             _emit(
               XiaozhiServiceEvent(XiaozhiServiceEventType.textMessage, text),
             );
+            _emitVoiceCaption(auto, XiaozhiCaptionSpeaker.assistant, text);
           }
         }
       case 'llm':
@@ -831,6 +867,7 @@ class XiaozhiService {
     if (auto != null && _isCurrentAuto(auto)) {
       if (auto.interrupting) return;
       auto.interrupting = true;
+      auto.captionWaitingForSpeech = true;
       auto.terminal = false;
       auto.revision++;
       auto.watchdog?.cancel();
