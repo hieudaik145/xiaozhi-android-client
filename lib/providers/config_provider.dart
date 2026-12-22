@@ -8,6 +8,10 @@ import '../models/xiaozhi_config.dart';
 import '../services/credential_store.dart';
 import '../services/xiaozhi_ota_service.dart';
 
+class XiaozhiProfileChanged implements Exception {
+  const XiaozhiProfileChanged();
+}
+
 class ConfigProvider extends ChangeNotifier {
   static const _xiaozhiKey = 'xiaozhiConfigs';
   static const voiceHomeProfileKey = 'robotai.voiceHome.profile.v1';
@@ -159,8 +163,17 @@ class ConfigProvider extends ChangeNotifier {
     String group,
     String id,
     String Function(T) getId,
-    Map<String, dynamic> Function(T) serialize,
-  ) => _serial(() async {
+    Map<String, dynamic> Function(T) serialize, {
+    T? expected,
+  }) => _serial(() async {
+    // Recheck after any earlier profile writes in this queue finish.
+    if (expected != null &&
+        !identical(
+          items.where((item) => getId(item) == id).firstOrNull,
+          expected,
+        )) {
+      throw const XiaozhiProfileChanged();
+    }
     final next = items.where((item) => getId(item) != id).toList();
     if (next.length == items.length) return;
     final prefs = await SharedPreferences.getInstance();
@@ -316,8 +329,15 @@ class ConfigProvider extends ChangeNotifier {
           a.otaEndpoint == b.otaEndpoint &&
           a.token == b.token;
 
-  Future<void> deleteXiaozhiConfig(String id) =>
-      _delete(_xiaozhiConfigs, _xiaozhiKey, id, (v) => v.id, (v) => v.toJson());
+  Future<void> deleteXiaozhiConfig(String id, {XiaozhiConfig? expected}) =>
+      _delete(
+        _xiaozhiConfigs,
+        _xiaozhiKey,
+        id,
+        (v) => v.id,
+        (v) => v.toJson(),
+        expected: expected,
+      );
 
   Future<String> _getSimpleDeviceId() async {
     final deviceInfo = DeviceInfoPlugin();

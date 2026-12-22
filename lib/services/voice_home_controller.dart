@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../models/xiaozhi_config.dart';
 import 'xiaozhi_service.dart';
@@ -42,19 +43,19 @@ class _LiveVoice {
 class VoiceHomeController extends ChangeNotifier {
   VoiceHomeController({
     required HomeVoicePort Function(XiaozhiConfig) createPort,
-    required Future<bool> Function() hasMicPermission,
-    required Future<bool> Function() requestMicPermission,
+    required Future<PermissionStatus> Function() micPermissionStatus,
+    required Future<PermissionStatus> Function() requestMicPermission,
     required Future<void> Function(bool) persistAutoListen,
     void Function(XiaozhiConfig, XiaozhiServiceEvent)? onAcceptedEvent,
   }) : _createPort = createPort,
-       _hasMicPermission = hasMicPermission,
+       _micPermissionStatus = micPermissionStatus,
        _requestMicPermission = requestMicPermission,
        _persistAutoListen = persistAutoListen,
        _onAcceptedEvent = onAcceptedEvent;
 
   final HomeVoicePort Function(XiaozhiConfig) _createPort;
-  final Future<bool> Function() _hasMicPermission;
-  final Future<bool> Function() _requestMicPermission;
+  final Future<PermissionStatus> Function() _micPermissionStatus;
+  final Future<PermissionStatus> Function() _requestMicPermission;
   final Future<void> Function(bool) _persistAutoListen;
   final void Function(XiaozhiConfig, XiaozhiServiceEvent)? _onAcceptedEvent;
 
@@ -68,7 +69,7 @@ class VoiceHomeController extends ChangeNotifier {
   bool _trayVisible = false;
   bool _autoListen = false;
   bool _foreground = true;
-  bool? _permission;
+  PermissionStatus? _permission;
   bool _initialized = false;
   bool _disposed = false;
   bool _requestInFlight = false;
@@ -80,6 +81,7 @@ class VoiceHomeController extends ChangeNotifier {
   XiaozhiVoiceCaption? get caption => _caption;
   bool get autoListen => _autoListen;
   XiaozhiConfig? get profile => _profile;
+  PermissionStatus? get microphonePermission => _permission;
   bool get foreground => _foreground;
 
   /// On a teardown error the UI must not claim the microphone is off.
@@ -209,25 +211,28 @@ class VoiceHomeController extends ChangeNotifier {
         !_foreground ||
         _profile == null ||
         _requestInFlight ||
-        _phase != VoiceHomePhase.permissionRequired) {
+        _phase != VoiceHomePhase.permissionRequired ||
+        _permission?.isPermanentlyDenied == true ||
+        _permission?.isRestricted == true) {
       return;
     }
     final epoch = _generation;
     final requestedProfile = _profile;
     _requestInFlight = true;
     try {
-      final granted = await _requestMicPermission();
+      final status = await _requestMicPermission();
       if (!_isCurrent(epoch)) {
         // The OS prompt can briefly pause the app. Refresh only permission
         // display for the same profile if it has already returned; no start.
         if (_foreground &&
             _phase == VoiceHomePhase.permissionRequired &&
             identical(_profile, requestedProfile)) {
-          await _refreshPermission();
+          _permission = status;
+          _setPhase(_idlePhase);
         }
         return;
       }
-      _permission = granted;
+      _permission = status;
       _setPhase(_idlePhase);
     } catch (_) {
       if (_isCurrent(epoch)) _setPhase(VoiceHomePhase.error);
@@ -239,7 +244,7 @@ class VoiceHomeController extends ChangeNotifier {
   VoiceHomePhase get _idlePhase =>
       _profile == null
           ? VoiceHomePhase.noProfile
-          : _permission == false
+          : _permission != null && !_permission!.isGranted
           ? VoiceHomePhase.permissionRequired
           : VoiceHomePhase.standby;
 
@@ -255,9 +260,9 @@ class VoiceHomeController extends ChangeNotifier {
     if (_disposed || !_foreground || !_initialized || _profile == null) return;
     final epoch = _generation;
     try {
-      final granted = await _hasMicPermission();
+      final status = await _micPermissionStatus();
       if (!_isCurrent(epoch)) return;
-      _permission = granted;
+      _permission = status;
       if (_live == null &&
           _unsafePort == null &&
           _closing == null &&
@@ -285,10 +290,10 @@ class VoiceHomeController extends ChangeNotifier {
     try {
       await _shutdown();
       if (!_isCurrent(epoch)) return;
-      final granted = await _hasMicPermission();
+      final status = await _micPermissionStatus();
       if (!_isCurrent(epoch)) return;
-      _permission = granted;
-      if (!granted) {
+      _permission = status;
+      if (!status.isGranted) {
         _setPhase(VoiceHomePhase.permissionRequired);
         return;
       }

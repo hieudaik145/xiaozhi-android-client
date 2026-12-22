@@ -1,3 +1,4 @@
+import 'package:permission_handler/permission_handler.dart';
 import 'dart:async';
 
 import 'package:ai_assistant/models/xiaozhi_config.dart';
@@ -66,13 +67,17 @@ class _Fixture {
         ports.add(port as _Port);
         return port;
       },
-      hasMicPermission: () async {
+      micPermissionStatus: () async {
         statusCount++;
-        return status?.future ?? granted;
+        return (await (status?.future ?? Future.value(granted)))
+            ? PermissionStatus.granted
+            : PermissionStatus.denied;
       },
       requestMicPermission: () async {
         requestCount++;
-        return request?.future ?? granted;
+        return (await (request?.future ?? Future.value(granted)))
+            ? PermissionStatus.granted
+            : PermissionStatus.denied;
       },
       persistAutoListen: (value) async => preferences.add(value),
       onAcceptedEvent: (profile, event) => accepted.add((profile, event)),

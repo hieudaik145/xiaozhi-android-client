@@ -171,4 +171,28 @@ void main() {
       config.dispose();
     },
   );
+  test('confirmed deletion refuses a replacement queued before it', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = MemoryCredentials();
+    final profiles = ConfigProvider(credentials: store);
+    addTearDown(profiles.dispose);
+    await profiles.addXiaozhiConfig(
+      'Hồ sơ thử',
+      'wss://example.invalid/',
+      customMacAddress: 'device-fixture',
+      token: 'fake-fixture-token',
+    );
+    final original = profiles.xiaozhiConfigs.single;
+    final edit = profiles.updateXiaozhiConfig(
+      original.copyWith(name: 'Tên mới'),
+    );
+    final result = expectLater(
+      profiles.deleteXiaozhiConfig(original.id, expected: original),
+      throwsA(isA<XiaozhiProfileChanged>()),
+    );
+    await edit;
+    await result;
+    expect(profiles.xiaozhiConfigs.single.name, 'Tên mới');
+    expect(store.values.values, ['fake-fixture-token']);
+  });
 }

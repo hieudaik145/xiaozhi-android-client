@@ -1,3 +1,4 @@
+import 'package:permission_handler/permission_handler.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -187,7 +188,7 @@ Future<_Fixture> _mount(
   final port = fakePort ?? _OfflinePort();
   final controller = VoiceHomeController(
     createPort: (_) => port,
-    hasMicPermission: () async => true,
+    micPermissionStatus: () async => PermissionStatus.granted,
     requestMicPermission:
         () async =>
             throw StateError(

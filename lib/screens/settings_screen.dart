@@ -271,11 +271,12 @@ class _SettingsScreenState extends State<SettingsScreen>
                 child: Column(
                   children: [
                     if (xiaozhiConfigs.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.all(16),
+                      Padding(
+                        padding: const EdgeInsets.all(16),
                         child: Center(
                           child: Text(
                             'Chưa có dịch vụ Xiaozhi. Bấm nút thêm ở góc trên bên phải.',
+                            style: TextStyle(color: _secondaryColor),
                           ),
                         ),
                       )
@@ -908,10 +909,22 @@ class _SettingsScreenState extends State<SettingsScreen>
     final macAddressController = TextEditingController(text: config.macAddress);
     final tokenController = TextEditingController(text: config.token);
 
+    final colors = Theme.of(context).colorScheme;
+    final surface = widget.voiceHomeEntry ? _navy : colors.surface;
+    final fieldSurface =
+        widget.voiceHomeEntry ? _panel : colors.surfaceContainerHighest;
+    final ink = widget.voiceHomeEntry ? _ink : colors.onSurface;
+    final muted = widget.voiceHomeEntry ? _soft : colors.onSurfaceVariant;
+    final line = widget.voiceHomeEntry ? _line : colors.outline;
+    final action = widget.voiceHomeEntry ? _accent : colors.primary;
+    final onAction = widget.voiceHomeEntry ? _navy : colors.onPrimary;
+
     showDialog(
       context: context,
       builder:
           (context) => Dialog(
+            backgroundColor: surface,
+            surfaceTintColor: Colors.transparent,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(20),
             ),
@@ -919,7 +932,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             child: Container(
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: surface,
                 borderRadius: BorderRadius.circular(20),
                 boxShadow: [
                   BoxShadow(
@@ -939,31 +952,35 @@ class _SettingsScreenState extends State<SettingsScreen>
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Expanded(
-                          child: const Text(
+                          child: Text(
                             'Sửa dịch vụ Xiaozhi',
                             style: TextStyle(
+                              color: ink,
                               fontSize: 22,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.close),
+                          tooltip: 'Đóng',
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                          ),
+                          icon: Icon(Icons.close, color: ink),
                           onPressed: () => Navigator.pop(context),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
-                    const Text(
+                    Text(
                       'Chỉnh sửa cấu hình dịch vụ giọng nói Xiaozhi',
-                      style: TextStyle(color: Colors.grey, fontSize: 14),
+                      style: TextStyle(color: muted, fontSize: 14),
                     ),
                     const SizedBox(height: 24),
-                    const Text(
+                    Text(
                       'Tên dịch vụ',
                       style: TextStyle(
+                        color: ink,
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                       ),
@@ -971,9 +988,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                     const SizedBox(height: 8),
                     Container(
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: fieldSurface,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.grey.shade300),
+                        border: Border.all(color: line),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withOpacity(0.03),
@@ -985,21 +1002,25 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ),
                       child: TextField(
                         controller: nameController,
+                        style: TextStyle(color: ink),
+                        cursorColor: action,
                         decoration: InputDecoration(
                           hintText: 'Ví dụ: Xiaozhi gia đình',
-                          hintStyle: TextStyle(color: Colors.grey.shade400),
+                          hintStyle: TextStyle(color: muted),
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 16,
                             vertical: 14,
                           ),
+                          filled: false,
                           border: InputBorder.none,
                         ),
                       ),
                     ),
                     const SizedBox(height: 16),
-                    const Text(
+                    Text(
                       'Địa chỉ WebSocket',
                       style: TextStyle(
+                        color: ink,
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                       ),
@@ -1007,9 +1028,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                     const SizedBox(height: 8),
                     Container(
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: fieldSurface,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.grey.shade300),
+                        border: Border.all(color: line),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withOpacity(0.03),
@@ -1021,21 +1042,25 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ),
                       child: TextField(
                         controller: websocketUrlController,
+                        style: TextStyle(color: ink),
+                        cursorColor: action,
                         decoration: InputDecoration(
                           hintText: 'Ví dụ: wss://example.com',
-                          hintStyle: TextStyle(color: Colors.grey.shade400),
+                          hintStyle: TextStyle(color: muted),
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 16,
                             vertical: 14,
                           ),
+                          filled: false,
                           border: InputBorder.none,
                         ),
                       ),
                     ),
                     const SizedBox(height: 16),
-                    const Text(
+                    Text(
                       'Địa chỉ MAC',
                       style: TextStyle(
+                        color: ink,
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                       ),
@@ -1043,33 +1068,37 @@ class _SettingsScreenState extends State<SettingsScreen>
                     const SizedBox(height: 8),
                     Container(
                       decoration: BoxDecoration(
-                        color: const Color(0xFFF5F5F5),
+                        color: fieldSurface,
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.grey.shade300),
+                        border: Border.all(color: line),
                       ),
                       child: TextField(
                         controller: macAddressController,
+                        style: TextStyle(color: ink),
+                        cursorColor: action,
                         enabled: true,
                         decoration: InputDecoration(
                           hintText: 'Để trống để tự động tạo',
-                          hintStyle: TextStyle(color: Colors.grey.shade400),
+                          hintStyle: TextStyle(color: muted),
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 16,
                             vertical: 14,
                           ),
+                          filled: false,
                           border: InputBorder.none,
                         ),
                       ),
                     ),
                     const SizedBox(height: 4),
-                    const Text(
+                    Text(
                       'Để trống để tự tạo từ ID thiết bị',
-                      style: TextStyle(color: Colors.grey, fontSize: 12),
+                      style: TextStyle(color: muted, fontSize: 12),
                     ),
                     const SizedBox(height: 16),
-                    const Text(
+                    Text(
                       'Token xác thực',
                       style: TextStyle(
+                        color: ink,
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                       ),
@@ -1077,9 +1106,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                     const SizedBox(height: 8),
                     Container(
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: fieldSurface,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.grey.shade300),
+                        border: Border.all(color: line),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withOpacity(0.03),
@@ -1091,14 +1120,17 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ),
                       child: TextField(
                         controller: tokenController,
+                        style: TextStyle(color: ink),
+                        cursorColor: action,
                         obscureText: true,
                         enableSuggestions: false,
                         autocorrect: false,
-                        decoration: const InputDecoration(
-                          contentPadding: EdgeInsets.symmetric(
+                        decoration: InputDecoration(
+                          contentPadding: const EdgeInsets.symmetric(
                             horizontal: 16,
                             vertical: 14,
                           ),
+                          filled: false,
                           border: InputBorder.none,
                         ),
                       ),
@@ -1166,8 +1198,8 @@ class _SettingsScreenState extends State<SettingsScreen>
                         );
                       },
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.black,
-                        foregroundColor: Colors.white,
+                        backgroundColor: action,
+                        foregroundColor: onAction,
                         elevation: 4,
                         shadowColor: Colors.black.withOpacity(0.3),
                         padding: const EdgeInsets.symmetric(vertical: 16),
@@ -1187,8 +1219,8 @@ class _SettingsScreenState extends State<SettingsScreen>
                     OutlinedButton(
                       onPressed: () => Navigator.pop(context),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.black,
-                        side: const BorderSide(color: Colors.grey),
+                        foregroundColor: action,
+                        side: BorderSide(color: line),
                         padding: const EdgeInsets.symmetric(vertical: 16),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
@@ -1210,121 +1242,134 @@ class _SettingsScreenState extends State<SettingsScreen>
     );
   }
 
-  void _showDeleteXiaozhiConfigDialog(XiaozhiConfig config) {
-    showDialog(
+  Future<void> _showDeleteXiaozhiConfigDialog(XiaozhiConfig config) async {
+    final profiles = context.read<ConfigProvider>();
+    final colors = Theme.of(context).colorScheme;
+    final surface = widget.voiceHomeEntry ? _navy : colors.surface;
+    final ink = widget.voiceHomeEntry ? _ink : colors.onSurface;
+    final danger =
+        widget.voiceHomeEntry ? const Color(0xffffb0a1) : colors.error;
+    final onDanger = widget.voiceHomeEntry ? _navy : colors.onError;
+    var deleting = false;
+    String? error;
+    final deleted = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder:
-          (context) => Dialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.1),
-                    blurRadius: 12,
-                    spreadRadius: 0,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          (context) => StatefulBuilder(
+            builder:
+                (context, setDialogState) => PopScope(
+                  canPop: !deleting,
+                  child: AlertDialog(
+                    backgroundColor: surface,
+                    surfaceTintColor: Colors.transparent,
+                    scrollable: true,
+                    title: Row(
                       children: [
                         Expanded(
-                          child: const Text(
+                          child: Text(
                             'Xóa dịch vụ Xiaozhi',
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                            ),
+                            style: TextStyle(color: ink),
                           ),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.close),
-                          onPressed: () => Navigator.pop(context),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
+                          tooltip: 'Đóng',
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                          ),
+                          icon: Icon(Icons.close, color: deleting ? null : ink),
+                          onPressed:
+                              deleting ? null : () => Navigator.pop(context),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Xóa ${config.name}?',
-                      style: const TextStyle(fontSize: 16),
-                    ),
-                    const SizedBox(height: 24),
-                    ElevatedButton(
-                      onPressed: () {
-                        Provider.of<ConfigProvider>(
-                          context,
-                          listen: false,
-                        ).deleteXiaozhiConfig(config.id);
-
-                        Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: const Text('Đã xóa dịch vụ Xiaozhi'),
-                            backgroundColor: Colors.green.shade600,
-                            behavior: SnackBarBehavior.floating,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
+                    content: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Xóa ${config.name}?',
+                          style: TextStyle(color: ink),
+                        ),
+                        if (error case final message?) ...[
+                          const SizedBox(height: 12),
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              message,
+                              style: TextStyle(color: danger),
                             ),
-                            margin: const EdgeInsets.all(10),
                           ),
-                        );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.red,
-                        foregroundColor: Colors.white,
-                        elevation: 4,
-                        shadowColor: Colors.black.withOpacity(0.3),
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: const Text(
-                        'Xóa',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
+                        ],
+                        if (deleting) ...[
+                          const SizedBox(height: 12),
+                          const LinearProgressIndicator(),
+                          const SizedBox(height: 8),
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              'Đang xóa hồ sơ…',
+                              style: TextStyle(color: ink),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    const SizedBox(height: 8),
-                    OutlinedButton(
-                      onPressed: () => Navigator.pop(context),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.black,
-                        side: const BorderSide(color: Colors.grey),
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                    actions: [
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          foregroundColor: ink,
                         ),
+                        onPressed:
+                            deleting ? null : () => Navigator.pop(context),
+                        child: const Text('Hủy'),
                       ),
-                      child: const Text(
-                        'Hủy',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          backgroundColor: danger,
+                          foregroundColor: onDanger,
                         ),
+                        onPressed:
+                            deleting
+                                ? null
+                                : () async {
+                                  // Guard repeated callbacks before the disabled state repaints.
+                                  if (deleting) return;
+                                  setDialogState(() {
+                                    deleting = true;
+                                    error = null;
+                                  });
+                                  try {
+                                    await profiles.deleteXiaozhiConfig(
+                                      config.id,
+                                      expected: config,
+                                    );
+                                  } catch (failure) {
+                                    if (!context.mounted) return;
+                                    setDialogState(() {
+                                      deleting = false;
+                                      error =
+                                          failure is XiaozhiProfileChanged
+                                              ? 'Hồ sơ đã thay đổi. Đóng cửa sổ và chọn lại hồ sơ cần xóa.'
+                                              : 'Không thể xóa hồ sơ an toàn. Hãy thử lại.';
+                                    });
+                                    return;
+                                  }
+                                  if (context.mounted)
+                                    Navigator.of(context).pop(true);
+                                },
+                        child: const Text('Xóa'),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ),
           ),
     );
+    if (!mounted || deleted != true) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Đã xóa dịch vụ Xiaozhi')));
   }
 }

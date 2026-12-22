@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'dart:math' as math;
 import 'package:provider/provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:ai_assistant/models/conversation.dart';
 import 'package:ai_assistant/models/message.dart';
 import 'package:ai_assistant/models/xiaozhi_config.dart';
@@ -111,6 +112,11 @@ class _ChatScreenState extends State<_ActiveChatScreen>
   Future<void> _profileWork = Future.value();
   String? _profileError;
   bool _isForeground = true;
+  PermissionStatus? _micPermission;
+  bool _checkingMic = false;
+  bool _openingMicSettings = false;
+  int _micRevision = 0;
+  int _foregroundRevision = 0;
 
   bool _isVoiceInputMode = false;
   bool _chatExiting = false;
@@ -169,6 +175,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
       _profiles!.addListener(_onProfilesChanged);
       setState(() => _isVoiceInputMode = true);
       _onProfilesChanged();
+      unawaited(_refreshMicPermission());
     });
   }
 
@@ -228,9 +235,12 @@ class _ChatScreenState extends State<_ActiveChatScreen>
     if (_disposed || _chatExiting) return;
     if (state == AppLifecycleState.resumed) {
       if (!_isForeground) setState(() => _isForeground = true);
+      unawaited(_refreshMicPermission());
       return;
     }
     if (_isForeground) {
+      _foregroundRevision++;
+      _micRevision++;
       setState(() => _isForeground = false);
       _invalidateManualTurn();
     }
@@ -314,6 +324,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                     macAddress: config.macAddress,
                     clientId: config.clientId,
                     token: config.token,
+                    requestMicInAudio: false,
                   ))
               ..addListener(_handleXiaozhiMessage);
     setState(() => _profileError = null);
@@ -456,6 +467,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
             ),
         ],
         leading: IconButton(
+          tooltip: 'Quay lại',
           icon: Icon(
             Icons.arrow_back,
             color: _tone(_SignalChatTone.ink, Colors.black),
@@ -962,31 +974,151 @@ class _ChatScreenState extends State<_ActiveChatScreen>
     );
   }
 
-  Widget _buildVoiceInputArea() => ChatPushToTalk(
-    phase: _manualPhase,
-    enabled:
-        !_isLoading && !_openingCall && _isForeground && !_manualRestartBlocked,
-    signalPalette: widget.voiceHomeEntry,
-    onHoldStart: _beginManualTurn,
-    onHoldRelease: () => unawaited(_finishManualTurn(submit: true)),
-    onAbort: () => unawaited(_finishManualTurn(submit: false)),
-    onTapStart: _beginManualTurn,
-    onSwitchKeyboard: _switchToKeyboard,
-    onSwipeCancelChanged: (willCancel) {
-      if (_manualActive == null) return;
-      if (_manualPhase == ChatPushToTalkPhase.starting && willCancel) {
-        unawaited(_finishManualTurn(submit: false));
-      } else if (_manualPhase == ChatPushToTalkPhase.recording ||
-          _manualPhase == ChatPushToTalkPhase.cancelling) {
-        setState(() {
-          _manualPhase =
-              willCancel
-                  ? ChatPushToTalkPhase.cancelling
-                  : ChatPushToTalkPhase.recording;
-        });
+  bool get _micBlocked =>
+      _micPermission?.isPermanentlyDenied == true ||
+      _micPermission?.isRestricted == true;
+
+  void _showMicStatus(PermissionStatus status) {
+    if (mounted && !_disposed && !_chatExiting && _micPermission != status) {
+      setState(() => _micPermission = status);
+    }
+  }
+
+  Future<void> _refreshMicPermission() async {
+    if (!_routeVisible || _checkingMic) return;
+    final revision = ++_micRevision;
+    try {
+      final status = await Permission.microphone.status;
+      if (_routeVisible && revision == _micRevision) _showMicStatus(status);
+    } catch (_) {
+      // Requests below still fail closed if the plugin is unavailable.
+    }
+  }
+
+  Future<bool> _ensureMicPermission(bool Function() stillWanted) async {
+    if (_checkingMic || !stillWanted()) return false;
+    _checkingMic = true;
+    _micRevision++;
+    try {
+      var status = await Permission.microphone.status;
+      if (!stillWanted()) return false;
+      if (status.isDenied) status = await Permission.microphone.request();
+      _showMicStatus(status);
+      if (stillWanted() && status.isDenied) {
+        _showCustomSnackbar('Chưa có quyền mic. Thử lại hoặc dùng bàn phím.');
       }
-    },
-  );
+      return status.isGranted && stillWanted();
+    } finally {
+      _checkingMic = false;
+    }
+  }
+
+  Future<void> _openMicSettings() async {
+    if (!_routeVisible ||
+        _openingMicSettings ||
+        _micPermission?.isPermanentlyDenied != true)
+      return;
+    _openingMicSettings = true;
+    var opened = false;
+    try {
+      opened = await openAppSettings();
+    } catch (_) {
+      // Use the same manual instructions when Android refuses the intent.
+    } finally {
+      _openingMicSettings = false;
+    }
+    if (_routeVisible && !opened) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Mở Cài đặt Android → Ứng dụng → RobotAI → Quyền.'),
+        ),
+      );
+    }
+  }
+
+  Widget _buildVoiceInputArea() {
+    if (_micBlocked) {
+      final permanent = _micPermission == PermissionStatus.permanentlyDenied;
+      return SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                permanent
+                    ? 'Bật mic trong cài đặt ứng dụng hoặc dùng bàn phím.'
+                    : 'Thiết bị giới hạn quyền mic. Bạn vẫn có thể dùng bàn phím.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: _tone(
+                    _SignalChatTone.secondary,
+                    Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+              ),
+            ),
+            Wrap(
+              alignment: WrapAlignment.center,
+              children: [
+                if (permanent)
+                  TextButton(
+                    onPressed: _openMicSettings,
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                    ),
+                    child: const Text(
+                      'Mở cài đặt ứng dụng',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                IconButton(
+                  key: const Key('chat-ptt-keyboard'),
+                  tooltip: 'Chuyển sang bàn phím',
+                  onPressed: _switchToKeyboard,
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  icon: const Icon(Icons.keyboard_alt_outlined),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+    return ChatPushToTalk(
+      phase: _manualPhase,
+      enabled:
+          !_isLoading &&
+          !_openingCall &&
+          _isForeground &&
+          !_manualRestartBlocked,
+      signalPalette: widget.voiceHomeEntry,
+      onHoldStart: _beginManualTurn,
+      onHoldRelease: () => unawaited(_finishManualTurn(submit: true)),
+      onAbort: () => unawaited(_finishManualTurn(submit: false)),
+      onTapStart: _beginManualTurn,
+      onSwitchKeyboard: _switchToKeyboard,
+      onSwipeCancelChanged: (willCancel) {
+        if (_manualActive == null) return;
+        if (_manualPhase == ChatPushToTalkPhase.starting && willCancel) {
+          unawaited(_finishManualTurn(submit: false));
+        } else if (_manualPhase == ChatPushToTalkPhase.recording ||
+            _manualPhase == ChatPushToTalkPhase.cancelling) {
+          setState(() {
+            _manualPhase =
+                willCancel
+                    ? ChatPushToTalkPhase.cancelling
+                    : ChatPushToTalkPhase.recording;
+          });
+        }
+      },
+    );
+  }
 
   Widget _buildSendButton(bool hasText) {
     return IconButton(
@@ -1023,6 +1155,8 @@ class _ChatScreenState extends State<_ActiveChatScreen>
         _openingCall ||
         _isLoading ||
         _manualRestartBlocked ||
+        _checkingMic ||
+        _micBlocked ||
         profile == null) {
       return;
     }
@@ -1040,6 +1174,12 @@ class _ChatScreenState extends State<_ActiveChatScreen>
 
   Future<void> _startManualTurn(_ChatManualTurn turn) async {
     try {
+      if (!await _ensureMicPermission(() => _canStartManual(turn))) {
+        if (identical(_manualActive, turn)) {
+          unawaited(_finishManualTurn(submit: false));
+        }
+        return;
+      }
       final service = await _readyXiaozhi();
       if (!_canStartManual(turn) || !identical(service, _xiaozhiService)) {
         return;
@@ -1268,11 +1408,21 @@ class _ChatScreenState extends State<_ActiveChatScreen>
       return;
     setState(() => _openingCall = true);
     _clearManualSpeech();
+    final foregroundRevision = _foregroundRevision;
+    bool stillWanted() =>
+        _routeVisible && foregroundRevision == _foregroundRevision;
     try {
+      if (!await _ensureMicPermission(stillWanted)) {
+        if (_routeVisible && _micBlocked) {
+          // Preserve the draft and surface recovery beside the voice controls.
+          setState(() => _isVoiceInputMode = true);
+        }
+        return;
+      }
       final service = await _readyXiaozhi();
       await service.stopPlayback();
       if (!mounted ||
-          !_routeVisible ||
+          !stillWanted() ||
           _isLoading ||
           _manualBusy ||
           !identical(service, _xiaozhiService)) {

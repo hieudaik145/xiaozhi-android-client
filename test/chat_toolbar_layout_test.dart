@@ -6,6 +6,8 @@ import 'package:ai_assistant/screens/chat_screen.dart';
 import 'package:ai_assistant/screens/voice_call_screen.dart';
 import 'package:ai_assistant/services/xiaozhi_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -68,6 +70,13 @@ Future<void> _chatApp(
   required String title,
   XiaozhiService Function(XiaozhiConfig)? makeVoice,
 }) async {
+  const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(permissions, (call) async {
+    expect(call.method, 'checkPermissionStatus');
+    return PermissionStatus.granted.index;
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(permissions, null));
   SharedPreferences.setMockInitialValues({});
   final profiles = ConfigProvider(credentials: MemoryCredentials());
   final chats = ConversationProvider();

@@ -80,7 +80,10 @@ class ConversationTile extends StatelessWidget {
                         children: [
                           _buildTypeTag(context),
                           Text(
-                            _formatTime(conversation.lastMessageTime),
+                            formatConversationTime(
+                              conversation.lastMessageTime,
+                              now: DateTime.now(),
+                            ),
                             style: TextStyle(
                               fontSize: 14,
                               color:
@@ -195,41 +198,33 @@ class ConversationTile extends StatelessWidget {
       );
     }
   }
+}
 
-  String _formatTime(DateTime dateTime) {
-    final now = DateTime.now();
-    final difference = now.difference(dateTime);
-
-    if (difference.inDays > 0 && difference.inDays <= 1) {
-      return 'Hôm qua';
-    } else if (difference.inDays > 1 && difference.inDays <= 7) {
-      return '${_getWeekday(dateTime.weekday)}';
-    } else {
-      // 当天显示时间
-      final hour = dateTime.hour.toString().padLeft(2, '0');
-      final minute = dateTime.minute.toString().padLeft(2, '0');
-      return '$hour:$minute';
-    }
+/// Labels a message by local calendar day, not by elapsed 24-hour periods.
+String formatConversationTime(DateTime value, {required DateTime now}) {
+  final local = value.toLocal();
+  final today = now.toLocal();
+  // These UTC dates represent day labels only; a daylight-saving change
+  // cannot turn a calendar day into a 23- or 25-hour interval here.
+  final day = DateTime.utc(local.year, local.month, local.day);
+  final currentDay = DateTime.utc(today.year, today.month, today.day);
+  final daysAgo = currentDay.difference(day).inDays;
+  String twoDigits(int part) => part.toString().padLeft(2, '0');
+  if (daysAgo == 0) {
+    return '${twoDigits(local.hour)}:${twoDigits(local.minute)}';
   }
-
-  String _getWeekday(int weekday) {
-    switch (weekday) {
-      case 1:
-        return 'Thứ Hai';
-      case 2:
-        return 'Thứ Ba';
-      case 3:
-        return 'Thứ Tư';
-      case 4:
-        return 'Thứ Năm';
-      case 5:
-        return 'Thứ Sáu';
-      case 6:
-        return 'Thứ Bảy';
-      case 7:
-        return 'Chủ nhật';
-      default:
-        return '';
-    }
+  if (daysAgo == 1) return 'Hôm qua';
+  if (daysAgo >= 2 && daysAgo <= 7) {
+    return const [
+      'Thứ Hai',
+      'Thứ Ba',
+      'Thứ Tư',
+      'Thứ Năm',
+      'Thứ Sáu',
+      'Thứ Bảy',
+      'Chủ nhật',
+    ][local.weekday - 1];
   }
+  final date = '${twoDigits(local.day)}/${twoDigits(local.month)}';
+  return local.year == today.year ? date : '$date/${local.year}';
 }

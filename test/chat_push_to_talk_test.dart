@@ -21,6 +21,32 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'config_provider_test.dart' show MemoryCredentials;
 
+const _permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
+
+class _MockMic {
+  _MockMic({this.status = 1, this.result = 1, this.requestGate});
+  int status;
+  int result;
+  int requests = 0;
+  int openedSettings = 0;
+  final Completer<int>? requestGate;
+  Future<Object?> handle(MethodCall call) async {
+    switch (call.method) {
+      case 'checkPermissionStatus':
+        return status;
+      case 'requestPermissions':
+        requests++;
+        status = await (requestGate?.future ?? Future.value(result));
+        return <int, int>{7: status};
+      case 'openAppSettings':
+        openedSettings++;
+        return true;
+      default:
+        throw MissingPluginException(call.method);
+    }
+  }
+}
+
 const _fixtureProfile = 'ptt-offline-profile';
 const _fixtureThread = 'ptt-offline-thread';
 const _hold = Key('chat-ptt-hold');
@@ -156,7 +182,14 @@ Future<_Fixture> _mount(
   bool loadFonts = false,
   bool pushChat = false,
   Completer<void>? connectGate,
+  _MockMic? permissions,
 }) async {
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(
+    _permissions,
+    (permissions ?? _MockMic()).handle,
+  );
+  addTearDown(() => messenger.setMockMethodCallHandler(_permissions, null));
   final conversation = Conversation(
     id: _fixtureThread,
     configId: _fixtureProfile,
@@ -374,6 +407,112 @@ void _expectTextNotClipped(WidgetTester tester, Finder finder) {
 }
 
 void main() {
+  testWidgets(
+    'capture PTT recovery and keyboard fallback at 200 percent',
+    (tester) async {
+      await _loadFonts(tester);
+      final f = await _mount(
+        tester,
+        size: const Size(320, 720),
+        textScale: 2,
+        loadFonts: true,
+        permissions: _MockMic(status: 4),
+      );
+      final recovery = find.text('Mở cài đặt ứng dụng');
+      await tester.ensureVisible(recovery);
+      expect(recovery.hitTestable(), findsOneWidget);
+      expect(
+        find.byTooltip('Chuyển sang bàn phím').hitTestable(),
+        findsOneWidget,
+      );
+      await _capture(tester, f, 'mic-ptt-permanently-denied');
+      await _unmount(tester);
+    },
+    skip: _out.isEmpty || _fontPath.isEmpty || _iconsPath.isEmpty,
+  );
+
+  testWidgets(
+    'PTT permanently denied: explicit Settings, resume without recording',
+    (tester) async {
+      final mic = _MockMic(status: 0, result: 4);
+      final f = await _mount(
+        tester,
+        size: const Size(320, 720),
+        textScale: 2,
+        permissions: mic,
+      );
+      await _tap(tester, _start);
+      await tester.pumpAndSettle();
+      expect(mic.requests, 1);
+      expect(mic.openedSettings, 0);
+      expect(f.audio.startCalls, 0);
+      final settings = find.text('Mở cài đặt ứng dụng');
+      expect(settings, findsOneWidget);
+      final semantics = tester.ensureSemantics();
+      try {
+        final back = find.byTooltip('Quay lại');
+        await tester.pump();
+        final data = tester.getSemantics(back).getSemanticsData();
+        expect(data.tooltip == 'Quay lại' || data.label == 'Quay lại', isTrue);
+        expect(data.hasAction(ui.SemanticsAction.tap), isTrue);
+      } finally {
+        semantics.dispose();
+      }
+      expect(tester.takeException(), isNull);
+
+      await tester.ensureVisible(settings);
+      await tester.tap(settings);
+      expect(mic.openedSettings, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      mic.status = 1;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(f.audio.startCalls, 0);
+      expect(find.byKey(_start), findsOneWidget);
+      await _tap(tester, _start);
+      await _finishStart(tester, f);
+      await _unmount(tester);
+    },
+  );
+
+  testWidgets(
+    'releasing hold while the permission dialog waits never starts capture',
+    (tester) async {
+      final gate = Completer<int>();
+      final mic = _MockMic(status: 0, requestGate: gate);
+      final f = await _mount(tester, permissions: mic);
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(_hold)),
+      );
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(mic.requests, 1);
+      await gesture.up();
+      await tester.pump();
+      gate.complete(1);
+      await tester.pumpAndSettle();
+      expect(f.audio.startCalls, 0);
+      expect(mic.openedSettings, 0);
+      expect(find.byKey(_start), findsOneWidget);
+      await _tap(tester, _start);
+      await _finishStart(tester, f);
+      await _unmount(tester);
+    },
+  );
+
+  testWidgets('restricted mic has text fallback and does not open Settings', (
+    tester,
+  ) async {
+    final mic = _MockMic(status: 2);
+    await _mount(tester, permissions: mic);
+    expect(find.textContaining('Thiết bị giới hạn quyền mic'), findsOneWidget);
+    expect(find.text('Mở cài đặt ứng dụng'), findsNothing);
+    await _tap(tester, _keyboard);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(mic.requests, 0);
+    expect(mic.openedSettings, 0);
+    await _unmount(tester);
+  });
+
   testWidgets(
     'system Back invalidates pending native recorder while popping the Chat route',
     (tester) async {

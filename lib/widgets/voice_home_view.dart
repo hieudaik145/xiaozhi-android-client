@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../services/voice_home_controller.dart';
 import '../services/xiaozhi_service.dart';
@@ -23,6 +24,7 @@ class VoiceHomeView extends StatefulWidget {
     required this.onSetup,
     required this.onManualSetup,
     required this.onAuthorizeMicrophone,
+    this.microphonePermission,
   });
 
   final VoiceHomePhase phase;
@@ -35,6 +37,7 @@ class VoiceHomeView extends StatefulWidget {
   final VoidCallback onSetup;
   final VoidCallback onManualSetup;
   final VoidCallback onAuthorizeMicrophone;
+  final PermissionStatus? microphonePermission;
 
   @override
   State<VoiceHomeView> createState() => _VoiceHomeViewState();
@@ -108,7 +111,13 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
       mood: SignalFaceMood.resting,
       mic: 'Không thu âm',
       title: 'Chưa có quyền mic.',
-      hint: 'Bạn vẫn có thể dùng Tin nhắn.',
+      hint: switch (widget.microphonePermission) {
+        PermissionStatus.permanentlyDenied =>
+          'Bật mic trong cài đặt ứng dụng hoặc dùng Tin nhắn.',
+        PermissionStatus.restricted =>
+          'Thiết bị giới hạn quyền mic. Bạn vẫn có thể dùng Tin nhắn.',
+        _ => 'Bạn vẫn có thể dùng Tin nhắn.',
+      },
       color: _amber,
     ),
     VoiceHomePhase.standby => (
@@ -434,37 +443,47 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
 
   Widget _setupActions() {
     final needsProfile = widget.phase == VoiceHomePhase.noProfile;
+    final micRestricted = widget.microphonePermission?.isRestricted ?? false;
+    final micBlocked =
+        widget.microphonePermission?.isPermanentlyDenied ?? false;
     return Container(
       margin: const EdgeInsets.only(top: 13),
       width: double.infinity,
       constraints: const BoxConstraints(maxWidth: 300),
       child: Column(
         children: [
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              key: const ValueKey('voice-home-primary-setup'),
-              style: FilledButton.styleFrom(
-                backgroundColor: _accent,
-                foregroundColor: const Color(0xff101f31),
-                minimumSize: const Size(48, 48),
-                padding: const EdgeInsets.symmetric(
-                  vertical: 9,
-                  horizontal: 12,
+          if (needsProfile || !micRestricted)
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                key: const ValueKey('voice-home-primary-setup'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _accent,
+                  foregroundColor: const Color(0xff101f31),
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 9,
+                    horizontal: 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(13),
+                  ),
                 ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(13),
+                onPressed:
+                    needsProfile
+                        ? widget.onSetup
+                        : widget.onAuthorizeMicrophone,
+                child: Text(
+                  needsProfile
+                      ? 'Thiết lập Xiaozhi'
+                      : micBlocked
+                      ? 'Mở cài đặt ứng dụng'
+                      : 'Cấp quyền mic',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
-              ),
-              onPressed:
-                  needsProfile ? widget.onSetup : widget.onAuthorizeMicrophone,
-              child: Text(
-                needsProfile ? 'Thiết lập Xiaozhi' : 'Cấp quyền mic',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
-          ),
           if (needsProfile)
             TextButton(
               key: const ValueKey('voice-home-manual-setup'),

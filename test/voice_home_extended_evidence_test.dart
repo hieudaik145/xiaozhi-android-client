@@ -1,3 +1,4 @@
+import 'package:permission_handler/permission_handler.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -169,6 +170,7 @@ Future<_Fixture> _mount(
   double scale = 1,
   bool Function()? micPermission,
   Future<bool> Function()? requestPermission,
+  bool usePlatformPermission = false,
   Widget Function(ConversationProvider)? entry,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -192,13 +194,23 @@ Future<_Fixture> _mount(
   final port = _OfflinePort();
   final controller = VoiceHomeController(
     createPort: (_) => port,
-    hasMicPermission: () async => micPermission?.call() ?? true,
+    micPermissionStatus:
+        usePlatformPermission
+            ? () => Permission.microphone.status
+            : () async =>
+                (micPermission?.call() ?? true)
+                    ? PermissionStatus.granted
+                    : PermissionStatus.denied,
     requestMicPermission:
-        requestPermission ??
-        () async =>
-            throw StateError(
-              'launch and navigation must not request mic permission',
-            ),
+        usePlatformPermission
+            ? () => Permission.microphone.request()
+            : () async =>
+                (await (requestPermission?.call() ??
+                        (throw StateError(
+                          'launch and navigation must not request mic permission',
+                        ))))
+                    ? PermissionStatus.granted
+                    : PermissionStatus.denied,
     persistAutoListen: (_) async {},
   );
   final boundary = GlobalKey();
@@ -348,6 +360,78 @@ Future<void> _unmount(WidgetTester tester) async {
 }
 
 void main() {
+  Future<void> checkBlockedMic(
+    WidgetTester tester, {
+    required bool capture,
+  }) async {
+    const channel = MethodChannel('flutter.baseflow.com/permissions/methods');
+    var status = 0;
+    var requested = 0;
+    var opened = 0;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'checkPermissionStatus':
+          return status;
+        case 'requestPermissions':
+          requested++;
+          status = 4;
+          return <int, int>{7: status};
+        case 'openAppSettings':
+          opened++;
+          return true;
+        default:
+          throw MissingPluginException(call.method);
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    if (capture) await _loadEvidenceFonts(tester);
+    final f = await _mount(
+      tester,
+      usePlatformPermission: true,
+      readableFonts: capture,
+      size: const Size(320, 720),
+      scale: 2,
+    );
+    expect(requested, 0);
+    expect(opened, 0);
+    await tester.ensureVisible(find.text('Cấp quyền mic'));
+    await _tap(tester, find.text('Cấp quyền mic'));
+    expect(requested, 1);
+    expect(opened, 0);
+    expect(f.port.starts, 0);
+    final recovery = find.text('Mở cài đặt ứng dụng');
+    expect(recovery, findsOneWidget);
+    await tester.ensureVisible(recovery);
+    if (capture)
+      await _capture(tester, f.boundary, 'mic-home-permanently-denied');
+    await _tap(tester, recovery);
+    expect(opened, 1);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    status = 1;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    expect(f.controller.microphonePermission, PermissionStatus.granted);
+    expect(f.controller.phase, VoiceHomePhase.standby);
+    expect(f.port.starts, 0);
+    expect(f.port.connects, 0);
+    expect(recovery, findsNothing);
+    await _unmount(tester);
+  }
+
+  testWidgets(
+    'Home permanent-denial recovery only opens Settings on tap',
+    (tester) => checkBlockedMic(tester, capture: false),
+  );
+
+  testWidgets(
+    'capture Home microphone settings recovery on a small viewport',
+    (tester) => checkBlockedMic(tester, capture: true),
+    skip: _notOptedIn,
+  );
+
   testWidgets(
     'Signal inbox keeps Chat, archive and history dark under light settings',
     (tester) async {

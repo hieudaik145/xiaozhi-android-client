@@ -84,10 +84,8 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
                 profile,
                 onInterrupted: () => _run(_pause()),
               ),
-          hasMicPermission:
-              () async => (await Permission.microphone.status).isGranted,
-          requestMicPermission:
-              () async => (await Permission.microphone.request()).isGranted,
+          micPermissionStatus: () => Permission.microphone.status,
+          requestMicPermission: () => Permission.microphone.request(),
           persistAutoListen:
               (enabled) => profiles.setVoiceHomeAutoListen(
                 enabled,
@@ -253,6 +251,28 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     }
   }
 
+  bool _openingMicSettings = false;
+
+  Future<void> _openMicrophoneSettings() async {
+    if (_openingMicSettings || ModalRoute.isCurrentOf(context) != true) return;
+    _openingMicSettings = true;
+    var opened = false;
+    try {
+      opened = await openAppSettings();
+    } catch (_) {
+      // Keep the manual recovery path available if Android refuses the intent.
+    } finally {
+      _openingMicSettings = false;
+    }
+    if (mounted && !opened && ModalRoute.isCurrentOf(context) == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Mở Cài đặt Android → Ứng dụng → RobotAI → Quyền.'),
+        ),
+      );
+    }
+  }
+
   Widget _profileScreen() =>
       _VoiceHomeProfileScreen(selectedId: _chosenId, onSelect: _saveProfile);
 
@@ -388,6 +408,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
                     : controller?.phase ?? VoiceHomePhase.loading,
             trayVisible: controller?.trayVisible ?? false,
             caption: controller?.caption,
+            microphonePermission: controller?.microphonePermission,
             onFaceTap: () {
               if (_opening || controller == null) return;
               if (controller.trayVisible) _history?.resetSession();
@@ -404,8 +425,15 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
             onSetup: () => _run(_selectProfile()),
             onManualSetup: () => _showSettings(manual: true),
             onAuthorizeMicrophone: () {
-              if (controller != null && !_opening)
+              if (controller == null || _opening || !controller.foreground) {
+                return;
+              }
+              if (controller.microphonePermission?.isPermanentlyDenied ==
+                  true) {
+                _run(_openMicrophoneSettings());
+              } else {
                 _run(controller.authorizeMicrophone());
+              }
             },
           ),
         ),
