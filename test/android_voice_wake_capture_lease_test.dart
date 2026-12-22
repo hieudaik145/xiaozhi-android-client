@@ -96,10 +96,19 @@ void main() {
       await AudioUtil.stopWakeCapture(Object()); // wrong owner
       expect(nativeActive, true);
       expect(stops, 1);
+      // The manual chat/PTT recorder must not take over a live wake capture.
+      await expectLater(
+        AudioUtil.startRecording(requestPermission: false),
+        throwsStateError,
+      );
+      expect(starts, 2);
+      expect(nativeActive, true);
       await AudioUtil.stopWakeCapture(owner);
       expect(nativeActive, false);
 
       await AudioUtil.startRecording(requestPermission: false);
+      expect(starts, 3, reason: 'manual recording works after wake stops');
+      expect(nativeActive, true);
       failStop = true;
       await expectLater(
         AudioUtil.stopRecording(),
