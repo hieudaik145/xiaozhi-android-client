@@ -24,6 +24,16 @@
 
 </p>
 
+## RobotAI: tìm tin nhắn đã lưu trên máy
+
+Trong **Tin nhắn**, dùng ô tìm kiếm để lọc hội thoại theo tên hoặc tin mới
+nhất như trước. Chọn **Tìm trong tin nhắn** để tìm cả các tin cũ, có dấu hoặc
+không dấu. Chạm vào kết quả để đọc đúng tin và các tin liền kề.
+
+Màn hình này chỉ đọc nội dung văn bản có sẵn trên máy, kể cả trong hội thoại
+Dify/MiniMax cũ. Không cần mạng hay chọn hồ sơ. Không tìm trong ảnh/tệp đính
+kèm, không lưu từ khóa và không đồng bộ nội dung.
+
 > Phiên bản mới đã được phát hành, mời bạn trải nghiệm! Đã thực hiện khử tiếng vang cho Flutter trên iOS và Android. ~~Hoan nghênh các PR~~.
 > Nếu bạn thấy dự án hữu ích, hãy ủng hộ để tôi có thêm động lực phát triển.
 > Dify hỗ trợ gửi hình ảnh tương tác. Có thể thêm nhiều agent Xiaozhi vào danh sách trò chuyện.
