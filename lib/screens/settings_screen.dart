@@ -4,12 +4,19 @@ import 'package:ai_assistant/providers/theme_provider.dart';
 import 'package:ai_assistant/providers/config_provider.dart';
 import 'package:ai_assistant/models/xiaozhi_config.dart';
 import 'package:ai_assistant/widgets/settings_section.dart';
+import 'package:ai_assistant/services/xiaozhi_connection_check.dart';
+import 'xiaozhi_connection_check_dialog.dart';
 import 'xiaozhi_ota_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, this.openXiaozhi = false});
+  const SettingsScreen({
+    super.key,
+    this.openXiaozhi = false,
+    this.createConnectionCheck,
+  });
 
   final bool openXiaozhi;
+  final XiaozhiConnectionCheck Function()? createConnectionCheck;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -18,6 +25,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
+  bool _checkDialogOpen = false;
 
   @override
   void initState() {
@@ -240,6 +248,32 @@ class _SettingsScreenState extends State<SettingsScreen>
     );
   }
 
+  Future<void> _showXiaozhiConnectionCheck(XiaozhiConfig config) async {
+    if (_checkDialogOpen) return;
+    final profiles = context.read<ConfigProvider>();
+    if (profiles.loadFailed ||
+        !profiles.xiaozhiConfigs.any((profile) => identical(profile, config))) {
+      return;
+    }
+    _checkDialogOpen = true;
+    try {
+      final check =
+          widget.createConnectionCheck?.call() ?? XiaozhiConnectionCheck();
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder:
+            (_) => XiaozhiConnectionCheckDialog(
+              profile: config,
+              profiles: profiles,
+              check: check,
+            ),
+      );
+    } finally {
+      _checkDialogOpen = false;
+    }
+  }
+
   Widget _buildXiaozhiConfigCard(XiaozhiConfig config) {
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
@@ -396,6 +430,12 @@ class _SettingsScreenState extends State<SettingsScreen>
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => _showXiaozhiConnectionCheck(config),
+              icon: const Icon(Icons.network_check),
+              label: const Text('Ki\u1ec3m tra k\u1ebft n\u1ed1i'),
             ),
           ],
         ),
