@@ -1,10 +1,10 @@
 import 'xiaozhi_config_selector_screen.dart';
 import '../widgets/signal_message_route.dart';
+import '../widgets/chat_push_to_talk.dart';
 import 'archived_conversation_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'dart:math' as math;
-import 'dart:math';
 import 'package:provider/provider.dart';
 import 'package:ai_assistant/models/conversation.dart';
 import 'package:ai_assistant/models/message.dart';
@@ -71,11 +71,19 @@ enum _SignalChatTone {
   muted(Color(0xff8395b7)),
   accent(Color(0xff90f6e7)),
   accentInk(Color(0xff102727)),
-  error(Color(0xffffb0a1)),
-  cancelSurface(Color(0xff3a2334));
+  error(Color(0xffffb0a1));
 
   const _SignalChatTone(this.color);
   final Color color;
+}
+
+class _ChatManualTurn {
+  _ChatManualTurn(this.profile);
+  final XiaozhiConfig profile;
+  XiaozhiService? service;
+  Future<void>? startup;
+  String? transcript;
+  bool submitted = false;
 }
 
 class _ChatScreenState extends State<_ActiveChatScreen>
@@ -104,20 +112,40 @@ class _ChatScreenState extends State<_ActiveChatScreen>
   String? _profileError;
   bool _isForeground = true;
 
-  // 语音输入相关
   bool _isVoiceInputMode = false;
-  bool _isRecording = false;
-  bool _holdActive = false;
-  int _holdId = 0;
-  Future<void>? _recordingStart;
-  bool _isCancelling = false;
-  double _startDragY = 0.0;
-  final double _cancelThreshold = 50.0; // 上滑超过这个距离认为是取消
-  Timer? _waveAnimationTimer;
-  final List<double> _waveHeights = List.filled(20, 0.0);
-  double _minWaveHeight = 5.0;
-  double _maxWaveHeight = 30.0;
-  final Random _random = Random();
+  bool _chatExiting = false;
+  bool _openingCall = false;
+  bool _disposed = false;
+  bool _manualRestartBlocked = false;
+  ModalRoute<dynamic>? _chatRoute;
+  Animation<double>? _routeCover;
+  ChatPushToTalkPhase _manualPhase = ChatPushToTalkPhase.idle;
+  _ChatManualTurn? _manualActive;
+  _ChatManualTurn? _manualSpeech;
+  Future<void>? _manualCleanup;
+  Timer? _manualSpeechExpiry;
+
+  bool get _manualBusy => _manualActive != null || _manualCleanup != null;
+  bool get _routeVisible =>
+      mounted &&
+      !_disposed &&
+      !_chatExiting &&
+      _isForeground &&
+      (_chatRoute?.isCurrent ?? true);
+
+  XiaozhiConfig? get _chatProfile =>
+      _profiles?.xiaozhiConfigs
+          .where((profile) => profile.id == widget.conversation.configId)
+          .firstOrNull;
+
+  bool _sameManualProfile(XiaozhiConfig expected, XiaozhiConfig? latest) =>
+      latest != null &&
+      latest.id == expected.id &&
+      latest.websocketUrl == expected.websocketUrl &&
+      latest.macAddress == expected.macAddress &&
+      latest.clientId == expected.clientId &&
+      latest.token == expected.token &&
+      latest.otaEndpoint == expected.otaEndpoint;
 
   @override
   void initState() {
@@ -144,25 +172,47 @@ class _ChatScreenState extends State<_ActiveChatScreen>
     });
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _chatRoute = ModalRoute.of(context);
+    final next = _chatRoute?.secondaryAnimation;
+    if (identical(_routeCover, next)) return;
+    _routeCover?.removeStatusListener(_chatCovered);
+    _routeCover = next;
+    next?.addStatusListener(_chatCovered);
+  }
+
+  void _chatCovered(AnimationStatus status) {
+    if (status == AnimationStatus.forward ||
+        status == AnimationStatus.completed) {
+      _invalidateManualTurn();
+    }
+  }
+
   static const _missingProfile =
       'Hồ sơ kết nối không còn khả dụng. Hãy chọn lại hoặc tạo hội thoại mới.';
 
   void _onProfilesChanged() {
     if (!mounted) return;
     final current = _xiaozhiService;
-    final latest =
-        _profiles?.xiaozhiConfigs
-            .where((p) => p.id == widget.conversation.configId)
-            .firstOrNull;
+    final latest = _chatProfile;
+    final turn = _manualActive ?? _manualSpeech;
+    if (turn != null && !_sameManualProfile(turn.profile, latest)) {
+      _invalidateManualTurn();
+    }
     if (current != null &&
         (latest == null ||
             latest.websocketUrl != current.websocketUrl ||
             latest.macAddress != current.macAddress ||
+            latest.clientId != current.clientId ||
             latest.token != current.token)) {
+      _invalidateManualTurn();
       current.removeListener(_handleXiaozhiMessage);
       _xiaozhiService = null;
       _profileWork = Future.wait([
         _profileWork,
+        if (_manualCleanup case final cleanup?) cleanup,
         current.dispose(),
       ]).then<void>((_) {}).catchError((Object _) {});
     }
@@ -175,33 +225,40 @@ class _ChatScreenState extends State<_ActiveChatScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_disposed || _chatExiting) return;
     if (state == AppLifecycleState.resumed) {
-      _isForeground = true;
+      if (!_isForeground) setState(() => _isForeground = true);
       return;
     }
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden ||
+    if (_isForeground) {
+      setState(() => _isForeground = false);
+      _invalidateManualTurn();
+    }
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      _isForeground = false;
-      _holdActive = false;
-      _holdId++;
       final service = _xiaozhiService;
-      if (service != null)
+      if (service != null) {
         unawaited(service.disconnect().catchError((Object _) {}));
-      if (mounted && _isRecording) setState(() => _isRecording = false);
+      }
     }
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    _routeCover?.removeStatusListener(_chatCovered);
+    _invalidateManualTurn();
     WidgetsBinding.instance.removeObserver(this);
     _profiles?.removeListener(_onProfilesChanged);
     _textController.dispose();
     _scrollController.dispose();
-    _waveAnimationTimer?.cancel();
     final service = _xiaozhiService;
     _xiaozhiService = null;
-    if (service != null) unawaited(service.dispose().catchError((Object _) {}));
+    if (service != null) {
+      service.removeListener(_handleXiaozhiMessage);
+      unawaited(service.dispose().catchError((Object _) {}));
+    }
     super.dispose();
   }
 
@@ -297,25 +354,23 @@ class _ChatScreenState extends State<_ActiveChatScreen>
         );
       }
     } else if (event.type == XiaozhiServiceEventType.userMessage) {
-      // 处理用户的语音识别文本
-      String content = event.data as String;
-
-      // 只有在语音输入模式下才添加用户消息
-      if (content.isNotEmpty && _isVoiceInputMode) {
-        // 语音消息可能有延迟，使用Future.microtask确保UI已更新
-        Future.microtask(() {
-          conversationProvider.addMessage(
-            conversationId: widget.conversation.id,
-            role: MessageRole.user,
-            content: content,
-          );
-        });
+      final content = (event.data as String).trim();
+      final turn = _manualSpeech;
+      if (content.isNotEmpty &&
+          turn != null &&
+          turn.transcript == null &&
+          identical(turn.service, _xiaozhiService) &&
+          _routeVisible &&
+          !_openingCall) {
+        turn.transcript = content;
+        if (turn.submitted) _saveManualSpeech(turn);
       }
     } else if (event.type == XiaozhiServiceEventType.connected) {
       setState(() => _profileError = null);
     } else if (event.type == XiaozhiServiceEventType.disconnected) {
-      setState(() => _isRecording = false);
+      _invalidateManualTurn();
     } else if (event.type == XiaozhiServiceEventType.error) {
+      if (_manualActive != null) _invalidateManualTurn();
       setState(() => _profileError = event.data?.toString());
     }
   }
@@ -336,6 +391,22 @@ class _ChatScreenState extends State<_ActiveChatScreen>
     // The title and badge each occupy one line; retain the system text size.
     final titleHeight =
         (textScaler.scale(18) + textScaler.scale(12)) * 1.3 + 12;
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          _chatExiting = true;
+          _invalidateManualTurn();
+        }
+      },
+      child: _buildChatScaffold(profiles, available, titleHeight),
+    );
+  }
+
+  Widget _buildChatScaffold(
+    ConfigProvider profiles,
+    bool available,
+    double titleHeight,
+  ) {
     return Scaffold(
       backgroundColor: _tone(_SignalChatTone.canvas, Colors.white),
       appBar: AppBar(
@@ -374,7 +445,12 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                     ),
                   ),
                   onPressed:
-                      _isLoading || _isRecording ? null : _navigateToVoiceCall,
+                      _isLoading ||
+                              _manualBusy ||
+                              _openingCall ||
+                              _manualRestartBlocked
+                          ? null
+                          : _navigateToVoiceCall,
                 ),
               ),
             ),
@@ -386,6 +462,8 @@ class _ChatScreenState extends State<_ActiveChatScreen>
             size: 26,
           ),
           onPressed: () {
+            _chatExiting = true;
+            _invalidateManualTurn();
             unawaited(_xiaozhiService?.stopPlayback());
             Navigator.of(context).pop();
           },
@@ -444,8 +522,18 @@ class _ChatScreenState extends State<_ActiveChatScreen>
               else
                 _buildXiaozhiInfo(),
               Expanded(child: _buildMessageList()),
-              if (available)
-                _buildInputArea()
+              if (available && _isVoiceInputMode)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: constraints.maxHeight * .60,
+                  ),
+                  child: SingleChildScrollView(
+                    physics: const ClampingScrollPhysics(),
+                    child: _buildVoiceInputArea(),
+                  ),
+                )
+              else if (available)
+                _buildTextInputArea(_textController.text.trim().isNotEmpty)
               else if (mustChooseProfile)
                 ConstrainedBox(
                   constraints: BoxConstraints(
@@ -757,17 +845,6 @@ class _ChatScreenState extends State<_ActiveChatScreen>
     );
   }
 
-  Widget _buildInputArea() {
-    final bool hasText = _textController.text.trim().isNotEmpty;
-
-    // 根据状态决定显示文本输入还是语音输入
-    if (_isVoiceInputMode) {
-      return _buildVoiceInputArea();
-    } else {
-      return _buildTextInputArea(hasText);
-    }
-  }
-
   // 文本输入区域
   Widget _buildTextInputArea(bool hasText) {
     return Container(
@@ -857,6 +934,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                 _buildSendButton(hasText),
                 if (!hasText)
                   IconButton(
+                    tooltip: 'Chuyển sang giọng nói',
                     icon: Icon(
                       Icons.mic,
                       color: _tone(
@@ -870,8 +948,10 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                         _isVoiceInputMode = true;
                       });
                     },
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    constraints: const BoxConstraints(),
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
                     splashRadius: 22,
                   ),
               ],
@@ -882,213 +962,31 @@ class _ChatScreenState extends State<_ActiveChatScreen>
     );
   }
 
-  // 语音输入区域
-  Widget _buildVoiceInputArea() {
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: _tone(_SignalChatTone.surface, Colors.white),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.08),
-            blurRadius: 10,
-            spreadRadius: 0,
-            offset: const Offset(0, -4),
-          ),
-        ],
-      ),
-      padding: EdgeInsets.only(
-        left: 16,
-        top: 16,
-        right: 16,
-        bottom: 16 + MediaQuery.of(context).padding.bottom,
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Expanded(
-            child: GestureDetector(
-              onLongPressStart: (details) {
-                if (_isLoading) return;
-                _holdActive = true;
-                final hold = ++_holdId;
-                _isCancelling = false;
-                _startDragY = details.globalPosition.dy;
-                _recordingStart = _startRecording(hold);
-              },
-              onLongPressCancel: () {
-                if (!_holdActive) return;
-                _holdActive = false;
-                _cancelRecording();
-              },
-              onLongPressMoveUpdate: (details) {
-                // 计算垂直移动距离
-                final double dragDistance =
-                    _startDragY - details.globalPosition.dy;
-
-                // 如果上滑超过阈值，标记为取消状态
-                if (dragDistance > _cancelThreshold && !_isCancelling) {
-                  setState(() {
-                    _isCancelling = true;
-                  });
-                  // 震动反馈
-                  HapticFeedback.mediumImpact();
-                } else if (dragDistance <= _cancelThreshold && _isCancelling) {
-                  setState(() {
-                    _isCancelling = false;
-                  });
-                  // 震动反馈
-                  HapticFeedback.lightImpact();
-                }
-              },
-              onLongPressEnd: (details) {
-                final wasRecording = _holdActive;
-                _holdActive = false;
-                final wasCancelling = _isCancelling;
-
-                setState(() {
-                  _isRecording = false;
-                });
-
-                _stopWaveAnimation();
-
-                if (wasRecording) {
-                  if (wasCancelling) {
-                    _cancelRecording();
-                  } else {
-                    _stopRecording();
-                  }
-                }
-              },
-              child: Container(
-                height: 54,
-                decoration: BoxDecoration(
-                  color:
-                      _isRecording
-                          ? _isCancelling
-                              ? _tone(
-                                _SignalChatTone.cancelSurface,
-                                Colors.red.shade50,
-                              )
-                              : _tone(
-                                _SignalChatTone.control,
-                                Colors.blue.shade50,
-                              )
-                          : _tone(
-                            _SignalChatTone.control,
-                            const Color(0xFFF5F7F9),
-                          ),
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.07),
-                      blurRadius: 8,
-                      spreadRadius: 0,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
-                ),
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    // 波纹动画效果
-                    if (_isRecording && !_isCancelling)
-                      _buildWaveAnimationIndicator(),
-
-                    // 文字提示
-                    Center(
-                      child: Text(
-                        _isRecording
-                            ? _isCancelling
-                                ? "Thả tay để hủy gửi"
-                                : "Thả để gửi, vuốt lên để hủy"
-                            : "Giữ để nói",
-                        style: TextStyle(
-                          color:
-                              _isRecording
-                                  ? _isCancelling
-                                      ? _tone(_SignalChatTone.error, Colors.red)
-                                      : _tone(
-                                        _SignalChatTone.accent,
-                                        Colors.blue.shade700,
-                                      )
-                                  : _tone(
-                                    _SignalChatTone.ink,
-                                    const Color.fromARGB(255, 9, 9, 9),
-                                  ),
-                          fontSize: 16,
-                          fontWeight:
-                              _isRecording
-                                  ? FontWeight.w500
-                                  : FontWeight.normal,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          // 键盘按钮 (切换回文本模式)
-          Container(
-            decoration: BoxDecoration(
-              color: _tone(_SignalChatTone.control, Colors.white),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.1),
-                  blurRadius: 8,
-                  spreadRadius: 0,
-                  offset: const Offset(0, 2),
-                ),
-                BoxShadow(
-                  color:
-                      widget.voiceHomeEntry
-                          ? Colors.transparent
-                          : Colors.white.withOpacity(0.8),
-                  blurRadius: 4,
-                  spreadRadius: 0,
-                  offset: const Offset(0, -1),
-                ),
-              ],
-            ),
-            child: Material(
-              color: Colors.transparent,
-              shape: CircleBorder(),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(25),
-                onTap: () {
-                  // 如果正在录音，先取消录音
-                  if (_isRecording) {
-                    _cancelRecording();
-                    _stopWaveAnimation();
-                  }
-                  // 切换回文本输入模式
-                  setState(() {
-                    _isVoiceInputMode = false;
-                    _isRecording = false;
-                    _isCancelling = false;
-                  });
-                },
-                child: Padding(
-                  padding: const EdgeInsets.all(12.0),
-                  child: Icon(
-                    Icons.keyboard,
-                    color: _tone(
-                      _SignalChatTone.secondary,
-                      Colors.grey.shade700,
-                    ),
-                    size: 22,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _buildVoiceInputArea() => ChatPushToTalk(
+    phase: _manualPhase,
+    enabled:
+        !_isLoading && !_openingCall && _isForeground && !_manualRestartBlocked,
+    signalPalette: widget.voiceHomeEntry,
+    onHoldStart: _beginManualTurn,
+    onHoldRelease: () => unawaited(_finishManualTurn(submit: true)),
+    onAbort: () => unawaited(_finishManualTurn(submit: false)),
+    onTapStart: _beginManualTurn,
+    onSwitchKeyboard: _switchToKeyboard,
+    onSwipeCancelChanged: (willCancel) {
+      if (_manualActive == null) return;
+      if (_manualPhase == ChatPushToTalkPhase.starting && willCancel) {
+        unawaited(_finishManualTurn(submit: false));
+      } else if (_manualPhase == ChatPushToTalkPhase.recording ||
+          _manualPhase == ChatPushToTalkPhase.cancelling) {
+        setState(() {
+          _manualPhase =
+              willCancel
+                  ? ChatPushToTalkPhase.cancelling
+                  : ChatPushToTalkPhase.recording;
+        });
+      }
+    },
+  );
 
   Widget _buildSendButton(bool hasText) {
     return IconButton(
@@ -1101,104 +999,186 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                 : _tone(_SignalChatTone.muted, const Color(0xFFC4C9D2)),
         size: 24,
       ),
-      onPressed: hasText ? _sendMessage : null,
+      onPressed: hasText && !_manualBusy && !_openingCall ? _sendMessage : null,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       constraints: const BoxConstraints(),
       splashRadius: 22,
     );
   }
 
-  // 开始录音
-  Future<void> _startRecording(int hold) async {
-    if (widget.conversation.type != ConversationType.xiaozhi) {
-      _showCustomSnackbar(
-        'Tính năng giọng nói chỉ dùng cho cuộc trò chuyện Xiaozhi',
-      );
-      setState(() {
-        _isVoiceInputMode = false;
-      });
+  void _setManualPhase(ChatPushToTalkPhase phase) {
+    if (_manualPhase == phase) return;
+    if (mounted && !_disposed && !_chatExiting) {
+      setState(() => _manualPhase = phase);
+    } else {
+      _manualPhase = phase;
+    }
+  }
+
+  void _beginManualTurn() {
+    final profile = _chatProfile;
+    if (!_routeVisible ||
+        !_isVoiceInputMode ||
+        _manualBusy ||
+        _openingCall ||
+        _isLoading ||
+        _manualRestartBlocked ||
+        profile == null) {
       return;
     }
+    _clearManualSpeech();
+    final turn = _manualActive = _ChatManualTurn(profile);
+    _setManualPhase(ChatPushToTalkPhase.starting);
+    turn.startup = _startManualTurn(turn);
+  }
 
+  bool _canStartManual(_ChatManualTurn turn) =>
+      identical(_manualActive, turn) &&
+      _routeVisible &&
+      _isVoiceInputMode &&
+      _sameManualProfile(turn.profile, _chatProfile);
+
+  Future<void> _startManualTurn(_ChatManualTurn turn) async {
     try {
-      // 震动反馈
-      HapticFeedback.mediumImpact();
-
-      // 开始录音
       final service = await _readyXiaozhi();
-      if (!mounted || !_holdActive || hold != _holdId) return;
+      if (!_canStartManual(turn) || !identical(service, _xiaozhiService)) {
+        return;
+      }
+      turn.service = service;
       await service.startListening();
-      if (!mounted || hold != _holdId) {
+      if (!_canStartManual(turn) || !identical(service, _xiaozhiService)) {
+        return;
+      }
+      if (!service.isRecording) throw StateError('Recorder not ready');
+      _setManualPhase(ChatPushToTalkPhase.recording);
+      unawaited(HapticFeedback.selectionClick());
+    } catch (_) {
+      if (!identical(_manualActive, turn) || !_routeVisible) return;
+      // Do not await our own startup future when handling this failure.
+      unawaited(_finishManualTurn(submit: false));
+      _showCustomSnackbar(
+        'Không mở được mic. Kiểm tra quyền mic hoặc kết nối.',
+      );
+    }
+  }
+
+  Future<void> _finishManualTurn({required bool submit}) {
+    final turn = _manualActive;
+    if (turn == null) return _manualCleanup ?? Future<void>.value();
+    final canSubmit =
+        submit &&
+        _manualPhase == ChatPushToTalkPhase.recording &&
+        _routeVisible &&
+        turn.service != null;
+    _manualActive = null;
+    if (canSubmit) {
+      _manualSpeech = turn;
+    } else {
+      turn.service?.cancelPendingManualStart();
+    }
+    _setManualPhase(ChatPushToTalkPhase.finishing);
+    final cleanup = _settleManualTurn(turn, submit: canSubmit);
+    _manualCleanup = cleanup;
+    unawaited(
+      cleanup.whenComplete(() {
+        if (!identical(_manualCleanup, cleanup)) return;
+        _manualCleanup = null;
+        _setManualPhase(ChatPushToTalkPhase.idle);
+      }),
+    );
+    return cleanup;
+  }
+
+  Future<void> _settleManualTurn(
+    _ChatManualTurn turn, {
+    required bool submit,
+  }) async {
+    final service = turn.service;
+    // A still-pending dial cannot start mic after its interaction was revoked.
+    if (service == null) return;
+    try {
+      await turn.startup;
+      if (!submit || !identical(_manualSpeech, turn) || !_routeVisible) {
         await service.abortListening();
         return;
       }
-      if (_holdActive) {
-        setState(() => _isRecording = true);
-        _startWaveAnimation();
+      final sentAudio = await service.finishManualChatCapture();
+      if (!identical(_manualSpeech, turn)) return;
+      if (!sentAudio) {
+        _clearManualSpeech();
+        if (_routeVisible) _showCustomSnackbar('Chưa thu được âm thanh.');
+        return;
       }
-    } catch (e) {
-      if (!mounted) return;
-      _showCustomSnackbar('Không thể bắt đầu ghi âm: ${e.toString()}');
-      setState(() {
-        _isRecording = false;
-        _isVoiceInputMode = false;
-      });
-    }
-  }
-
-  // 停止录音并发送
-  void _stopRecording() async {
-    try {
-      setState(() {
-        _isLoading = true;
-        _isRecording = false;
-        // 不要立即关闭语音输入模式，让用户可以看到识别结果
-        // _isVoiceInputMode = false;
-      });
-
-      // 震动反馈
-      HapticFeedback.mediumImpact();
-
-      // 停止录音
-      await _recordingStart;
-      await _xiaozhiService?.stopListening();
-
-      _scrollToBottom();
-    } catch (e) {
-      if (!mounted) return;
-      _showCustomSnackbar('Không thể gửi giọng nói: ${e.toString()}');
-
-      // 出错时关闭语音输入模式
-      setState(() {
-        _isVoiceInputMode = false;
-      });
-    } finally {
-      if (mounted)
-        setState(() {
-          _isLoading = false;
+      turn.submitted = true;
+      if (turn.transcript != null) {
+        _saveManualSpeech(turn);
+      } else {
+        // No server turn IDs: allow one STT in a bounded window for this
+        // manually submitted turn only. Clear it before another capture or
+        // text send, or when the route, profile or connection changes.
+        _manualSpeechExpiry = Timer(const Duration(seconds: 20), () {
+          if (identical(_manualSpeech, turn)) _clearManualSpeech();
         });
+      }
+    } catch (_) {
+      if (identical(_manualSpeech, turn)) _clearManualSpeech();
+      // A failed native stop may leave capture uncertain, so close the service
+      // before another interaction can start. Never print plugin credentials.
+      try {
+        await service.disconnect();
+      } catch (_) {
+        // Do not retry on a recorder that could not be confirmed closed.
+      }
+      _manualRestartBlocked = true;
+      if (_routeVisible) {
+        _showCustomSnackbar(
+          'Chưa xác nhận mic đã dừng. Mở lại cuộc trò chuyện trước khi thử.',
+        );
+      }
     }
   }
 
-  // 取消录音
-  void _cancelRecording() async {
-    try {
-      setState(() {
-        _isRecording = false;
-      });
-
-      // 震动反馈
-      HapticFeedback.heavyImpact();
-
-      // 取消录音
-      await _recordingStart;
-      await _xiaozhiService?.abortListening();
-
-      // 使用自定义的拟物化提示，显示在顶部且带有圆角
-      _showCustomSnackbar('Đã hủy gửi');
-    } catch (e) {
-      if (mounted) _showCustomSnackbar('Không thể dừng ghi âm.');
+  void _switchToKeyboard() {
+    // Do not suppress STT from an already deliberately submitted manual turn.
+    if (_manualActive != null) {
+      _clearManualSpeech();
+      unawaited(_finishManualTurn(submit: false));
     }
+    if (mounted && !_disposed) setState(() => _isVoiceInputMode = false);
+  }
+
+  void _invalidateManualTurn() {
+    _clearManualSpeech();
+    unawaited(_finishManualTurn(submit: false));
+  }
+
+  void _clearManualSpeech() {
+    _manualSpeechExpiry?.cancel();
+    _manualSpeechExpiry = null;
+    _manualSpeech = null;
+  }
+
+  void _saveManualSpeech(_ChatManualTurn turn) {
+    final text = turn.transcript;
+    if (!identical(_manualSpeech, turn) ||
+        !turn.submitted ||
+        !_routeVisible ||
+        !identical(turn.service, _xiaozhiService) ||
+        text == null) {
+      return;
+    }
+    _clearManualSpeech();
+    unawaited(
+      context
+          .read<ConversationProvider>()
+          .addMessage(
+            conversationId: widget.conversation.id,
+            role: MessageRole.user,
+            content: text,
+          )
+          .then<void>((_) {})
+          .catchError((Object _) {}),
+    );
   }
 
   // 显示自定义Snackbar
@@ -1233,7 +1213,8 @@ class _ChatScreenState extends State<_ActiveChatScreen>
 
   Future<void> _sendMessage() async {
     final message = _textController.text.trim();
-    if (message.isEmpty || _isLoading) return;
+    if (message.isEmpty || _isLoading || _manualBusy || _openingCall) return;
+    _clearManualSpeech();
     setState(() => _isLoading = true);
     _textController.clear();
 
@@ -1283,15 +1264,20 @@ class _ChatScreenState extends State<_ActiveChatScreen>
   }
 
   Future<void> _navigateToVoiceCall() async {
-    if (_isLoading || _isRecording) return;
+    if (_isLoading || _manualBusy || _openingCall || _manualRestartBlocked)
+      return;
+    setState(() => _openingCall = true);
+    _clearManualSpeech();
     try {
       final service = await _readyXiaozhi();
       await service.stopPlayback();
       if (!mounted ||
+          !_routeVisible ||
           _isLoading ||
-          _isRecording ||
-          !identical(service, _xiaozhiService))
+          _manualBusy ||
+          !identical(service, _xiaozhiService)) {
         return;
+      }
       await Navigator.push<void>(
         context,
         MaterialPageRoute(
@@ -1303,56 +1289,11 @@ class _ChatScreenState extends State<_ActiveChatScreen>
         ),
       );
     } catch (_) {
-      if (mounted)
+      if (_routeVisible) {
         _showCustomSnackbar('Chưa thể gọi Xiaozhi. Kiểm tra kết nối và hồ sơ.');
-    }
-  }
-
-  // 启动波形动画
-  void _startWaveAnimation() {
-    _waveAnimationTimer?.cancel();
-    _waveAnimationTimer = Timer.periodic(const Duration(milliseconds: 100), (
-      timer,
-    ) {
-      if (_isRecording && !_isCancelling) {
-        setState(() {
-          for (int i = 0; i < _waveHeights.length; i++) {
-            _waveHeights[i] = 0.5 + _random.nextDouble() * 0.5;
-          }
-        });
       }
-    });
-  }
-
-  // 停止波形动画
-  void _stopWaveAnimation() {
-    _waveAnimationTimer?.cancel();
-    _waveAnimationTimer = null;
-  }
-
-  // 构建波形动画指示器
-  Widget _buildWaveAnimationIndicator() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 40),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: List.generate(
-          16,
-          (index) => AnimatedContainer(
-            duration: const Duration(milliseconds: 100),
-            width: 3,
-            height: 20 * _waveHeights[index],
-            decoration: BoxDecoration(
-              color: _tone(
-                _SignalChatTone.accent,
-                Colors.blue,
-              ).withOpacity(0.6),
-              borderRadius: BorderRadius.circular(1.5),
-            ),
-            curve: Curves.easeInOut,
-          ),
-        ),
-      ),
-    );
+    } finally {
+      if (mounted && !_disposed) setState(() => _openingCall = false);
+    }
   }
 }

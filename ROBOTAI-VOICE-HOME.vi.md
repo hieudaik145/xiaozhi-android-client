@@ -18,3 +18,10 @@
 ## Render Flutter tái tạo
 
 Kiểm thử nội bộ có opt-in: chạy `test/voice_home_render_evidence_test.dart` với ba tùy chọn `--dart-define`: `ROBOTAI_HOME_EVIDENCE_DIR` trỏ đến thư mục riêng đã tồn tại, `ROBOTAI_HOME_EVIDENCE_FONT` trỏ đến font hỗ trợ tiếng Việt và `ROBOTAI_HOME_EVIDENCE_ICONS` trỏ đến `materialicons-regular.otf` trong Flutter SDK. Fixture render UI Flutter thật nhưng dùng service giả, không đọc hồ sơ thật, mic, Android hoặc máy chủ. Máy CI thông thường không ghi ảnh.
+
+## Giữ để nói trong Tin nhắn
+
+- **Giữ để nói** hoặc chọn **Chạm để nói**. Chỉ khi thấy **Đang thu âm** mới có thể nói; nhả tay trong lúc **Đang mở mic** sẽ hủy. Nếu dùng cách chạm, chọn **Kết thúc lượt nói** hoặc **Hủy**. Có thao tác chạm riêng để không cần mô phỏng một cử chỉ giữ bằng trình đọc màn hình.
+- Khi đang giữ, vuốt lên để đánh dấu hủy, rồi thả. Về màn trước, đổi hồ sơ, xuống nền hoặc chuyển sang bàn phím giữa lượt đều chặn khởi động mic muộn và không tạo lượt gửi mới. Nếu thu rồi, các khung đã truyền trước lệnh hủy không thể thu hồi. Kết thúc khi chưa có khung âm thanh đưa vào WebSocket sẽ hủy lượt rỗng.
+- Bản chép lời STT của lượt đã gửi có thể xuất hiện sau khi chuyển sang bàn phím. App chỉ nhận một bản trong cửa sổ cục bộ tối đa 20 giây, đóng khi có lượt mới, đổi màn, hồ sơ hoặc kết nối. Giao thức không có ID lượt cho STT, nên không thể luôn phân biệt gói rất muộn không có dấu hiệu nhận dạng.
+- `test/chat_push_to_talk_test.dart` tái tạo ảnh PTT với cùng ba tùy chọn font/thư mục ở trên. Kiểm thử Flutter dùng recorder giả; cần xác nhận âm thanh/chuyển trạng thái và TalkBack trên Android thật trước nghiệm thu.
