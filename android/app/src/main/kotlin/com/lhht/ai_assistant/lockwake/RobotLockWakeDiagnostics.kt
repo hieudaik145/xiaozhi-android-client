@@ -10,7 +10,7 @@ internal object RobotLockWakeDiagnostics {
         START_REJECTED, START_REQUESTED, SERVICE_START, RECORDER_READY,
         CONTEXT_ALLOWED, CONTEXT_SUSPENDED, KEYWORD_ACCEPTED, CUE_REQUESTED,
         COMMAND_OPEN, COMMAND_EXPIRED, COMMAND_PCM_TOTAL, HELD, REARMED,
-        STOP_REQUESTED, RECORDER_RELEASE, STOP_FINISHED,
+        STOP_REQUESTED, ARMED_INPUT_TOTAL, RECORDER_RELEASE, STOP_FINISHED,
     }
 
     enum class Reason {
@@ -68,6 +68,13 @@ internal object RobotLockWakeDiagnostics {
         write(Event.COMMAND_PCM_TOTAL, elapsed, null, chunks, bytes)
     }
 
+    fun inputTotals(totals: RobotLockWakeInputTotals?) {
+        if (!BuildConfig.DEBUG || totals == null) return
+        val start = startedAt ?: return
+        write(Event.ARMED_INPUT_TOTAL, (SystemClock.elapsedRealtime() - start).coerceAtLeast(0),
+            null, input = totals)
+    }
+
     fun finish(reason: Reason) {
         if (!BuildConfig.DEBUG) return
         commandEnded()
@@ -76,13 +83,15 @@ internal object RobotLockWakeDiagnostics {
     }
 
     private fun write(event: Event, elapsedMs: Long, reason: Reason?,
-                      chunkCount: Int? = null, byteCount: Int? = null) {
+                      chunkCount: Int? = null, byteCount: Int? = null,
+                      input: RobotLockWakeInputTotals? = null) {
         val line = buildString {
             append("wake_diag scope=lock_native event=").append(event.name.lowercase())
             append(" elapsed_ms=").append(elapsedMs)
             if (reason != null) append(" reason=").append(reason.name.lowercase())
             if (chunkCount != null) append(" pcm_chunks=").append(chunkCount)
             if (byteCount != null) append(" pcm_bytes=").append(byteCount)
+            if (input != null) append(' ').append(input.summary())
         }
         Log.d("RobotAIWake", line)
     }

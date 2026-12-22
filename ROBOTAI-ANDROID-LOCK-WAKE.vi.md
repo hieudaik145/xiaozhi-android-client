@@ -26,7 +26,7 @@ cd <repo>
 python3 android/prepare_lock_wake_kws.py --download
 flutter pub get --enforce-lockfile
 flutter test --exclude-tags live
-flutter build apk --debug --no-pub --build-name=2.0.10 --build-number=24
+flutter build apk --debug --no-pub --build-name=2.0.10 --build-number=25
 ```
 
 Windows có thể dùng `py -3` thay `python3`. Dùng `--cache <thư mục đã chứa các input pin>` (không thêm `--download`) để chuẩn bị hoàn toàn offline. Script kiểm SHA-256 của từng APK/AAR upstream, lấy chỉ Kotlin classes/metadata đúng phiên bản và hai thư viện từ **APK KWS-only** mỗi ABI. Loại toàn bộ native binaries của AAR nhiều tính năng (có eSpeak/TTS), mọi DEX, assets hoặc resource của APK KWS. Kết quả AAR build-local có SHA-256 `733a861f807b9ba02e1debfbd37e986fb2baa77c2d11b3d2daac635852e406e5`; không commit AAR hoặc đưa APK lên release. Gradle từ chối digest khác và chỉ bật build debug cho thử nghiệm này.
@@ -35,13 +35,15 @@ Nguồn và notices: [Sherpa v2.0.2 script KWS tắt TTS](https://github.com/k2-
 
 ## Chẩn đoán wake trên bản debug b24
 
+Dùng cùng quy trình bên dưới với b25; b25 có thêm một dòng tổng hợp đầu vào mic.
+
 Chỉ chạy khi được phép trên máy thử, với một thiết bị ADB. Mở app, lấy PID hiện tại và bắt đầu lọc **trước** khi bật chế độ; chạy một lượt rồi dừng bằng Ctrl+C. Không xóa logcat hoặc dữ liệu app. Nếu tiến trình khởi động lại, lấy PID mới. Không gửi bản logcat thô; chỉ chia sẻ các dòng đã lọc.
 
 ```powershell
-$appPid = (adb shell pidof -s com.lhht.ai_assistant.robotai.debug).Trim()
-# Nếu PID rỗng, mở app rồi lấy PID lại.
+$appPid = ([string](adb shell pidof -s com.lhht.ai_assistant.robotai.debug)).Trim()
+if ($appPid -notmatch '^\d+$') { throw 'Mở RobotAI rồi lấy PID lại.' }
 adb logcat --pid=$appPid -v raw -T 1 RobotAIWake:D flutter:I '*:S' |
-  Select-String '^wake_diag scope=(foreground_entry|foreground|lock_entry|lock|lock_native|lock_turn) event=[a-z_]+ elapsed_ms=\d+( reason=[a-z_]+)?( frames=\d+)?( bytes=\d+)?( pcm_chunks=\d+)?( pcm_bytes=\d+)?$' |
+  Select-String '^wake_diag scope=(foreground_entry|foreground|lock_entry|lock|lock_native|lock_turn) event=[a-z_]+ elapsed_ms=\d+( reason=[a-z_]+)?( frames=\d+)?( bytes=\d+)?( pcm_chunks=\d+)?( pcm_bytes=\d+)?( context_drops=\d+ kws_chunks=\d+ zero_chunks=\d+ quiet_chunks=\d+ signal_chunks=\d+ decode_steps=\d+ target_hits=\d+ other_hits=\d+ timed_resets=\d+ context_resets=\d+)?$' |
   ForEach-Object { $_.Line }
 ```
 
@@ -55,8 +57,17 @@ adb logcat --pid=$appPid -v raw -T 1 RobotAIWake:D flutter:I '*:S' |
 
 `elapsed_ms` đếm đơn điệu từ lúc bắt đầu của **từng scope**, không phải giờ đồng hồ; không lấy hiệu giữa hai scope để suy ra độ trễ. Dùng thứ tự các dòng và hiệu trong cùng scope. Các trường số là tổng giới hạn theo lượt/dịch vụ, không có bản ghi theo frame, âm thanh, transcript, URL, token, định danh, hoặc nội dung lỗi. Kotlin dùng `BuildConfig.DEBUG`; Dart dùng `kDebugMode`. Dấu `cue_requested` là đã yêu cầu phát bíp, không phải đo được tiếng bíp.
 
+### Khi không nghe tiếng bíp (b25)
+
+Bắt đầu lọc log rồi bật chế độ. Thử câu gọi, sau đó chọn **Dừng mic** để thấy đúng một dòng `lock_native armed_input_total` khi worker thoát. Nó tổng hợp đầu vào lúc chờ câu gọi trong cả lần bật, không ghi âm, không có thời điểm từng mẫu, không phân biệt người hoặc từ đang nói.
+
+- `kws_chunks` là số đoạn PCM được đưa vào đường KWS; `zero_chunks` toàn số 0; `quiet_chunks` khác 0 nhưng RMS dưới khoảng −45 dBFS; `signal_chunks` từ mức đó trở lên. Đây **không** phải phát hiện tiếng nói. Nếu mọi đoạn đều 0/yên, chỉ kết luận đường KWS nhận tín hiệu rất nhỏ trong lần thử, không kết luận người dùng nói sai. `context_drops` đếm đoạn loại theo điều kiện màn/phiên, trong đó có thể có một đoạn ngay lúc chuyển trạng thái.
+- Nếu `signal_chunks` và `decode_steps` tăng mà `target_hits=0`, luồng native có tín hiệu và bộ dò đã chạy nhưng không ra nhãn đúng, chưa đủ để biết do chất lượng âm, ngõ vào, mô hình hay cách khớp. `other_hits` chỉ gộp số lần nhãn cạnh tranh; không tiết lộ nhãn nào. `timed_resets` là lần đạt giới hạn 30 giây của stream; `context_resets` gồm khởi tạo luồng logic và các lần đổi ngữ cảnh. Các tổng được giới hạn; không gửi đi đâu.
+- b25 không đổi model, graph, ngưỡng, luật cạnh tranh, nhịp lấy mẫu hay hành vi mở kết nối. Bản thân `AudioRecord` báo đã mở hay chưa bị Android mute không chứng minh bộ dò nhận được câu gọi.
+
 ## Kết quả có và còn thiếu
 
 - Decoder Sherpa **2.0.2** trên host: **12/12** câu gọi tổng hợp đúng, **0/49** kích hoạt sai trong mẫu đã dựng; gồm hai giọng tổng hợp, tốc độ giữ lại để kiểm chéo, Hey Robert/Rabbit/Rowboat, Hello Robot, lời thường, im lặng và noise/mix giả. Không suy ra tỉ lệ nhận đúng/sai trong phòng thật từ tập nhỏ này.
+- Kiểm tra chéo cùng model/graph b24 bằng eSpeak NG (gói `espeak-ng@1.0.2`): giọng `en-us` nói đúng cụm chữ nhận **2/3** tốc độ; giọng tổng hợp `vi`, `vi-vn-x-central`, `vi-vn-x-south` ở 135/165/195 từ/phút cho kết quả nhận **0/9** với nguyên văn và **0/36** với bốn cách viết phỏng theo âm. Sau cả 45 mẫu này không có cả nhãn đích lẫn nhãn cạnh tranh. Bộ kiểm chéo 76 mẫu âm tính không có lần nhận nhầm trong điều kiện mẫu sạch. Đây là tín hiệu về giới hạn của mô hình tiếng Anh, không phải mẫu đại diện người Việt nói tiếng Anh hoặc bằng chứng về mic của một máy cụ thể.
 - Test cầu nối Dart/loopback kiểm không dial khi chỉ có từ khóa hoặc PCM trước cue, gửi Opus sau câu hỏi, giữ native trước TTS, thay phiên sau drain. STOP trong dial hủy wire muộn và vẫn chờ ACK giải phóng mic; khởi động app không giành mic khi chưa xác nhận native dừng. Ảnh Flutter dùng trạng thái mô phỏng, không phải ảnh thông báo hay màn khóa Android.
 - Khi được phép thử máy thật: lặp các ca cấp/từ chối mic/thông báo, chặn channel, màn khóa, Recents/force-stop, mở app khác, nút Dừng ở màn khóa khi đang dial & trả lời, đổi hồ sơ, gọi đến, Bluetooth, pin và lỗi WSS. Kiểm không có byte upstream cho im lặng, câu thường, câu gọi đơn lẻ hoặc tone của app. Đo riêng 5–8 phút trong mỗi chế độ Nghỉ thật/armed/đang xử lý với cùng máy/nhiệt/màn/route, dùng trace/power nếu hỗ trợ; chưa có phần trăm pin để công bố.

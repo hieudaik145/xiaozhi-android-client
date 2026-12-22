@@ -50,7 +50,7 @@ internal class RobotKeywordDetector(context: Context) : AutoCloseable {
     private var closed = false
 
     @Synchronized
-    fun accept(pcm: ShortArray, samples: Int): Boolean {
+    fun accept(pcm: ShortArray, samples: Int, totals: RobotLockWakeInputTotals? = null): Boolean {
         if (closed) return false
         require(samples in 0..minOf(pcm.size, MAX_CALL_SAMPLES))
         for (i in 0 until samples) {
@@ -68,17 +68,23 @@ internal class RobotKeywordDetector(context: Context) : AutoCloseable {
             while (spotter.isReady(current)) {
                 check(++steps <= MAX_DECODE_STEPS) { "Keyword detector did not advance" }
                 spotter.decode(current)
+                totals?.decoded()
                 val hit = spotter.getResult(current).keyword
                 if (hit.isNotEmpty()) {
                     // A competitor can stop a false wake but cannot trigger
                     // capture. Discard all buffered pre-trigger input.
+                    val accepted = hit == WAKE_LABEL
+                    totals?.result(accepted)
                     reset()
-                    return hit == WAKE_LABEL
+                    return accepted
                 }
             }
             // Bound any accumulated front-end state in RAM. This reset can
             // miss a phrase crossing the boundary; the caller can retry.
-            if (consumed >= MAX_STREAM_SAMPLES) reset()
+            if (consumed >= MAX_STREAM_SAMPLES) {
+                totals?.timedReset()
+                reset()
+            }
         }
         return false
     }

@@ -26,6 +26,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import io.flutter.plugin.common.MethodChannel
+import com.lhht.ai_assistant.BuildConfig
 import com.lhht.ai_assistant.lockwake.RobotLockWakeDiagnostics as WakeDiag
 import com.lhht.ai_assistant.lockwake.RobotLockWakeDiagnostics.Event
 import com.lhht.ai_assistant.lockwake.RobotLockWakeDiagnostics.Reason
@@ -299,6 +300,7 @@ class RobotLockWakeService : Service() {
         var route: AudioRouting.OnRoutingChangedListener? = null
         var recordCallback: AudioManager.AudioRecordingCallback? = null
         val samples = ShortArray(FRAME)
+        val inputTotals = if (BuildConfig.DEBUG) RobotLockWakeInputTotals() else null
         var failureReason = Reason.MODEL_FAILED
         try {
             detector = RobotKeywordDetector(this)
@@ -364,6 +366,7 @@ class RobotLockWakeService : Service() {
                 if (mode == Mode.STOPPING) break
                 check(count > 0)
                 if (at != generation || phase != mode || !eligible || !captureEligible) {
+                    if (phase == Mode.ARMED) inputTotals?.discarded()
                     priorEligible = false
                     samples.fill(0)
                     continue
@@ -371,14 +374,18 @@ class RobotLockWakeService : Service() {
                 if (phase == Mode.ARMED) {
                     failureReason = Reason.MODEL_FAILED
                     if (priorGeneration != at || !priorEligible) {
+                        inputTotals?.contextReset()
                         detector.reset()
                         priorGeneration = at
                         detected = false
                     }
-                    if (!detected && detector.accept(samples, count)) {
-                        detected = true
-                        main.post {
-                            if (mode == Mode.ARMED && generation == at) keywordDetected()
+                    if (!detected) {
+                        inputTotals?.fed(samples, count)
+                        if (detector.accept(samples, count, inputTotals)) {
+                            detected = true
+                            main.post {
+                                if (mode == Mode.ARMED && generation == at) keywordDetected()
+                            }
                         }
                     }
                 } else if (phase == Mode.COMMAND) {
@@ -420,6 +427,7 @@ class RobotLockWakeService : Service() {
                 recorderOpenedForDiagnostics = hadRecorder
                 if (!released) RobotLockWakeBridge.unsafeCapture = true
                 failed = failed || !released
+                WakeDiag.inputTotals(inputTotals)
                 WakeDiag.emit(Event.RECORDER_RELEASE, when {
                     !hadRecorder -> Reason.NOT_OPENED
                     released -> Reason.RELEASED
