@@ -1,0 +1,5 @@
+{
+  global: robotai_vad_create; robotai_vad_process; robotai_vad_free;
+          robotai_vad_frame; robotai_vad_reset;
+  local: *;
+};

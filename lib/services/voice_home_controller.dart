@@ -11,6 +11,10 @@ enum VoiceHomePhase {
   noProfile,
   permissionRequired,
   standby,
+  wakeStarting,
+  wakeStandby,
+  wakeReturning,
+  wakeProcessing,
   connecting,
   listening,
   replying,
@@ -31,6 +35,10 @@ abstract interface class HomeVoicePort {
   void removeListener(XiaozhiServiceListener listener);
 }
 
+abstract interface class HomeWakePort implements HomeVoicePort {
+  Future<void> arm(void Function(VoiceHomePhase) onPhase);
+}
+
 class _LiveVoice {
   _LiveVoice(this.port);
   final HomeVoicePort port;
@@ -43,17 +51,20 @@ class _LiveVoice {
 class VoiceHomeController extends ChangeNotifier {
   VoiceHomeController({
     required HomeVoicePort Function(XiaozhiConfig) createPort,
+    HomeWakePort Function(XiaozhiConfig)? createWakePort,
     required Future<PermissionStatus> Function() micPermissionStatus,
     required Future<PermissionStatus> Function() requestMicPermission,
     required Future<void> Function(bool) persistAutoListen,
     void Function(XiaozhiConfig, XiaozhiServiceEvent)? onAcceptedEvent,
   }) : _createPort = createPort,
+       _createWakePort = createWakePort,
        _micPermissionStatus = micPermissionStatus,
        _requestMicPermission = requestMicPermission,
        _persistAutoListen = persistAutoListen,
        _onAcceptedEvent = onAcceptedEvent;
 
   final HomeVoicePort Function(XiaozhiConfig) _createPort;
+  final HomeWakePort Function(XiaozhiConfig)? _createWakePort;
   final Future<PermissionStatus> Function() _micPermissionStatus;
   final Future<PermissionStatus> Function() _requestMicPermission;
   final Future<void> Function(bool) _persistAutoListen;
@@ -73,6 +84,7 @@ class VoiceHomeController extends ChangeNotifier {
   bool _initialized = false;
   bool _disposed = false;
   bool _requestInFlight = false;
+  bool _wakeError = false;
   int _generation = 0;
   int _preferenceGeneration = 0;
 
@@ -83,6 +95,12 @@ class VoiceHomeController extends ChangeNotifier {
   XiaozhiConfig? get profile => _profile;
   PermissionStatus? get microphonePermission => _permission;
   bool get foreground => _foreground;
+  bool get supportsWake => _createWakePort != null;
+  bool get wakeActive =>
+      _phase == VoiceHomePhase.wakeStarting ||
+      _live?.port is HomeWakePort ||
+      _unsafePort is HomeWakePort;
+  bool get wakeError => _wakeError;
 
   /// On a teardown error the UI must not claim the microphone is off.
   bool get cleanupUncertain => _unsafePort != null;
@@ -145,6 +163,10 @@ class VoiceHomeController extends ChangeNotifier {
     }
     switch (_phase) {
       case VoiceHomePhase.connecting:
+      case VoiceHomePhase.wakeStarting:
+      case VoiceHomePhase.wakeStandby:
+      case VoiceHomePhase.wakeReturning:
+      case VoiceHomePhase.wakeProcessing:
       case VoiceHomePhase.listening:
       case VoiceHomePhase.replying:
       case VoiceHomePhase.interrupted:
@@ -171,6 +193,14 @@ class VoiceHomeController extends ChangeNotifier {
       case VoiceHomePhase.stopping:
         return;
     }
+  }
+
+  Future<void> armWake() async {
+    if (!supportsWake ||
+        (_phase != VoiceHomePhase.standby && _phase != VoiceHomePhase.error)) {
+      return;
+    }
+    await _start(wake: true);
   }
 
   void tapBackground() {
@@ -267,6 +297,7 @@ class VoiceHomeController extends ChangeNotifier {
           _unsafePort == null &&
           _closing == null &&
           _phase != VoiceHomePhase.connecting &&
+          _phase != VoiceHomePhase.wakeStarting &&
           _phase != VoiceHomePhase.stopping) {
         _setPhase(_idlePhase);
       }
@@ -275,18 +306,20 @@ class VoiceHomeController extends ChangeNotifier {
     }
   }
 
-  Future<void> _start() async {
+  Future<void> _start({bool wake = false}) async {
     if (_disposed ||
         !_foreground ||
         _profile == null ||
         _live != null ||
         _phase == VoiceHomePhase.connecting ||
+        _phase == VoiceHomePhase.wakeStarting ||
         _phase == VoiceHomePhase.stopping) {
       return;
     }
     final profile = _profile!;
     final epoch = ++_generation;
-    _setPhase(VoiceHomePhase.connecting);
+    _wakeError = false;
+    _setPhase(wake ? VoiceHomePhase.wakeStarting : VoiceHomePhase.connecting);
     try {
       await _shutdown();
       if (!_isCurrent(epoch)) return;
@@ -297,11 +330,24 @@ class VoiceHomeController extends ChangeNotifier {
         _setPhase(VoiceHomePhase.permissionRequired);
         return;
       }
-      final live = _LiveVoice(_createPort(profile));
+      final port = wake ? _createWakePort!(profile) : _createPort(profile);
+      final live = _LiveVoice(port);
       live.listener = (event) => _receive(epoch, live, profile, event);
       _live = live;
       live.port.addListener(live.listener);
       if (!_isCurrent(epoch)) return;
+      if (port is HomeWakePort) {
+        live.acceptsVoice = true;
+        await port.arm((phase) {
+          if (!_isCurrent(epoch) || !identical(_live, live)) return;
+          if (phase == VoiceHomePhase.wakeStandby ||
+              phase == VoiceHomePhase.wakeReturning) {
+            _caption = null;
+          }
+          _setPhase(phase);
+        });
+        return;
+      }
       await live.port.connect();
       if (!_isCurrent(epoch)) return;
       live.acceptsVoice = true;
@@ -336,7 +382,9 @@ class VoiceHomeController extends ChangeNotifier {
           XiaozhiAutoVoicePhase.playing => VoiceHomePhase.replying,
           XiaozhiAutoVoicePhase.interrupted => VoiceHomePhase.interrupted,
         });
-        if (_isCurrent(epoch)) _onAcceptedEvent?.call(profile, event);
+        if (_isCurrent(epoch) && live.port is! HomeWakePort) {
+          _onAcceptedEvent?.call(profile, event);
+        }
       case XiaozhiServiceEventType.voiceCaption:
         final value = event.data;
         if (!live.acceptsVoice ||
@@ -347,7 +395,9 @@ class VoiceHomeController extends ChangeNotifier {
         }
         _caption = value;
         notifyListeners();
-        if (_isCurrent(epoch)) _onAcceptedEvent?.call(profile, event);
+        if (_isCurrent(epoch) && live.port is! HomeWakePort) {
+          _onAcceptedEvent?.call(profile, event);
+        }
       case XiaozhiServiceEventType.connected:
       case XiaozhiServiceEventType.userMessage:
       case XiaozhiServiceEventType.textMessage:
@@ -357,6 +407,7 @@ class VoiceHomeController extends ChangeNotifier {
 
   Future<void> _failCurrent() async {
     try {
+      _wakeError = wakeActive || _phase == VoiceHomePhase.wakeStarting;
       await _pause(hideTray: false, result: VoiceHomePhase.error);
     } on StateError {
       // Already in error; the failed port remains blocked until safe cleanup.
@@ -367,6 +418,7 @@ class VoiceHomeController extends ChangeNotifier {
     if (_disposed) return;
     final epoch = ++_generation;
     _caption = null;
+    if (result != VoiceHomePhase.error) _wakeError = false;
     if (hideTray) _trayVisible = false;
     if (_live != null || _closing != null || _unsafePort != null) {
       // Invalidate events/starts and initiate teardown before notifying UI.

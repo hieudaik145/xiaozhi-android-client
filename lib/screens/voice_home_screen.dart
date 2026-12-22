@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -10,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/xiaozhi_config.dart';
 import '../providers/config_provider.dart';
 import '../providers/conversation_provider.dart';
+import '../services/android_voice_wake_port.dart';
 import '../services/voice_home_controller.dart';
 import '../services/voice_home_history.dart';
 import '../services/xiaozhi_ota_service.dart';
@@ -84,6 +86,10 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
                 profile,
                 onInterrupted: () => _run(_pause()),
               ),
+          createWakePort:
+              !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+                  ? AndroidVoiceWakePort.new
+                  : null,
           micPermissionStatus: () => Permission.microphone.status,
           requestMicPermission: () => Permission.microphone.request(),
           persistAutoListen:
@@ -409,6 +415,19 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
             trayVisible: controller?.trayVisible ?? false,
             caption: controller?.caption,
             microphonePermission: controller?.microphonePermission,
+            onArmWake:
+                controller?.supportsWake == true
+                    ? () {
+                      if (!_opening &&
+                          ModalRoute.isCurrentOf(context) == true) {
+                        _run(controller!.armWake());
+                      }
+                    }
+                    : null,
+            onStopWake:
+                controller?.supportsWake == true ? () => _run(_pause()) : null,
+            wakeActive: controller?.wakeActive ?? false,
+            wakeError: controller?.wakeError ?? false,
             onFaceTap: () {
               if (_opening || controller == null) return;
               if (controller.trayVisible) _history?.resetSession();

@@ -130,6 +130,7 @@ class XiaozhiService {
     XiaozhiNetworkActivity? networkActivity,
     bool voiceDiagnosticsEnabled = true,
     this.requestMicInAudio = true,
+    this.onAutoReplyDrained,
     Duration connectionTimeout = const Duration(seconds: 10),
     Duration firstTextTimeout = const Duration(seconds: 15),
     Duration textStopTimeout = const Duration(seconds: 30),
@@ -167,6 +168,9 @@ class XiaozhiService {
   Future<void>? _disconnecting;
   final XiaozhiAudio _audio;
   final bool requestMicInAudio;
+  // A single-turn foreground wake can retire its wire before a rearm rather
+  // than sending a second listen.start to the server while returning to VAD.
+  final void Function()? onAutoReplyDrained;
   bool _homeRecorderAttempted = false;
   final bool _voiceDiagnosticsEnabled;
   VoiceDiagnostics? _voiceDiagnostics;
@@ -417,7 +421,12 @@ class XiaozhiService {
         return;
       }
       if (drained) {
-        _resumeAutoVoice(call);
+        final retire = onAutoReplyDrained;
+        if (retire == null) {
+          _resumeAutoVoice(call);
+        } else {
+          retire();
+        }
       } else {
         _warnAutoVoice(call);
       }

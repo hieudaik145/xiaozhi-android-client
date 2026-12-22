@@ -18,6 +18,12 @@ class AudioUtil {
   static StreamSubscription<Uint8List>? _recording;
   static FlutterPcmPlayer? _player;
   static bool _isRecording = false;
+  static bool _openingRecorder = false;
+  static Future<void>? _legacyStop;
+  static bool _releasingRecorder = false;
+  static bool _wakeAttemptedNative = false;
+  static Object? _wakeOwner;
+  static Future<void>? _wakeOpening;
   static bool _muted = false;
   static int _playEpoch = 0;
   static Future<void> _playback = Future.value();
@@ -38,6 +44,7 @@ class AudioUtil {
     VoiceDiagnostics? diagnostics,
     bool requestPermission = true,
     bool Function()? mayStart,
+    bool activateSession = true,
   }) async {
     diagnostics?.count(VoiceMetric.micPermissionCheck);
     final bool granted;
@@ -76,7 +83,7 @@ class AudioUtil {
       ),
     );
     _requireStart(mayStart);
-    if (!await session.setActive(true)) {
+    if (activateSession && !await session.setActive(true)) {
       diagnostics?.count(VoiceMetric.audioFocusDenied);
       throw StateError('Phiên âm thanh hiện không khả dụng.');
     }
@@ -112,15 +119,106 @@ class AudioUtil {
     bool requestPermission = true,
     bool Function()? mayStart,
   }) async {
+    if (_wakeOwner != null ||
+        _openingRecorder ||
+        _legacyStop != null ||
+        _releasingRecorder) {
+      throw StateError('Mic đang được sử dụng.');
+    }
     if (_isRecording) {
       diagnostics?.count(VoiceMetric.recorderAlreadyRunning);
       return;
     }
+    _openingRecorder = true;
+    try {
+      await _openRecording(
+        diagnostics: diagnostics,
+        requestPermission: requestPermission,
+        mayStart: mayStart,
+      );
+    } finally {
+      _openingRecorder = false;
+    }
+  }
+
+  /// Local wake and legacy push/call cannot drive the native recorder together.
+  /// Reserve synchronously before permission/plugin work; the same owner keeps
+  /// the recorder across wake, cold hello, playback, and return to standby.
+  static Future<void> startWakeCapture(
+    Object owner, {
+    required bool Function() mayStart,
+    required void Function(Uint8List) onPcm,
+    required void Function() onInputLost,
+  }) {
+    if (_wakeOwner != null ||
+        _openingRecorder ||
+        _isRecording ||
+        _legacyStop != null ||
+        _releasingRecorder) {
+      throw StateError('Mic đang được sử dụng.');
+    }
+    _wakeOwner = owner;
+    return _wakeOpening = _openWakeRecording(
+      mayStart:
+          () =>
+              identical(_wakeOwner, owner) &&
+              WidgetsBinding.instance.lifecycleState ==
+                  AppLifecycleState.resumed &&
+              mayStart(),
+      onPcm: onPcm,
+      onInputLost: onInputLost,
+    );
+  }
+
+  static Future<void> _openWakeRecording({
+    required bool Function() mayStart,
+    required void Function(Uint8List) onPcm,
+    required void Function() onInputLost,
+  }) async {
+    // A failed legacy platform stop can clear the Dart flag but leave native
+    // capture alive. Do not adopt or stop native capture owned by another path.
+    if (await _recorder.isRecording()) {
+      throw StateError('Mic đang được sử dụng.');
+    }
+    _requireStart(mayStart);
+    _wakeAttemptedNative = true;
+    await _openRecording(
+      requestPermission: false,
+      mayStart: mayStart,
+      onPcm: onPcm,
+      onInputLost: onInputLost,
+    );
+  }
+
+  static Future<void> stopWakeCapture(Object owner) async {
+    if (!identical(_wakeOwner, owner)) return;
+    try {
+      await _wakeOpening;
+    } catch (_) {
+      // A failed native open can still require stop or session cleanup.
+    }
+    if (_wakeAttemptedNative) {
+      await _stopRecording();
+      await _releaseRecorder();
+      _wakeAttemptedNative = false;
+    }
+    _wakeOpening = null;
+    _wakeOwner = null;
+  }
+
+  static Future<void> _openRecording({
+    VoiceDiagnostics? diagnostics,
+    required bool requestPermission,
+    bool Function()? mayStart,
+    void Function(Uint8List)? onPcm,
+    void Function()? onInputLost,
+  }) async {
     _requireStart(mayStart);
     await initRecorder(
       diagnostics: diagnostics,
       requestPermission: requestPermission,
       mayStart: mayStart,
+      activateSession: onPcm == null,
     );
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
@@ -140,12 +238,16 @@ class AudioUtil {
     // A platform start already sent before cancellation may return late. Do
     // not subscribe, send frames, or leave the recorder running in this case.
     if (mayStart?.call() == false) {
-      await stopRecording(diagnostics: diagnostics);
+      await _stopRecording(diagnostics: diagnostics);
       _requireStart(mayStart);
     }
     _recording = stream.listen(
       (data) {
         if (!_isRecording) return;
+        if (onPcm != null) {
+          if (mayStart?.call() != false) onPcm(data);
+          return;
+        }
         diagnostics?.count(VoiceMetric.pcmChunks);
         diagnostics?.count(VoiceMetric.pcmBytes, data.length);
         if (_muted) {
@@ -163,12 +265,20 @@ class AudioUtil {
       },
       onError: (Object _) {
         if (_isRecording) {
+          if (onInputLost != null) {
+            onInputLost();
+            return;
+          }
           diagnostics?.count(VoiceMetric.recorderStreamError);
           _frames.addError(StateError('Luồng ghi âm bị lỗi.'));
         }
       },
       onDone: () {
         if (_isRecording) {
+          if (onInputLost != null) {
+            onInputLost();
+            return;
+          }
           diagnostics?.count(VoiceMetric.recorderStreamEnded);
           _frames.addError(StateError('Luồng ghi âm đã kết thúc.'));
         }
@@ -200,6 +310,27 @@ class AudioUtil {
     bool flush = false,
     VoiceDiagnostics? diagnostics,
   }) async {
+    if (_wakeOwner != null) {
+      throw StateError('Mic đang được sử dụng.');
+    }
+    if (_legacyStop case final pending?) {
+      await pending;
+      return;
+    }
+    if (_releasingRecorder) throw StateError('Mic đang dừng.');
+    final stop =
+        _legacyStop = _stopRecording(flush: flush, diagnostics: diagnostics);
+    try {
+      await stop;
+    } finally {
+      if (identical(_legacyStop, stop)) _legacyStop = null;
+    }
+  }
+
+  static Future<void> _stopRecording({
+    bool flush = false,
+    VoiceDiagnostics? diagnostics,
+  }) async {
     if (!_isRecording) return;
     if (!flush) _isRecording = false;
     try {
@@ -225,6 +356,21 @@ class AudioUtil {
   /// work settles. Confirm native state rather than trusting the Dart flag on
   /// a failed plugin stop, then release the audio session.
   static Future<void> releaseHomeRecorder() async {
+    if (_wakeOwner != null ||
+        _openingRecorder ||
+        _legacyStop != null ||
+        _releasingRecorder) {
+      throw StateError('Mic đang được sử dụng.');
+    }
+    _releasingRecorder = true;
+    try {
+      await _releaseRecorder();
+    } finally {
+      _releasingRecorder = false;
+    }
+  }
+
+  static Future<void> _releaseRecorder() async {
     if (await _recorder.isRecording()) {
       await _recorder.stop();
     }

@@ -26,6 +26,10 @@ class VoiceHomeView extends StatefulWidget {
     required this.onManualSetup,
     required this.onAuthorizeMicrophone,
     this.microphonePermission,
+    this.onArmWake,
+    this.onStopWake,
+    this.wakeActive = false,
+    this.wakeError = false,
   });
 
   final VoiceHomePhase phase;
@@ -39,6 +43,10 @@ class VoiceHomeView extends StatefulWidget {
   final VoidCallback onManualSetup;
   final VoidCallback onAuthorizeMicrophone;
   final PermissionStatus? microphonePermission;
+  final VoidCallback? onArmWake;
+  final VoidCallback? onStopWake;
+  final bool wakeActive;
+  final bool wakeError;
 
   @override
   State<VoiceHomeView> createState() => _VoiceHomeViewState();
@@ -53,12 +61,37 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
   static const _amber = Color(0xffffd89e);
   static const _red = Color(0xffffb0a1);
 
+  bool _showWakeConsent = false;
+  final _wakeConsentPanel = GlobalKey();
+
   final _faceFocus = FocusNode(debugLabel: 'RobotAI face');
+  final _wakeStopFocus = FocusNode(debugLabel: 'RobotAI stop microphone');
+  final _wakeOfferFocus = FocusNode(debugLabel: 'RobotAI offer wake');
+  bool _restoreWakeFocus = false;
   final _trayFocus = FocusScopeNode(debugLabel: 'RobotAI shortcuts');
 
   @override
   void didUpdateWidget(VoiceHomeView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_wakeStopFocus.hasFocus &&
+        (!widget.wakeActive || widget.phase == VoiceHomePhase.stopping)) {
+      _restoreWakeFocus = true;
+    }
+    if (_restoreWakeFocus && !widget.wakeActive && _canOfferWake) {
+      _restoreWakeFocus = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            _canOfferWake &&
+            ModalRoute.isCurrentOf(context) == true) {
+          _wakeOfferFocus.requestFocus();
+        }
+      });
+    }
+    if (widget.wakeActive ||
+        (widget.phase != VoiceHomePhase.standby && !widget.wakeError) ||
+        widget.onArmWake == null) {
+      _showWakeConsent = false;
+    }
     if (oldWidget.trayVisible && !widget.trayVisible && _trayFocus.hasFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || widget.trayVisible || !_faceFocus.canRequestFocus) {
@@ -72,6 +105,8 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
   @override
   void dispose() {
     _faceFocus.dispose();
+    _wakeStopFocus.dispose();
+    _wakeOfferFocus.dispose();
     _trayFocus.dispose();
     super.dispose();
   }
@@ -79,6 +114,10 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
   String? get _faceAction {
     if (!widget.trayVisible) return 'Hiện Tin nhắn và Cài đặt';
     return switch (widget.phase) {
+      VoiceHomePhase.wakeStarting => 'Hủy mở mic',
+      VoiceHomePhase.wakeStandby ||
+      VoiceHomePhase.wakeProcessing ||
+      VoiceHomePhase.wakeReturning => 'Tắt mic',
       VoiceHomePhase.listening => 'Tạm dừng nghe',
       VoiceHomePhase.replying =>
         'Ngắt phản hồi và đưa trợ lý về trạng thái nghỉ',
@@ -128,9 +167,40 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
       hint: 'Chạm robot để nói tiếp.',
       color: _amber,
     ),
+    VoiceHomePhase.wakeStarting => (
+      mood: SignalFaceMood.connecting,
+      mic: 'Đang mở mic',
+      title: 'Đang bật chờ nghe…',
+      hint: null,
+      color: _secondary,
+    ),
+    VoiceHomePhase.wakeStandby => (
+      mood: SignalFaceMood.resting,
+      mic: 'Mic bật • Chưa kết nối',
+      title: 'Mình đang chờ nghe.',
+      hint: 'Nói thẳng câu hỏi, không cần gọi tên.',
+      color: _accent,
+    ),
+    VoiceHomePhase.wakeProcessing => (
+      mood: SignalFaceMood.connecting,
+      mic: 'Không gửi tiếng',
+      title: 'Đang đợi phản hồi…',
+      hint: null,
+      color: _secondary,
+    ),
+    VoiceHomePhase.wakeReturning => (
+      mood: SignalFaceMood.resting,
+      mic: 'Mic bật • Đang kết thúc phiên',
+      title: 'Đang trở về chờ nghe…',
+      hint: null,
+      color: _secondary,
+    ),
     VoiceHomePhase.connecting => (
       mood: SignalFaceMood.connecting,
-      mic: 'Đang mở phiên giọng nói',
+      mic:
+          widget.wakeActive
+              ? 'Mic bật • Đang kết nối'
+              : 'Đang mở phiên giọng nói',
       title: 'Đang kết nối…',
       hint: 'Chạm robot để hủy.',
       color: _secondary,
@@ -167,10 +237,19 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
       mood: SignalFaceMood.error,
       mic: 'Có lỗi trong phiên giọng nói',
       title: 'Chưa thể tiếp tục.',
-      hint: 'Chạm robot để thử lại.',
+      hint:
+          widget.wakeError
+              ? 'Không thể hoàn tất lượt. Hãy bật lại Chờ nghe và nói lại.'
+              : 'Chạm robot để thử lại.',
       color: _red,
     ),
   };
+
+  bool get _canOfferWake =>
+      widget.onArmWake != null &&
+      !widget.wakeActive &&
+      (widget.phase == VoiceHomePhase.standby ||
+          (widget.phase == VoiceHomePhase.error && widget.wakeError));
 
   @override
   Widget build(BuildContext context) {
@@ -180,6 +259,7 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
     final appearance = _appearance;
     final allowCaption =
         widget.phase == VoiceHomePhase.listening ||
+        widget.phase == VoiceHomePhase.wakeProcessing ||
         widget.phase == VoiceHomePhase.replying;
     final caption = allowCaption ? widget.caption : null;
     final hasSetup =
@@ -226,13 +306,14 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(22, 17, 22, 9),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(22, 17, 22, 9),
                         child: Row(
                           children: [
-                            ExcludeSemantics(child: _BrandWave()),
-                            SizedBox(width: 8),
-                            Flexible(
+                            const ExcludeSemantics(child: _BrandWave()),
+                            const SizedBox(width: 8),
+                            const Flexible(
+                              fit: FlexFit.tight,
                               child: Text(
                                 'RobotAI',
                                 style: TextStyle(
@@ -243,6 +324,17 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
                                 ),
                               ),
                             ),
+                            if (widget.wakeActive && widget.onStopWake != null)
+                              TextButton(
+                                key: const ValueKey('voice-home-wake-stop'),
+                                focusNode: _wakeStopFocus,
+                                onPressed:
+                                    widget.phase == VoiceHomePhase.stopping
+                                        ? null
+                                        : widget.onStopWake,
+                                style: _wakeButtonStyle(_amber),
+                                child: const Text('Tắt mic'),
+                              ),
                           ],
                         ),
                       ),
@@ -277,12 +369,17 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
                                           hint: appearance.hint,
                                           color: appearance.color,
                                           showHint:
-                                              widget.trayVisible || hasSetup,
+                                              widget.trayVisible ||
+                                              hasSetup ||
+                                              widget.phase ==
+                                                  VoiceHomePhase.wakeStandby ||
+                                              widget.wakeError,
                                         ),
                                         if (caption != null &&
                                             caption.text.trim().isNotEmpty)
                                           _caption(caption),
                                         if (hasSetup) _setupActions(),
+                                        if (_canOfferWake) _wakeOptIn(),
                                       ],
                                     ),
                                   ),
@@ -314,6 +411,83 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  ButtonStyle _wakeButtonStyle(Color color) => TextButton.styleFrom(
+    foregroundColor: color,
+    minimumSize: const Size(48, 48),
+    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+  );
+
+  Widget _wakeOptIn() {
+    if (!_showWakeConsent) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: OutlinedButton(
+          key: const ValueKey('voice-home-wake-offer'),
+          focusNode: _wakeOfferFocus,
+          onPressed: () {
+            setState(() => _showWakeConsent = true);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final panel = _wakeConsentPanel.currentContext;
+              if (mounted && _showWakeConsent && panel != null) {
+                Scrollable.ensureVisible(panel);
+              }
+            });
+          },
+          style: _wakeButtonStyle(_accent),
+          child: const Text('Chờ nghe'),
+        ),
+      );
+    }
+    return Container(
+      key: _wakeConsentPanel,
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xff141d31),
+        border: Border.all(color: const Color(0xff465778)),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: const Text(
+              'Mic chỉ chờ khi màn robot đang mở. Lúc chờ, âm thanh được xử lý trên máy và chưa gửi lên máy chủ. Khi phát hiện tiếng nói, câu vừa nghe có thể được gửi đi, kể cả tiếng TV hoặc người bên cạnh.',
+              style: TextStyle(color: _ink, height: 1.4),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              FilledButton(
+                key: const ValueKey('voice-home-wake-confirm'),
+                onPressed: () {
+                  setState(() => _showWakeConsent = false);
+                  widget.onArmWake?.call();
+                },
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  backgroundColor: _accent,
+                  foregroundColor: _navy,
+                ),
+                child: const Text('Bật chờ nghe'),
+              ),
+              TextButton(
+                key: const ValueKey('voice-home-wake-cancel'),
+                onPressed: () => setState(() => _showWakeConsent = false),
+                style: _wakeButtonStyle(_secondary),
+                child: const Text('Không bật'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

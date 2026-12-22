@@ -1,0 +1,18 @@
+RobotAI Android WebRTC VAD
+==========================
+Slim C/C++ snapshot from cbits/webrtc in wiseman/py-webrtcvad commit
+e283ca41df3a84b0e87fb1f5cb9b21580a286b09:
+https://github.com/wiseman/py-webrtcvad/tree/e283ca41df3a84b0e87fb1f5cb9b21580a286b09/cbits/webrtc
+
+No Python wrapper, media stack, recognition model, telemetry, network
+runtime dependency or build-time source download.
+The vendored webrtc_vad.c adds an allocation-failure null check in
+WebRtcVad_Create; the other retained files are unchanged at that pin.
+LICENSE is the snapshot's MIT and WebRTC BSD-style license file.
+PATENTS/AUTHORS: WebRTC upstream supplemental notices from
+https://webrtc.googlesource.com/src/+/63db979ce36d4f7f85635fbbb0c6559363d54ff7
+(the supplemental notice pin is not the source snapshot pin).
+
+The wrapper selects VAD mode 2, 16 kHz mono signed PCM16 and exactly
+320 samples per frame. VAD detects speech presence, not its content,
+speaker, intended recipient or permission to transmit.

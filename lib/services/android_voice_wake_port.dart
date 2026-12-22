@@ -1,0 +1,607 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:typed_data';
+
+import 'package:audio_session/audio_session.dart';
+import 'package:flutter/widgets.dart';
+import 'package:opus_dart/opus_dart.dart';
+
+import '../models/xiaozhi_config.dart';
+import '../utils/audio_util.dart';
+import '../utils/pcm_frame_buffer.dart';
+import 'voice_home_controller.dart';
+import 'voice_wake_vad.dart';
+import 'xiaozhi_connection_check.dart';
+import 'xiaozhi_service.dart';
+import 'xiaozhi_websocket_manager.dart';
+
+abstract interface class VoiceWakeCapture {
+  Future<void> open(
+    bool Function() isCurrent,
+    void Function(Uint8List) onPcm,
+    VoidCallback onInputLost,
+  );
+  Future<void> close();
+}
+
+class _DeviceWakeCapture implements VoiceWakeCapture {
+  @override
+  Future<void> open(
+    bool Function() isCurrent,
+    void Function(Uint8List) onPcm,
+    VoidCallback onInputLost,
+  ) => AudioUtil.startWakeCapture(
+    this,
+    mayStart: isCurrent,
+    onPcm: onPcm,
+    onInputLost: onInputLost,
+  );
+
+  @override
+  Future<void> close() => AudioUtil.stopWakeCapture(this);
+}
+
+abstract interface class VoiceWakePlayback implements XiaozhiPlaybackDrain {
+  Future<bool> acquire();
+  Future<void> release();
+  Future<void> play(Uint8List packet);
+  Future<void> stop();
+}
+
+class _DeviceWakePlayback implements VoiceWakePlayback {
+  @override
+  Future<bool> acquire() async => (await AudioSession.instance).setActive(true);
+  @override
+  Future<void> release() async =>
+      (await AudioSession.instance).setActive(false);
+  @override
+  Future<void> play(Uint8List packet) => AudioUtil.playOpusData(packet);
+  @override
+  Future<void> stop() => AudioUtil.stopPlaying();
+  @override
+  Future<bool> waitForPlaybackDrain() => AudioUtil.waitForPlaybackDrain();
+}
+
+abstract interface class VoiceWakeDetector {
+  bool accepts(Uint8List pcm20ms);
+  void reset();
+  void close();
+}
+
+class _DeviceWakeDetector implements VoiceWakeDetector {
+  final _vad = NativeVoiceWakeVad();
+  @override
+  bool accepts(Uint8List pcm20ms) => _vad.accepts(pcm20ms);
+  @override
+  void reset() => _vad.reset();
+  @override
+  void close() => _vad.close();
+}
+
+/// A foreground-only port. Captures once, then switches from local VAD to
+/// one isolated wire turn without reopening the recorder or replaying a
+/// cancelled candidate. The controller owns lifecycle and final teardown.
+class AndroidVoiceWakePort implements HomeWakePort {
+  AndroidVoiceWakePort(
+    this.profile, {
+    VoiceWakeCapture? capture,
+    VoiceWakePlayback? playback,
+    VoiceWakeDetector Function()? detector,
+    XiaozhiSocketOpener? openSocket,
+    XiaozhiNetworkActivity? activity,
+    Uint8List Function(Uint8List)? encodeForTest,
+    bool Function()? isForeground,
+    this.coldLimit = const Duration(seconds: 4),
+    this.turnLimit = const Duration(seconds: 60),
+  }) : _capture = capture ?? _DeviceWakeCapture(),
+       _playback = playback ?? _DeviceWakePlayback(),
+       _createDetector = detector ?? _DeviceWakeDetector.new,
+       _isForeground =
+           isForeground ??
+           (() =>
+               WidgetsBinding.instance.lifecycleState ==
+               AppLifecycleState.resumed),
+       _openSocket = openSocket,
+       _activity = activity,
+       _testEncode = encodeForTest,
+       _device = capture == null;
+
+  final XiaozhiConfig profile;
+  final VoiceWakeCapture _capture;
+  final VoiceWakePlayback _playback;
+  final VoiceWakeDetector Function() _createDetector;
+  final bool Function() _isForeground;
+  final XiaozhiSocketOpener? _openSocket;
+  final XiaozhiNetworkActivity? _activity;
+  final Uint8List Function(Uint8List)? _testEncode;
+  final bool _device;
+  final Duration coldLimit;
+  final Duration turnLimit;
+  final _listeners = <XiaozhiServiceListener>{};
+  final _framer = PcmFrameBuffer(bytesPerFrame: 640);
+  final _ring = ListQueue<Uint8List>();
+  final _vadWindow = ListQueue<bool>();
+  // Retention ceilings, not behavior promises. 20ms PCM frames at 16kHz.
+  static const _maxRing = 15;
+  static const _preFrames = 8;
+  static const _maxQueue = 250;
+
+  VoiceWakeDetector? _vad;
+  void Function(VoiceHomePhase)? _phase;
+  _WakeWire? _wire;
+  Future<void>? _retiring;
+  _WakeWire? _closingWire;
+  Future<void>? _audioAcquire;
+  Future<void>? _boot;
+  Timer? _deadline;
+  StreamSubscription<AudioInterruptionEvent>? _interruptions;
+  StreamSubscription<void>? _noisy;
+  StreamSubscription<AudioDevicesChangedEvent>? _routes;
+  bool _closed = false;
+  bool _faulted = false;
+  bool _armed = false;
+  bool _focus = false;
+  bool get _current => !_closed && !_faulted && _isForeground();
+  bool _owns(_WakeWire wire) => _current && identical(_wire, wire);
+
+  @override
+  void addListener(XiaozhiServiceListener listener) => _listeners.add(listener);
+
+  @override
+  void removeListener(XiaozhiServiceListener listener) =>
+      _listeners.remove(listener);
+
+  void _emit(XiaozhiServiceEvent event) {
+    for (final listener in List.of(_listeners)) {
+      listener(event);
+    }
+  }
+
+  // Legacy Home calls connect/start; wake must start the local port explicitly.
+  @override
+  Future<void> connect() async => throw StateError('Chưa có câu nói.');
+
+  @override
+  Future<void> start() async => throw StateError('Chưa bật chờ nghe.');
+
+  @override
+  Future<void> arm(void Function(VoiceHomePhase) onPhase) {
+    if (_boot != null || !_current) throw StateError('Không mở được mic.');
+    _phase = onPhase;
+    return _boot = _open();
+  }
+
+  Future<void> _open() async {
+    _vad = _createDetector();
+    if (_device) {
+      final session = await AudioSession.instance;
+      if (!_current) return;
+      _interruptions = session.interruptionEventStream.listen((event) {
+        if (event.begin) _fail();
+      });
+      _noisy = session.becomingNoisyEventStream.listen((_) => _fail());
+      _routes = session.devicesChangedEventStream.listen((event) {
+        if (event.devicesAdded.isNotEmpty || event.devicesRemoved.isNotEmpty) {
+          _fail();
+        }
+      });
+    }
+    if (!_current) return;
+    await _capture.open(() => _current, _onPcm, _fail);
+    if (!_current) return;
+    _armed = true;
+    _phase?.call(VoiceHomePhase.wakeStandby);
+  }
+
+  void _onPcm(Uint8List pcm) {
+    if (!_current || !_armed) return;
+    try {
+      for (final view in _framer.add(pcm)) {
+        if (!_current || !_armed) return;
+        // Own only exact frames, not subviews retaining the plugin's chunk.
+        final wire = _wire;
+        if (wire != null) {
+          if (wire.audio.muted || wire.sealed) continue;
+          // Continue VAD during upload to bound extra background audio while
+          // waiting for a reply. Keep a short silence tail for server VAD;
+          // never rewind/replay if a server needs different end timing.
+          wire.quietFrames = _vad!.accepts(view) ? 0 : wire.quietFrames + 1;
+          if (!wire.audio.enqueue(Uint8List.fromList(view), _maxQueue)) {
+            _fail();
+          }
+          wire.inputFrames++;
+          if (wire.quietFrames >= 75 || wire.inputFrames >= 750) {
+            wire.sealed = true;
+            wire.audio.seal(() {
+              if (_owns(wire) && !wire.replying) {
+                _phase?.call(VoiceHomePhase.wakeProcessing);
+              }
+            });
+          }
+          continue;
+        }
+        final row = Uint8List.fromList(view);
+        final speech = _vad!.accepts(row);
+        _ring.addLast(row);
+        if (_ring.length > _maxRing) _wipe(_ring.removeFirst());
+        _vadWindow.addLast(speech);
+        if (_vadWindow.length > 4) _vadWindow.removeFirst();
+        if (speech && _vadWindow.where((v) => v).length >= 3) _wake();
+      }
+    } catch (_) {
+      _fail();
+    }
+  }
+
+  void _wake() {
+    if (!_current || !_armed || _wire != null) return;
+    final audio = _WakeWireAudio(_playback, _fail, _testEncode);
+    late final _WakeWire wire;
+    final engine = XiaozhiService(
+      websocketUrl: profile.websocketUrl,
+      macAddress: profile.macAddress,
+      clientId: profile.clientId,
+      token: profile.token,
+      audio: audio,
+      openSocket: _openSocket,
+      networkActivity: _activity,
+      requestMicInAudio: false,
+      onAutoReplyDrained: () {
+        if (_owns(wire)) _retire(wire);
+      },
+      voiceDiagnosticsEnabled: false,
+      connectionTimeout: coldLimit,
+      retryDelays: const [],
+    );
+    wire = _WakeWire(engine, audio);
+    _wire = wire;
+    // Only the suffix around the fresh candidate, never the whole ring.
+    while (_ring.length > _preFrames) {
+      _wipe(_ring.removeFirst());
+    }
+    while (_ring.isNotEmpty) {
+      audio.enqueue(_ring.removeFirst(), _maxQueue);
+    }
+    _vadWindow.clear();
+    engine.addListener((event) => _onWire(wire, event));
+    _deadline = Timer(coldLimit, () {
+      if (_owns(wire)) _fail();
+    });
+    _phase?.call(VoiceHomePhase.connecting);
+    unawaited(_openWire(wire));
+  }
+
+  Future<void> _openWire(_WakeWire wire) async {
+    try {
+      if (!_owns(wire)) return;
+      await wire.engine.connect();
+      if (!_owns(wire)) return;
+      final acquire = _audioAcquire = _acquirePlayback();
+      await acquire;
+      if (!_owns(wire)) return;
+      // startListeningCall queues listen.start, and subscribes to audio.frames,
+      // before release() is allowed to encode or emit the held PCM.
+      await wire.engine.startListeningCall();
+      if (!_owns(wire)) return;
+      wire.audio.release();
+      if (!_owns(wire)) return;
+      _deadline?.cancel();
+      _deadline = Timer(turnLimit, () {
+        if (_owns(wire)) _fail();
+      });
+      if (!wire.replying) {
+        _phase?.call(
+          wire.audio.inputDrained
+              ? VoiceHomePhase.wakeProcessing
+              : VoiceHomePhase.listening,
+        );
+      }
+    } catch (_) {
+      if (_owns(wire)) _fail();
+    }
+  }
+
+  Future<void> _acquirePlayback() async {
+    if (!await _playback.acquire()) {
+      throw StateError('Phiên âm thanh hiện không khả dụng.');
+    }
+    _focus = true;
+  }
+
+  void _onWire(_WakeWire wire, XiaozhiServiceEvent event) {
+    if (!_owns(wire)) return;
+    if (event.type == XiaozhiServiceEventType.disconnected ||
+        event.type == XiaozhiServiceEventType.error) {
+      _fail();
+      return;
+    }
+    if (event.type == XiaozhiServiceEventType.autoVoicePhase) {
+      switch (event.data) {
+        case XiaozhiAutoVoicePhase.playing:
+          wire.replying = true;
+          _clearLocalBuffers();
+        case XiaozhiAutoVoicePhase.interrupted:
+          _fail();
+          return;
+      }
+    }
+    _emit(event);
+  }
+
+  void _retire(_WakeWire wire) {
+    _deadline?.cancel();
+    _armed = false;
+    wire.audio.invalidate();
+    _wire = null;
+    _clearLocalBuffers();
+    _closingWire = wire;
+    final task = _retiring = _closeWire(wire);
+    _phase?.call(VoiceHomePhase.wakeReturning);
+    unawaited(
+      task.then<void>(
+        (_) {
+          if (!identical(_retiring, task)) return;
+          _retiring = null;
+          _closingWire = null;
+          if (!_current) return;
+          try {
+            _vad!.reset();
+            _armed = true;
+            _phase?.call(VoiceHomePhase.wakeStandby);
+          } catch (_) {
+            _fail();
+          }
+        },
+        onError: (Object _) {
+          // Retain the uncertain cleanup for stop to observe.
+          if (_current) _fail();
+        },
+      ),
+    );
+  }
+
+  void _fail() {
+    if (_closed || _faulted) return;
+    _faulted = true;
+    _armed = false;
+    _deadline?.cancel();
+    _wire?.audio.invalidate();
+    _clearLocalBuffers();
+    _emit(
+      const XiaozhiServiceEvent(
+        XiaozhiServiceEventType.error,
+        'Chưa nghe trọn câu. Hãy bật lại.',
+      ),
+    );
+  }
+
+  void _clearLocalBuffers() {
+    _framer.finish(flush: false);
+    while (_ring.isNotEmpty) {
+      _wipe(_ring.removeFirst());
+    }
+    _vadWindow.clear();
+  }
+
+  Future<void> _closeWire(_WakeWire wire) async {
+    try {
+      await wire.engine.closeHomeVoice();
+    } finally {
+      try {
+        await _audioAcquire;
+      } catch (_) {
+        // A failed focus request cannot authorize audio upload.
+      }
+      if (_focus) {
+        await _playback.release();
+        _focus = false;
+      }
+      _audioAcquire = null;
+    }
+  }
+
+  @override
+  Future<void> stop() async {
+    _closed = true;
+    _armed = false;
+    _deadline?.cancel();
+    _phase = null;
+    _clearLocalBuffers();
+    final wire = _wire;
+    wire?.audio.invalidate();
+    // Start both stops without waiting for a late hello to release mic.
+    final stopCapture = _stopCapture();
+    _closingWire ??= wire;
+    final closing = _closingWire;
+    _retiring ??= closing == null ? null : _closeWire(closing);
+    _wire = null;
+    try {
+      await Future.wait<void>([stopCapture, if (_retiring != null) _retiring!]);
+      _closingWire = null;
+    } finally {
+      // A retained uncertain closing wire is retried on explicit stop.
+      _retiring = null;
+      await _interruptions?.cancel();
+      await _noisy?.cancel();
+      await _routes?.cancel();
+      _routes = null;
+      _interruptions = null;
+      _noisy = null;
+      _vad?.close();
+      _vad = null;
+    }
+  }
+
+  Future<void> _stopCapture() async {
+    try {
+      await _boot;
+    } catch (_) {
+      // The platform may have started before reporting an error.
+    }
+    await _capture.close();
+  }
+}
+
+class _WakeWire {
+  _WakeWire(this.engine, this.audio);
+  final XiaozhiService engine;
+  final _WakeWireAudio audio;
+  bool replying = false;
+  bool sealed = false;
+  int quietFrames = 0;
+  int inputFrames = 0;
+}
+
+void _wipe(Uint8List bytes) => bytes.fillRange(0, bytes.length, 0);
+
+/// The Xiaozhi wire consumes the already-owned mic. Before release(), it sees
+/// no Opus frames. Its stop() never stops/reopens the physical recorder.
+class _WakeWireAudio implements XiaozhiAudio, XiaozhiPlaybackDrain {
+  _WakeWireAudio(this._playback, this._fail, this._testEncode);
+  final VoiceWakePlayback _playback;
+  final VoidCallback _fail;
+  final Uint8List Function(Uint8List)? _testEncode;
+  final _pending = ListQueue<Uint8List>();
+  final _out = StreamController<Uint8List>.broadcast(sync: true);
+  SimpleOpusEncoder? _encoder;
+  Timer? _pacer;
+  bool _valid = true;
+  bool _released = false;
+  bool _muted = false;
+  bool get muted => _muted || !_valid;
+  bool get released => _released && _valid;
+  bool inputDrained = false;
+  VoidCallback? _whenInputDrained;
+
+  @override
+  Stream<Uint8List> get frames => _out.stream;
+
+  bool enqueue(Uint8List frame, int limit) {
+    if (muted) {
+      _wipe(frame);
+      return true;
+    }
+    if (_pending.length >= limit) {
+      _wipe(frame);
+      return false;
+    }
+    _pending.addLast(frame);
+    _pump();
+    return true;
+  }
+
+  @override
+  Future<void> start() async {
+    if (!_valid) throw StateError('Lượt nói đã hủy.');
+  }
+
+  void release() {
+    if (!_valid || _released) return;
+    _released = true;
+    _pump();
+  }
+
+  void seal(VoidCallback whenDrained) {
+    _whenInputDrained = whenDrained;
+    _pump();
+  }
+
+  void _finishSealed() {
+    final callback = _whenInputDrained;
+    if (callback == null || !released || muted || _pending.length >= 3) return;
+    _whenInputDrained = null;
+    inputDrained = true;
+    _clear(); // Drop only an incomplete PCM frame, not an already sent packet.
+    callback();
+  }
+
+  void _pump() {
+    if (!_released || muted || _pacer != null) return;
+    if (_pending.length < 3) {
+      _finishSealed();
+      return;
+    }
+    final pcm = Uint8List(1920);
+    for (var i = 0; i < 3; i++) {
+      final next = _pending.removeFirst();
+      pcm.setRange(i * 640, (i + 1) * 640, next);
+      _wipe(next);
+    }
+    try {
+      final packet = _testEncode?.call(pcm) ?? _encode(pcm);
+      if (!muted && packet.isNotEmpty) _out.add(packet);
+    } catch (_) {
+      _fail();
+    } finally {
+      _wipe(pcm);
+    }
+    if (!muted && _pending.length >= 3) {
+      // Catch up at no more than 3x realtime; preserve order and yield so a
+      // stop/downstream failure can invalidate the remaining backlog.
+      _pacer = Timer(const Duration(milliseconds: 20), () {
+        _pacer = null;
+        _pump();
+      });
+    } else {
+      _finishSealed();
+    }
+  }
+
+  Uint8List _encode(Uint8List pcm) {
+    final values = Int16List(960);
+    final view = ByteData.sublistView(pcm);
+    for (var i = 0; i < values.length; i++) {
+      values[i] = view.getInt16(i * 2, Endian.little);
+    }
+    try {
+      final encoder =
+          _encoder ??= SimpleOpusEncoder(
+            sampleRate: 16000,
+            channels: 1,
+            application: Application.voip,
+          );
+      return Uint8List.fromList(encoder.encode(input: values));
+    } finally {
+      values.fillRange(0, values.length, 0);
+    }
+  }
+
+  void _clear() {
+    _pacer?.cancel();
+    _pacer = null;
+    while (_pending.isNotEmpty) {
+      _wipe(_pending.removeFirst());
+    }
+  }
+
+  void invalidate() {
+    if (!_valid) return;
+    _valid = false;
+    _whenInputDrained = null;
+    _clear();
+    _encoder?.destroy();
+    _encoder = null;
+    unawaited(_out.close());
+  }
+
+  @override
+  Future<void> stop({required bool flush}) async => invalidate();
+
+  @override
+  void setMuted(bool muted) {
+    _muted = muted;
+    if (muted) _clear();
+  }
+
+  @override
+  Future<void> play(Uint8List bytes) async {
+    // After hello the service may receive unsolicited binary before the
+    // half-duplex gate exists. Never play that into the held mic.
+    if (released && _muted) await _playback.play(bytes);
+  }
+
+  @override
+  Future<void> stopPlaying() => _playback.stop();
+  @override
+  Future<bool> waitForPlaybackDrain() => _playback.waitForPlaybackDrain();
+}
