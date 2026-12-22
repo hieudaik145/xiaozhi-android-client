@@ -7,12 +7,18 @@ class ConversationTile extends StatelessWidget {
   final Conversation conversation;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final bool voiceHomeEntry;
+
+  static const _ink = Color(0xfff4f7ff);
+  static const _soft = Color(0xffaebedb);
+  static const _accent = Color(0xffa2e9ff);
 
   const ConversationTile({
     super.key,
     required this.conversation,
     this.onTap,
     this.onLongPress,
+    this.voiceHomeEntry = false,
   });
 
   @override
@@ -20,9 +26,17 @@ class ConversationTile extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color:
+            voiceHomeEntry
+                ? (conversation.isPinned
+                    ? const Color(0xff203653)
+                    : const Color(0xff142339))
+                : Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade100),
+        border: Border.all(
+          color:
+              voiceHomeEntry ? const Color(0xff415377) : Colors.grey.shade100,
+        ),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(0.04),
@@ -52,10 +66,10 @@ class ConversationTile extends StatelessWidget {
                         conversation.title,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 16,
-                          color: Colors.black,
+                          color: voiceHomeEntry ? _ink : Colors.black,
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -69,7 +83,8 @@ class ConversationTile extends StatelessWidget {
                             _formatTime(conversation.lastMessageTime),
                             style: TextStyle(
                               fontSize: 14,
-                              color: Colors.grey.shade500,
+                              color:
+                                  voiceHomeEntry ? _soft : Colors.grey.shade500,
                             ),
                           ),
                         ],
@@ -81,7 +96,7 @@ class ConversationTile extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 14,
-                          color: Colors.grey.shade600,
+                          color: voiceHomeEntry ? _soft : Colors.grey.shade600,
                         ),
                       ),
                     ],
@@ -91,7 +106,7 @@ class ConversationTile extends StatelessWidget {
                   margin: const EdgeInsets.only(left: 8),
                   child: Icon(
                     Icons.chevron_right,
-                    color: Colors.grey.shade300,
+                    color: voiceHomeEntry ? _soft : Colors.grey.shade300,
                     size: 20,
                   ),
                 ),
@@ -118,20 +133,50 @@ class ConversationTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
-        color: archived ? Colors.blue.shade50 : Colors.purple.shade50,
+        color:
+            voiceHomeEntry
+                ? const Color(0xff223452)
+                : archived
+                ? Colors.blue.shade50
+                : Colors.purple.shade50,
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
         label,
         style: TextStyle(
           fontSize: 12,
-          color: archived ? Colors.blue.shade600 : Colors.purple.shade600,
+          color:
+              voiceHomeEntry
+                  ? (archived ? const Color(0xffd9c6ff) : _accent)
+                  : archived
+                  ? Colors.blue.shade600
+                  : Colors.purple.shade600,
         ),
       ),
     );
   }
 
   Widget _buildAvatar() {
+    if (voiceHomeEntry) {
+      return Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xff415377)),
+          color: const Color(0xff1a2b43),
+        ),
+        child: Icon(
+          conversation.isArchived
+              ? Icons.archive_outlined
+              : conversation.isPinned
+              ? Icons.push_pin_outlined
+              : Icons.chat_bubble_outline,
+          color: _accent,
+          size: 20,
+        ),
+      );
+    }
     if (conversation.isArchived) {
       return CircleAvatar(
         radius: 24,

@@ -95,8 +95,15 @@ class _DeviceAudio implements XiaozhiAudio, XiaozhiPlaybackDrain {
   @override
   Stream<Uint8List> get frames => AudioUtil.audioStream;
   @override
-  Future<void> start({VoiceDiagnostics? diagnostics}) =>
-      AudioUtil.startRecording(diagnostics: diagnostics);
+  Future<void> start({
+    VoiceDiagnostics? diagnostics,
+    bool requestPermission = true,
+    bool Function()? mayStart,
+  }) => AudioUtil.startRecording(
+    diagnostics: diagnostics,
+    requestPermission: requestPermission,
+    mayStart: mayStart,
+  );
   @override
   Future<void> stop({required bool flush, VoiceDiagnostics? diagnostics}) =>
       AudioUtil.stopRecording(flush: flush, diagnostics: diagnostics);
@@ -122,6 +129,7 @@ class XiaozhiService {
     XiaozhiAudio? audio,
     XiaozhiNetworkActivity? networkActivity,
     bool voiceDiagnosticsEnabled = true,
+    this.requestMicInAudio = true,
     Duration connectionTimeout = const Duration(seconds: 10),
     Duration firstTextTimeout = const Duration(seconds: 15),
     Duration textStopTimeout = const Duration(seconds: 30),
@@ -158,6 +166,8 @@ class XiaozhiService {
   void Function()? _networkUse;
   Future<void>? _disconnecting;
   final XiaozhiAudio _audio;
+  final bool requestMicInAudio;
+  bool _homeRecorderAttempted = false;
   final bool _voiceDiagnosticsEnabled;
   VoiceDiagnostics? _voiceDiagnostics;
   late final XiaozhiWebSocketManager _socket;
@@ -704,7 +714,17 @@ class XiaozhiService {
         final deviceAudio = _audio;
         diagnostics?.count(VoiceMetric.recorderRequested);
         if (deviceAudio is _DeviceAudio) {
-          await deviceAudio.start(diagnostics: diagnostics);
+          if (!requestMicInAudio) _homeRecorderAttempted = true;
+          await deviceAudio.start(
+            diagnostics: diagnostics,
+            requestPermission: requestMicInAudio,
+            mayStart:
+                () =>
+                    !_disposed &&
+                    isConnected &&
+                    _socket.sessionId == sessionId &&
+                    (mode != 'auto' || generation == _autoGeneration),
+          );
         } else {
           await deviceAudio.start();
         }
@@ -930,6 +950,31 @@ class XiaozhiService {
       _networkUse = null;
       if (release != null) {
         _socket.releaseWhenQuiescent(release);
+      }
+    }
+  }
+
+  /// Terminal stop for the Home-owned service. Unlike ordinary call-screen
+  /// reuse, wait for cancelled dials and verify release of native capture.
+  Future<void> closeHomeVoice() async {
+    _disposed = true;
+    _listeners.clear();
+    try {
+      await disconnect();
+    } finally {
+      try {
+        if (_homeRecorderAttempted) {
+          // Also release playback when stopRecording failed before _disconnectSession
+          // reached its ordinary stopPlayback call.
+          try {
+            await stopPlayback();
+          } finally {
+            await AudioUtil.releaseHomeRecorder();
+          }
+          _homeRecorderAttempted = false;
+        }
+      } finally {
+        await _socket.waitForQuiescence();
       }
     }
   }

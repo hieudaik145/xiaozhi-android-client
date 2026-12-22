@@ -6,29 +6,19 @@ import 'package:ai_assistant/utils/app_locale.dart';
 import 'package:ai_assistant/providers/theme_provider.dart';
 import 'package:ai_assistant/providers/config_provider.dart';
 import 'package:ai_assistant/providers/conversation_provider.dart';
-import 'package:ai_assistant/screens/home_screen.dart';
+import 'package:ai_assistant/screens/voice_home_screen.dart';
 import 'package:ai_assistant/utils/app_theme.dart';
 import 'package:opus_flutter/opus_flutter.dart' as opus_flutter;
 import 'package:opus_dart/opus_dart.dart';
 import 'package:flutter/foundation.dart';
 import 'dart:io';
 import 'dart:ui';
-import 'package:flutter_displaymode/flutter_displaymode.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // 设置全局沉浸式导航栏
   await _setupSystemUI();
-
-  // 设置状态栏颜色变化监听器，确保状态栏样式始终如一
-  SystemChannels.lifecycle.setMessageHandler((msg) async {
-    if (msg == AppLifecycleState.resumed.toString()) {
-      // 应用回到前台时重新应用系统UI设置
-      await _setupSystemUI();
-    }
-    return null;
-  });
 
   // 设置高性能渲染
   if (Platform.isAndroid || Platform.isIOS) {
@@ -44,29 +34,6 @@ void main() async {
 
   // Vietnamese is the only complete UI locale in this build.
   await initializeVietnameseFormatting();
-
-  // 在Android上设置高刷新率
-  if (Platform.isAndroid) {
-    try {
-      // 获取所有支持的显示模式
-      final modes = await FlutterDisplayMode.supported;
-      print('Số chế độ hiển thị hỗ trợ: ${modes.length}');
-      modes.forEach((mode) => print('Chế độ: $mode'));
-
-      // 获取当前活跃的模式
-      final current = await FlutterDisplayMode.active;
-      print('Chế độ hiện tại: $current');
-
-      // 设置为高刷新率模式
-      await FlutterDisplayMode.setHighRefreshRate();
-
-      // 确认设置成功
-      final afterSet = await FlutterDisplayMode.active;
-      print('Chế độ sau khi thiết lập: $afterSet');
-    } catch (e) {
-      print('Không thể đặt tần số quét cao: $e');
-    }
-  }
 
   // 初始化Opus库
   try {
@@ -118,7 +85,9 @@ Future<void> _setupSystemUI() async {
 }
 
 class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+  const MyApp({super.key, this.home = const VoiceHomeScreen()});
+
+  final Widget home;
 
   @override
   Widget build(BuildContext context) {
@@ -133,7 +102,7 @@ class MyApp extends StatelessWidget {
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: themeProvider.themeMode,
-      home: const HomeScreen(),
+      home: home,
       // 添加平滑滚动设置
       scrollBehavior: const MaterialScrollBehavior().copyWith(
         // 启用物理滚动

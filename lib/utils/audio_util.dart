@@ -34,11 +34,19 @@ class AudioUtil {
   static Stream<Uint8List> get audioStream => _frames.stream;
   static bool get isRecording => _isRecording;
 
-  static Future<void> initRecorder({VoiceDiagnostics? diagnostics}) async {
+  static Future<void> initRecorder({
+    VoiceDiagnostics? diagnostics,
+    bool requestPermission = true,
+    bool Function()? mayStart,
+  }) async {
     diagnostics?.count(VoiceMetric.micPermissionCheck);
     final bool granted;
     try {
-      granted = (await Permission.microphone.request()).isGranted;
+      granted =
+          (await (requestPermission
+                  ? Permission.microphone.request()
+                  : Permission.microphone.status))
+              .isGranted;
     } catch (_) {
       diagnostics?.count(VoiceMetric.micPermissionError);
       rethrow;
@@ -49,6 +57,7 @@ class AudioUtil {
     if (!granted) {
       throw StateError('Cần cấp quyền dùng mic.');
     }
+    _requireStart(mayStart);
     if (!await _recorder.isEncoderSupported(AudioEncoder.pcm16bits)) {
       diagnostics?.count(VoiceMetric.pcmUnsupported);
       throw StateError('Thiết bị này không hỗ trợ ghi âm PCM.');
@@ -66,6 +75,7 @@ class AudioUtil {
         ),
       ),
     );
+    _requireStart(mayStart);
     if (!await session.setActive(true)) {
       diagnostics?.count(VoiceMetric.audioFocusDenied);
       throw StateError('Phiên âm thanh hiện không khả dụng.');
@@ -91,17 +101,33 @@ class AudioUtil {
     _buffer.finish(flush: false);
   }
 
-  static Future<void> startRecording({VoiceDiagnostics? diagnostics}) async {
+  static void _requireStart(bool Function()? mayStart) {
+    if (mayStart?.call() == false) {
+      throw StateError('Lượt ghi âm đã hủy.');
+    }
+  }
+
+  static Future<void> startRecording({
+    VoiceDiagnostics? diagnostics,
+    bool requestPermission = true,
+    bool Function()? mayStart,
+  }) async {
     if (_isRecording) {
       diagnostics?.count(VoiceMetric.recorderAlreadyRunning);
       return;
     }
-    await initRecorder(diagnostics: diagnostics);
+    _requireStart(mayStart);
+    await initRecorder(
+      diagnostics: diagnostics,
+      requestPermission: requestPermission,
+      mayStart: mayStart,
+    );
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
       diagnostics?.count(VoiceMetric.foregroundRequired);
       throw StateError('Mở ứng dụng để ghi âm.');
     }
+    _requireStart(mayStart);
     _buffer.finish(flush: false);
     final stream = await _recorder.startStream(
       const RecordConfig(
@@ -111,6 +137,12 @@ class AudioUtil {
       ),
     );
     _isRecording = true;
+    // A platform start already sent before cancellation may return late. Do
+    // not subscribe, send frames, or leave the recorder running in this case.
+    if (mayStart?.call() == false) {
+      await stopRecording(diagnostics: diagnostics);
+      _requireStart(mayStart);
+    }
     _recording = stream.listen(
       (data) {
         if (!_isRecording) return;
@@ -187,6 +219,20 @@ class AudioUtil {
       await _recording?.cancel();
       _recording = null;
     }
+  }
+
+  /// Only the owner of the Home recorder may call this after its queued audio
+  /// work settles. Confirm native state rather than trusting the Dart flag on
+  /// a failed plugin stop, then release the audio session.
+  static Future<void> releaseHomeRecorder() async {
+    if (await _recorder.isRecording()) {
+      await _recorder.stop();
+    }
+    if (await _recorder.isRecording()) {
+      throw StateError('Chưa dừng được mic.');
+    }
+    final session = await AudioSession.instance;
+    await session.setActive(false);
   }
 
   static Future<void> playOpusData(

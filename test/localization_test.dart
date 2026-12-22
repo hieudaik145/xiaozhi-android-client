@@ -50,7 +50,7 @@ Future<void> pumpApp(WidgetTester tester, {double scale = 1}) async {
         ChangeNotifierProvider.value(value: conversations),
         ChangeNotifierProvider.value(value: theme),
       ],
-      child: const MyApp(),
+      child: const MyApp(home: HomeScreen()),
     ),
   );
   await tester.pumpAndSettle();

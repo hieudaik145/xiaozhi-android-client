@@ -1,0 +1,19 @@
+# RobotAI · Home giọng nói trước
+
+## Sử dụng
+
+- Mở app vào màn robot. Lần chạm đầu chỉ hiện **Tin nhắn** và **Cài đặt**; không bắt đầu/dừng mic hoặc thay phụ đề. Khi thanh đã hiện, chạm mặt robot để nghe tiếp hoặc dừng; chạm vùng trống để ẩn thanh. Có nhãn điều khiển cho trình đọc màn hình.
+- Tin nhắn và Cài đặt mở màn riêng. Màn Tin nhắn vẫn có các hội thoại, tìm kiếm cũ và tìm trong nội dung tin nhắn lưu trên máy; hội thoại dịch vụ cũ chỉ đọc. Về robot luôn ở trạng thái nghỉ; không bật mic lại. Back ở màn đang thu âm dừng phiên; chỉ truyền Back bình thường khi trạng thái đã an toàn và thanh đã ẩn.
+- Vào **Thiết lập Xiaozhi** để chọn hồ sơ dành riêng cho màn robot, kích hoạt OTA hoặc cấu hình WebSocket thủ công. Việc chọn hồ sơ, cấp quyền mic hoặc quay lại từ Cài đặt không tự mở mic. Tùy chọn **Tự nghe khi mở app** mặc định tắt. Nếu đã bật, chỉ lượt khởi tạo app ở tiền cảnh khi hồ sơ đã chọn còn hợp lệ và Android đã cấp quyền mới được tự nghe; app không hỏi quyền trong lúc tự mở. Chọn hồ sơ khác sẽ cần bật lại tùy chọn này.
+
+## An toàn và tài nguyên
+
+- Màn robot sở hữu một phiên kết nối. Khi chạm nghỉ, mở trang khác, app xuống nền, mất quyền hoạt động do gián đoạn âm thanh, hoặc hồ sơ thay đổi, app hủy lượt đang mở, dừng recorder/phát và đóng WebSocket. Rời màn robot phải chờ dừng thành công; không dùng câu “Không thu âm” khi kết quả dừng chưa xác minh được. TTS vẫn theo cơ chế luân phiên cũ: “Không gửi tiếng” không đồng nghĩa mic phần cứng đã tắt.
+- Không service nền, wake word, giữ kết nối khi nghỉ, vòng polling giọng nói ở trạng thái nghỉ hoặc ép màn hình lên tần số quét cao. Trạng thái nghỉ không chạy hoạt ảnh lặp. Flutter ServicesBinding nhận lifecycle chuẩn, không ghi đè handler của kênh lifecycle.
+- **Chưa có hẹn giờ nghỉ do im lặng.** Số 30 giây là đề xuất thiết kế, không phải tính năng đã bật. Chưa có tín hiệu phân biệt đáng tin cậy giữa lời nói dài và thiếu STT cuối câu; không ngắt một lượt chỉ vì thiếu STT. Chưa đo pin, mic, audio routing hoặc WSS bằng thiết bị/máy chủ thật.
+- Lịch sử chỉ bắt đầu khi nhận được STT người dùng hợp lệ trong phiên đang mở. Tin đầu được ghi cùng khi tạo hội thoại; các lượt sau dùng đúng hội thoại theo ID hồ sơ, không tự gán sang hồ sơ khác. Nếu không có STT, im lặng, hoặc chỉ có câu trả lời từ máy chủ, không tạo thread mới. TTS có thể hiện ở ô phụ đề khi có metadata nhưng chỉ lưu dưới lượt người dùng đã được chấp nhận. Không thêm log nội dung hay lưu tùy chọn giả.
+- Kiểm trên Android thật trước khi chốt nghiệm thu: quyền mic/capture khi khóa máy, chuyển nền, Bluetooth/audio focus, vài lượt dài với server, chuyển từ voice sang Kiểm tra kết nối, và theo dõi pin/tần số CPU qua phiên nghỉ. Bản debug trên máy phát triển không thay thế nghiệm thu native.
+
+## Render Flutter tái tạo
+
+Kiểm thử nội bộ có opt-in: chạy `test/voice_home_render_evidence_test.dart` với ba tùy chọn `--dart-define`: `ROBOTAI_HOME_EVIDENCE_DIR` trỏ đến thư mục riêng đã tồn tại, `ROBOTAI_HOME_EVIDENCE_FONT` trỏ đến font hỗ trợ tiếng Việt và `ROBOTAI_HOME_EVIDENCE_ICONS` trỏ đến `materialicons-regular.otf` trong Flutter SDK. Fixture render UI Flutter thật nhưng dùng service giả, không đọc hồ sơ thật, mic, Android hoặc máy chủ. Máy CI thông thường không ghi ảnh.
