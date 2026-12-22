@@ -35,3 +35,18 @@ Thử **một model KWS streaming nhỏ huấn luyện riêng cho cụm đã ch�
 - **Cổng Android:** trên ít nhất hai máy, đối chiếu khóa/mở/đổi route/focus/permission/Stop, không socket khi chờ hoặc chỉ nói câu gọi, không gửi audio trước cue, thay model không đổi quyền hay lifetime. So CPU/thermal/năng lượng ở ba chế độ nghỉ thật, chờ và có lượt ngắn với cùng máy, sáng màn và đường âm. Chỉ mở thử có kiểm soát sau các cổng này; nếu không đạt, ưu tiên điều chỉnh tập dữ liệu và cụm trước khi can thiệp session.
 
 Không có bản build mới, cài đặt, server thật, PR hay merge từ nghiên cứu này.
+
+## Đã huấn luyện thử bộ nhận riêng: chưa đạt
+
+Mỗi bộ nhận được đo trên host, với ngưỡng chốt từ tập phát triển riêng. **Nhận** là số đoạn có câu gọi được phát hiện; **nhầm** là số đoạn không có câu gọi vẫn kích hoạt. Không nhúng trọng số hoặc âm thanh vào ứng dụng.
+
+| Cách thử | Piper VAIS: nhận / nhầm | Piper 5 preset giữ riêng: nhận / nhầm | FLEURS: đoạn giọng thật kích nhầm |
+|---|---|---|---|
+| b25 Sherpa tiếng Anh, đối chứng | 0/12 · 0/48 | 0/40 · 0/120 | 0/48 |
+| Log-Mel + bộ phân loại huấn luyện riêng | 0/12 · 1/48 | 0/40 · 4/120 | 9/48; 10 sự kiện trong luồng liên tục |
+| [WakePhoneHuBERT](https://huggingface.co/TigreGotico/wakephonehubert) + bộ phân loại huấn luyện riêng | 0/12 · 0/48 | 0/40 · 0/120 | 0/48 |
+| So chuỗi âm vị trên đầu ra WakePhoneHuBERT | 0/12 · 0/48 | 1/40 · 7/120 | 27/48; 68 sự kiện trong luồng liên tục |
+
+Năm preset lấy từ [CakeByVPBank Piper v3](https://huggingface.co/CakeByVPBank/piper-pgl-v4-vi_VN-version39_epoch39/tree/8ea50134bea762f6a1faac671e1a33c41871289c): **giọng tổng hợp**, không phải năm người thật. Khi thử dùng ba preset để huấn luyện, một để chốt ngưỡng và một để đối chiếu, cấu hình ghép thêm eSpeak chỉ nhận **0/8** câu gọi của preset cuối và **1/12** câu gọi trên VAIS. Cấu hình nhận **2/8** trên preset cuối thì đồng thời nhầm **6/24** đoạn. Hai tập đó đã được dùng trong lượt phân tích trước, không dùng làm chứng nhận sản phẩm. So theo mẫu riêng với bốn mẫu tham chiếu cùng một giọng tổng hợp cũng không đạt: **0/8** câu gọi khác tốc độ, kích nhầm **3/32** đoạn gần âm và **28/48** đoạn FLEURS ở ngưỡng đã chốt.
+
+**Chốt kỹ thuật:** không phát hành bộ nào ở trên. Bản b26 giữ bộ nhận “Hey Robot” tiếng Anh; kiểm host với tài nguyên thực lấy từ hai APK cho kết quả giống nhau ở **2/2** mẫu tiếng Anh tổng hợp. Đây không phải test khóa màn trên điện thoại. Bước tiếp theo cho câu gọi tiếng Việt là tập câu gọi thật được phép sử dụng, tách người nói giữa train/dev/test, và âm tính dài. Sau khi đạt tiêu chuẩn nhận đúng/báo nhầm, mới đo sự tương đương host/Android khi chia PCM 20 ms và chia khung bất quy tắc. Sau đó xác nhận trên máy thật: không mở mạng trước bíp và câu lệnh, Stop nhả mic, đánh thức lại sau phản hồi, và pin khi khóa màn.
