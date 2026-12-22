@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="Nghiên cứu Android Auto cho RobotAI: khả năng thực tế, giới hạn nền tảng, kiến trúc đề xuất, lộ trình và kế hoạch kiểm thử.">
+<title>RobotAI × Android Auto · Phân tích hướng phát triển</title>
+<style>
+:root{--bg:#080d17;--panel:#111b2c;--panel2:#152238;--ink:#eef4ff;--muted:#b7c5da;--teal:#90f6e7;--violet:#d2bbff;--amber:#ffda9f;--edge:#33445e;--red:#ffb5ad;--link:#a5d7ff}
+*{box-sizing:border-box}html{scroll-behavior:auto}body{margin:0;overflow-wrap:anywhere;background:var(--bg);color:var(--ink);font:17px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}a{color:var(--link);text-underline-offset:4px;overflow-wrap:anywhere}a:hover{color:white}a:focus-visible,summary:focus-visible{outline:3px solid var(--amber);outline-offset:5px;border-radius:3px}h1,h2,h3{line-height:1.18;letter-spacing:-.025em}h1{font-size:clamp(2.25rem,6vw,4.7rem);max-width:15ch;margin:.35em 0}h2{font-size:clamp(1.55rem,3vw,2.3rem);margin:0 0 1rem}h3{font-size:1.15rem;margin:0 0 .6rem}p{margin:.7em 0}strong{color:white}small,.small{font-size:.85rem;color:var(--muted)}code{font: .85em/1.5 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;background:#07101e;padding:.1em .25em;border-radius:4px}.wrap{max-width:1180px;margin:auto;padding:0 32px}.skip{position:absolute;left:12px;top:-100px;padding:12px;background:var(--ink);color:var(--bg);z-index:9}.skip:focus{top:12px}.hero{padding:64px 0 38px;border-bottom:1px solid var(--edge);background:radial-gradient(ellipse at 90% 0,#1e2947 0,transparent 58%)}.eyebrow{font-size:.78rem;letter-spacing:.15em;text-transform:uppercase;color:var(--teal);font-weight:750}.lead{font-size:1.2rem;max-width:65ch;color:var(--muted)}.meta{display:flex;gap:9px;flex-wrap:wrap;margin-top:25px}.chip{display:inline-block;border:1px solid var(--edge);border-radius:30px;padding:5px 12px;font-size:.78rem;background:#101a2a}.chip.good{color:var(--teal)}.chip.warn{color:var(--amber)}nav{padding:25px 0;border-bottom:1px solid var(--edge)}nav ol{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 24px;margin:0;padding-left:22px}nav a{display:inline-block;padding:7px 0;min-height:44px;font-size:.9rem}main{padding-top:14px}section{padding:44px 0;border-bottom:1px solid var(--edge);scroll-margin-top:20px}.section-label{font-size:.8rem;color:var(--violet);font-weight:700;text-transform:uppercase;letter-spacing:.1em;margin-bottom:10px}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}.card{background:var(--panel);border:1px solid var(--edge);border-radius:18px;padding:22px;min-width:0}.card p:last-child{margin-bottom:0}.callout{padding:20px 24px;border-left:4px solid var(--teal);background:var(--panel);border-radius:0 14px 14px 0;margin:22px 0}.callout.warn{border-color:var(--amber)}.callout.red{border-color:var(--red)}.tag{font-size:.75rem;font-weight:750;display:inline-block;padding:2px 8px;border-radius:5px;background:#203144;color:var(--teal);margin-bottom:12px}.tag.future{color:var(--violet)}.tag.block{color:var(--amber)}.table-wrap{overflow-x:auto;border:1px solid var(--edge);border-radius:14px;margin:20px 0}table{border-collapse:collapse;width:100%;text-align:left;font-size:.92rem}caption{text-align:left;padding:15px 18px;background:var(--panel2);font-weight:700}th,td{padding:16px 18px;vertical-align:top;border-top:1px solid var(--edge)}th{background:var(--panel);font-size:.8rem;text-transform:uppercase;letter-spacing:.035em;color:var(--muted)}td:first-child{font-weight:650}td{overflow-wrap:anywhere}ul,ol{padding-left:23px}li{margin:.38em 0}.sources{columns:2;column-gap:36px}.sources li{break-inside:avoid;margin:0 0 15px}.cite{font-size:.82rem;white-space:normal}.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:22px 0}.node{padding:18px;border:1px solid var(--edge);border-radius:14px;background:var(--panel)}.node b{display:block;color:var(--teal);margin-bottom:8px}.node small{display:block}.flow .node:nth-child(4){border-color:#8ba99c}.number{font-size:2rem;color:var(--teal);line-height:1.2;margin-bottom:14px}.scenario{border-top:1px solid var(--edge);padding:20px 0}.scenario:first-child{border-top:0}.quote{font-size:1.05rem;font-weight:700;color:var(--violet)}.foot{padding:32px 0 48px;color:var(--muted);font-size:.85rem}.screenreader{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:800px){.grid,.grid.two,.flow{grid-template-columns:1fr 1fr}nav ol{grid-template-columns:1fr 1fr}.sources{columns:1}}
+@media(max-width:540px){.wrap{padding:0 18px}.hero{padding-top:35px}section{padding:32px 0}.grid,.grid.two,.flow,nav ol{grid-template-columns:1fr}.card,.node{padding:18px}.table-wrap{border:0;overflow:visible}table,thead,tbody,tr,th,td{display:block}thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}tr{margin-bottom:14px;border:1px solid var(--edge);border-radius:12px;overflow:hidden;background:var(--panel)}td{border:0;padding:10px 15px}td:first-child{padding-top:15px;color:var(--teal)}td::before{content:attr(data-label);display:block;font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:650;margin-bottom:3px}caption{display:block;border-radius:10px;margin-bottom:15px}.callout{padding:17px 18px}.meta{gap:6px}}
+@media print{body{background:white;color:#14243c;font-size:10pt}a{color:#124b74}strong{color:inherit}.wrap{max-width:none;padding:0}.hero{padding:0;background:none}.card,.callout,.node,th,caption,tr{background:#f1f5fa;color:#14243c}code{background:#eef2f7}section{break-inside:auto;padding:22px 0}.card,.node,tr,.callout{break-inside:avoid}.eyebrow,.section-label,.tag,.node b,.number,.quote{color:#174a52}.small,small,.lead,.foot,th{color:#35445c}.sources{columns:1}nav,.skip{display:none}}
+</style>
+</head>
+<body>
+<a class="skip" href="#summary">Bỏ qua mục lục, đọc kết luận</a>
+<header class="hero"><div class="wrap">
+<div class="eyebrow">Nghiên cứu sản phẩm / Android-first / 22.12.2026</div>
+<h1>RobotAI<br>trên Android Auto</h1>
+<p class="lead">Bộ não vẫn ở điện thoại và server Xiaozhi. Màn xe chỉ nên cung cấp những tác vụ ngắn, đúng khả năng và đúng quy định của Android Auto.</p>
+<div class="meta"><span class="chip good">Khuyến nghị: trợ lý tìm điểm đến</span><span class="chip warn">Chưa triển khai hoặc thử trên xe</span><span class="chip">Báo cáo độc lập, đọc offline</span></div>
+<p class="small">Mốc mã nguồn: <a href="https://github.com/hieudaik145/xiaozhi-android-client/tree/dc41d83788d63f0bf852695905cdfb08a3ff6841">develop · dc41d837</a>. Phân tích dựa trên mã nguồn và tài liệu chính thức được kiểm tra ngày 22/12/2026. Các khối “đề xuất” bên dưới chưa phải tính năng của app.</p>
+</div></header>
+<nav aria-label="Mục lục"><div class="wrap"><ol>
+<li><a href="#summary">Nên làm gì trước?</a></li><li><a href="#boundaries">Hiểu đúng Android Auto</a></li><li><a href="#features">Ma trận tính năng</a></li><li><a href="#maps">Bản đồ và chỉ đường</a></li><li><a href="#music">Mở nhạc và điều khiển nhạc</a></li><li><a href="#voice">Giọng nói, mic, pin</a></li><li><a href="#baseline">Repo hiện có gì?</a></li><li><a href="#architecture">Kiến trúc đề xuất</a></li><li><a href="#experience">Các luồng trải nghiệm</a></li><li><a href="#roadmap">Lộ trình và tiêu chí chốt</a></li><li><a href="#testing">Kế hoạch kiểm thử</a></li><li><a href="#sources">Nguồn và độ chắc chắn</a></li>
+</ol></div></nav>
+<main class="wrap">
+<section id="summary">
+<div class="section-label">01 / Quyết định sản phẩm</div>
+<h2>Có thể làm, nhưng không phải “thay thế Gemini trên xe”.</h2>
+<p><strong>Hướng đáng làm nhất: RobotAI giúp tìm, chọn và gửi điểm đến cho ứng dụng dẫn đường.</strong> Ví dụ tìm trạm sạc, cây xăng, bãi đỗ hoặc điểm dừng theo yêu cầu bằng tiếng Việt. Đây là bài toán có kết quả rõ ràng, dễ xác nhận và dễ đo mức độ thành công hơn một trợ lý làm mọi thứ.</p>
+<div class="grid">
+<article class="card"><div class="number">01</div><h3>Đầu tiên: nền tảng hành động</h3><p>Làm bộ phân phối lệnh có kiểm soát trên điện thoại. Thử dữ liệu giả, tra cứu địa điểm và mở liên kết bản đồ khi đang đỗ xe. Chưa quảng bá là ứng dụng Android Auto.</p></article>
+<article class="card"><div class="number">02</div><h3>Sau đó: POI trên màn xe</h3><p>Chỉ khi RobotAI thật sự có sản phẩm tìm địa điểm, xây giao diện Android Auto theo mẫu có sẵn: danh sách ngắn → chọn → chuyển sang ứng dụng dẫn đường. Một lượt mic chủ động, không nghe thường trực.</p></article>
+<article class="card"><div class="number">03</div><h3>Nhạc: tách một nhánh riêng</h3><p>Chọn rõ “nội dung của mình” hay “điều khiển một nhà cung cấp”. Không hứa rằng nói tên bài hát là app có thể điều khiển tất cả Spotify, YouTube Music và ứng dụng khác.</p></article>
+</div>
+<div class="callout"><strong>MVP nên chốt:</strong> “Tìm điểm đến bằng tiếng Việt → xác nhận đúng nơi → gửi yêu cầu dẫn đường”. Không tự viết hệ thống dẫn đường, không tự động mở mic khi cắm Android Auto, không mở giao diện điện thoại bất ngờ khi lái xe.</div>
+<p class="small">Đây là lựa chọn thiết kế từ đối chiếu nhu cầu và giới hạn nền tảng. Việc thuộc nhóm POI cần được chứng minh bằng sản phẩm thực tế và qua kiểm tra phân phối; không phải chỉ thêm một dòng category là được duyệt.</p>
+</section>
+
+<section id="boundaries">
+<div class="section-label">02 / Ranh giới nền tảng</div>
+<h2>Bốn thứ dễ nhầm với nhau</h2>
+<div class="grid two">
+<article class="card"><h3>Android Auto ≠ Android Automotive OS</h3><p>Android Auto chạy trải nghiệm dựa trên điện thoại rồi chiếu giao diện được hỗ trợ lên màn xe. AAOS là hệ điều hành trên xe, có ứng dụng cài vào xe. Nghiên cứu này tập trung Android Auto, không giả định quyền AAOS có trên điện thoại. <a class="cite" href="#s1">[1]</a></p></article>
+<article class="card"><h3>App điện thoại ≠ app trên màn xe</h3><p>Flutter UI hiện tại không tự xuất hiện trên Android Auto. Phần xe cần service, metadata, vòng đời và template tương ứng; host Android Auto điều khiển cách hiển thị. <a class="cite" href="#s2">[2]</a></p></article>
+<article class="card"><h3>Kết nối xe ≠ đang đỗ</h3><p><code>CarConnection</code> phân biệt không kết nối, projection và native; không phải bằng chứng xe đang đỗ, mic được cấp hay Google Maps đã nhận lộ trình. <a class="cite" href="#s3">[3]</a> Thiết kế phải giữ riêng trạng thái kết nối, điều kiện tương tác, keyguard và quyền.</p></article>
+<article class="card"><h3>Nghe trong app ≠ trợ lý hệ thống</h3><p>Ứng dụng đủ điều kiện có thể cung cấp trợ lý giọng nói trong app. Nhưng nút vô-lăng và hotword hệ thống không mặc nhiên thuộc RobotAI; hệ thống/OEM quyết định đường gọi trợ lý. <a class="cite" href="#s4">[4]</a> <a class="cite" href="#s5">[5]</a></p></article>
+</div>
+<div class="callout"><strong>Nếu chỉ chạy RobotAI trên điện thoại đang kết nối xe?</strong> Đó vẫn là app điện thoại, không phải app projected. Có thể nghiên cứu riêng đường âm thanh và vòng đời, nhưng Bluetooth/Android Auto đã kết nối không tự bảo đảm mic xe, quyền chạy nền hoặc UI trên màn xe. Không dùng nhánh wake trên điện thoại làm lối vòng qua quy định Android Auto; chưa gọi hướng này là sẵn sàng dùng khi lái.</div><h3 style="margin-top:26px">Chọn đúng loại ứng dụng</h3>
+<p>Bảng nền tảng có các nhóm như media, navigation, POI, IoT, weather; không có nhóm “AI chatbot đa năng” riêng. Templated media còn gắn với chương trình truy cập sớm; calling/templated messaging có giới hạn thử nghiệm. Không nên dùng chúng làm nền của MVP tổng quát. <a class="cite" href="#s1">[1]</a></p>
+<p><strong>Hệ quả cho Signal Face:</strong> giữ nhận diện bằng icon/màu trong mức template cho phép; không bê toàn bộ mặt robot động, lịch sử chat dài hoặc thao tác cấu hình lên màn xe đang chạy. Đạt test nội bộ không đồng nghĩa được phép phát hành trên Google Play. <a class="cite" href="#s6">[6]</a></p>
+<div class="callout warn"><strong>Đỗ xe và khóa điện thoại là hai trục khác nhau.</strong> Điện thoại khóa không có nghĩa xe đang chạy, và điện thoại mở khóa không cho phép thao tác gây mất tập trung. Những bước dẫn người dùng về điện thoại phải nằm trong luồng chỉ-khi-đỗ của host; <code>ParkedOnlyOnClickListener</code> là cơ chế dành cho thao tác phù hợp, không phải thủ thuật vượt hạn chế. <a class="cite" href="#s7">[7]</a></div>
+</section>
+
+<section id="features">
+<div class="section-label">03 / Khả năng và ưu tiên</div>
+<h2>Chúng ta có thể làm những gì?</h2>
+<p>“Khả thi” dưới đây là hướng kỹ thuật có căn cứ, <strong>không phải trạng thái đã hỗ trợ trong bản RobotAI hiện tại</strong>. Ưu tiên là đánh giá của báo cáo.</p>
+<div class="table-wrap"><table><caption>Ma trận sản phẩm đề xuất</caption><thead><tr><th>Nhu cầu</th><th>Cách tiếp cận</th><th>Giới hạn cần giữ</th><th>Ưu tiên</th></tr></thead><tbody>
+<tr><td data-label="Nhu cầu">Tìm địa điểm bằng giọng nói</td><td data-label="Cách tiếp cận">Server hiểu ý định; nguồn dữ liệu địa điểm xác thực trả kết quả; native POI template hiển thị danh sách ngắn. <a href="#s8">[8]</a></td><td data-label="Giới hạn">Không để LLM bịa tên, tọa độ hoặc giờ mở cửa. Chưa chọn nhà cung cấp dữ liệu, quota và chi phí.</td><td data-label="Ưu tiên">P0 → P1</td></tr>
+<tr><td data-label="Nhu cầu">“Dẫn tôi đến điểm này”</td><td data-label="Cách tiếp cận">Điện thoại: Maps URL khi phù hợp. App trên xe: host <code>ACTION_NAVIGATE</code>. <a href="#s9">[9]</a> <a href="#s10">[10]</a></td><td data-label="Giới hạn">Tách yêu cầu được gửi với tuyến đã khởi chạy; không có xác nhận tuyến từ app ngoài thì không khẳng định.</td><td data-label="Ưu tiên">P0 → P1</td></tr>
+<tr><td data-label="Nhu cầu">Mở nhạc Spotify</td><td data-label="Cách tiếp cận">Một adapter chính thức riêng sau đăng ký ứng dụng và người dùng cấp quyền. <a href="#s11">[11]</a></td><td data-label="Giới hạn">Cài Spotify và quyền hợp lệ; điều kiện tài khoản/tính năng cần kiểm tra. SDK không phải quyền toàn bộ màn xe.</td><td data-label="Ưu tiên">P2, chưa cam kết</td></tr>
+<tr><td data-label="Nhu cầu">Radio / podcast / thư viện của RobotAI</td><td data-label="Cách tiếp cận">Media3 session + library/service và nội dung được phép phát. <a href="#s12">[12]</a></td><td data-label="Giới hạn">Phải là sản phẩm media thực sự, không đóng gói chat AI thành “bài hát” để lọt category.</td><td data-label="Ưu tiên">P2 nếu có nhu cầu</td></tr>
+<tr><td data-label="Nhu cầu">Hỏi nhanh liên quan điểm đến</td><td data-label="Cách tiếp cận">Câu hỏi ngắn trong tác vụ POI, ví dụ xác định địa chỉ hoặc loại điểm dừng; một lượt mic có chủ đích. <a href="#s4">[4]</a></td><td data-label="Giới hạn">Không coi POI là giấy phép mở mọi hội thoại dài. Phạm vi phải phù hợp chức năng chính và car quality.</td><td data-label="Ưu tiên">P1 có giới hạn</td></tr>
+<tr><td data-label="Nhu cầu">Thời tiết / nhà thông minh</td><td data-label="Cách tiếp cận">Có nhóm tương ứng trên nền tảng, nhưng cần backend, dữ liệu và sản phẩm thật. <a href="#s1">[1]</a></td><td data-label="Giới hạn">Đọc trạng thái khác với ra lệnh; mở cửa/garage hoặc thay đổi thiết bị cần chính sách riêng.</td><td data-label="Ưu tiên">Chưa đưa vào MVP</td></tr>
+<tr><td data-label="Nhu cầu">Gửi tin / gọi người khác</td><td data-label="Cách tiếp cận">Tích hợp đúng loại messaging/calling và quyền liên quan; không phải chế độ chat Xiaozhi. <a href="#s1">[1]</a></td><td data-label="Giới hạn">Có người nhận thật, dữ liệu riêng tư và phân phối riêng; không gửi bằng suy đoán từ câu trả lời AI.</td><td data-label="Ưu tiên">Hoãn</td></tr>
+<tr><td data-label="Nhu cầu">Đọc tốc độ, pin xe, điều khiển xe</td><td data-label="Cách tiếp cận">Một số car hardware API có thể cung cấp dữ liệu theo host, loại xe, quyền và phiên bản. <a href="#s13">[13]</a></td><td data-label="Giới hạn">Không có nghĩa truy cập OBD, điều hòa, cửa, phanh hay toàn bộ cảm biến. MVP không cần các quyền này.</td><td data-label="Ưu tiên">Ngoài phạm vi</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="maps">
+<div class="section-label">04 / Bản đồ</div>
+<h2>Ba đường đi khác nhau, không đánh đồng</h2>
+<div class="grid">
+<article class="card"><span class="tag">A · Điện thoại</span><h3>Maps URLs / Android intents</h3><p>Cách nhẹ để đưa điểm đến sang app bản đồ. Maps URL có thể mở app đã cài hoặc trình duyệt; một số tùy chọn dẫn đường có thể bị bỏ qua khi không khả dụng. <a href="#s9">[9]</a> <a href="#s14">[14]</a></p><p><strong>Không chứng minh:</strong> giao diện xuất hiện trên màn Android Auto hay route đã bắt đầu. Chỉ dùng làm bước kiểm tra điện thoại/chuẩn bị lúc đỗ.</p></article>
+<article class="card"><span class="tag">B · Android Auto</span><h3>POI → host dẫn đường</h3><p>Từ phiên Car App hợp lệ, gửi <code>CarContext.ACTION_NAVIGATE</code> với địa điểm. Host chọn ứng dụng dẫn đường; không ép component của app khác. API có thể từ chối yêu cầu. <a href="#s10">[10]</a> <a href="#s15">[15]</a></p><p><strong>Đề xuất chính:</strong> RobotAI lo hiểu yêu cầu và chọn điểm đến, phần dẫn đường giao cho app chuyên dụng.</p></article>
+<article class="card"><span class="tag future">C · Sản phẩm navigation riêng</span><h3>Tự dẫn từng chặng</h3><p>Là một dự án lớn hơn: vị trí, tuyến, bản đồ, hướng dẫn, trạng thái chuyến đi và tích hợp car navigation. Navigation SDK có hướng tích hợp riêng; phần Android Auto trong tài liệu này còn ở Preview/pre-GA. <a href="#s16">[16]</a></p><p><strong>Chưa nên làm:</strong> không cần xây lại Maps chỉ để thêm vài tác vụ giọng nói.</p></article>
+</div>
+<div class="callout warn"><strong>API mới không đồng nghĩa hỗ trợ xe.</strong> Tài liệu Google Maps/Waze Navigation Connect ghi rõ không hỗ trợ Android Auto. Không dùng API này làm căn cứ để hứa đọc ETA hoặc trạng thái chuyến đi của Maps trên màn xe. Đây là sản phẩm khác với Maps URLs và app navigation do mình xây. <a class="cite" href="#s17">[17]</a></div>
+<h3>Dữ liệu phải chính xác trước khi gửi</h3>
+<ul>
+<li>Địa chỉ mơ hồ: hỏi lại bằng một lựa chọn ngắn, không tự lấy địa điểm đầu tiên.</li>
+<li>Điểm “nhà”/“công ty”: người dùng cấu hình lúc đỗ; không đọc to địa chỉ riêng trong xe nếu không cần.</li>
+<li>Nguồn POI trả ID, địa chỉ và tọa độ đã xác minh. Những trường do AI tự điền không được coi là dữ liệu địa lý tin cậy.</li>
+<li>Gửi sang app ngoài: kết quả là <code>handoffAccepted</code>, không tự nâng thành <code>routeStarted</code>. Nếu không có callback chuẩn, trạng thái tuyến là “chưa xác minh”.</li>
+<li>Đề xuất chỉ lưu điểm yêu thích người dùng chọn, không lưu mọi vị trí hay lịch sử hành trình mặc định.</li>
+</ul>
+<p class="small">Các quy tắc dữ liệu và xác nhận trên là thiết kế đề xuất của RobotAI, không phải cam kết mà Google Maps tự cung cấp cho client.</p>
+</section>
+
+<section id="music">
+<div class="section-label">05 / Media</div>
+<h2>“Mở ứng dụng”, “chọn bài”, “phát nhạc” là ba kết quả khác nhau.</h2>
+<div class="grid two">
+<article class="card"><h3>Nội dung của RobotAI</h3><p>Đường chuẩn là dịch vụ media với MediaSession và catalog thật, để host cung cấp browse, play/pause, next và thông tin bài. Đây không phải API điều khiển nhạc của app khác. <a href="#s12">[12]</a></p><p><strong>Khuyến nghị:</strong> chỉ chọn nếu muốn có radio, podcast hoặc thư viện được cấp phép của riêng mình.</p></article>
+<article class="card"><h3>Nhạc từ nhà cung cấp khác</h3><p>Spotify App Remote là một tích hợp riêng, SDK đang gắn nhãn Beta: Spotify đã cài, client đăng ký, người dùng cho phép, rồi gọi chức năng được SDK hỗ trợ. Không gộp điều kiện của App Remote với Web API hoặc Web Playback SDK. <a href="#s11">[11]</a></p><p><strong>Khuyến nghị:</strong> bắt đầu duy nhất một provider, thử trạng thái mất auth/app chưa cài/tài khoản giới hạn trước khi chốt.</p></article>
+</div>
+<p>Đọc/điều khiển mọi MediaSession đang hoạt động không phải quyền mặc định của một app thông thường; API yêu cầu quyền hệ thống hoặc một notification listener được cấp quyền. <a class="cite" href="#s18">[18]</a> Không chọn xin quyền đọc toàn bộ thông báo hoặc Accessibility để giả lập chạm làm đường tắt cho MVP.</p>
+<div class="callout"><strong>Trong giai đoạn đầu:</strong> người dùng tiếp tục điều khiển nhạc bằng ứng dụng media/điều khiển hệ thống trên Android Auto. RobotAI không nên trở thành một lớp tranh quyền phát, tăng âm lượng hoặc tự bật nhạc khi kết nối xe.</div>
+<h3>Hợp đồng hành động media đề xuất</h3>
+<p>Mỗi lệnh cần provider cụ thể, danh tính nội dung hợp lệ, khả năng hiện tại và kết quả SDK. “Đã mở Spotify” không được đọc thành “đang phát bài X”. Không retry lệnh thay bài một cách mù quáng khi không biết lần trước đã thành công hay chưa.</p>
+</section>
+
+<section id="voice">
+<div class="section-label">06 / Giọng nói và năng lượng</div>
+<h2>Giữ một chủ sở hữu mic, một lượt tác vụ rõ ràng.</h2>
+<p>Car App Library có <code>CarAudioRecord</code> cho ứng dụng đủ điều kiện; cần quyền mic và xin audio focus trước khi ghi. Khi mất focus phải dừng ghi. <a href="#s19">[19]</a> Đây là cơ hội tái dùng xử lý âm thanh, không phải bằng chứng có thể nghe âm thầm trên mọi host.</p>
+<div class="grid two">
+<article class="card"><h3>Trải nghiệm nên chọn</h3><ol><li>Người dùng vào tác vụ của app và kích hoạt mic theo UI được host hỗ trợ.</li><li>Hiện dấu hiệu đang nghe; một câu hỏi hoặc một lần làm rõ.</li><li>Dừng thu khi xử lý/đáp, nhường đường cho âm thanh ưu tiên.</li><li>Hoàn tất thì giải phóng mic và focus; không tự bắt đầu lượt tiếp.</li></ol></article>
+<article class="card"><h3>Không chọn cho MVP</h3><ul><li>Chạy cùng lúc wake listener của điện thoại và mic xe.</li><li>Tự bật lắng nghe chỉ vì phát hiện kết nối Android Auto.</li><li>Chiếm nút vô-lăng hay hotword của hệ thống.</li><li>Đọc câu trả lời dài đè lên hướng dẫn đường hoặc cuộc gọi.</li><li>Hứa tiết kiệm pin bằng một tỷ lệ chưa đo.</li></ul></article>
+</div>
+<p>Android có các quy tắc audio focus và giới hạn khởi động dịch vụ nền; trên target Android mới, việc xin focus còn phụ thuộc app ở foreground hoặc có foreground service phù hợp. <a href="#s20">[20]</a> <a href="#s21">[21]</a> Không sửa bằng cách bỏ lifecycle gate của Home hoặc khai sai loại audio/service.</p>
+<h3>Pin: tối ưu kiến trúc trước, đo sau</h3>
+<p>Đề xuất trạng thái nghỉ không thu âm, không chạy nhận dạng liên tục, không render mặt động trên điện thoại, không ép màn sáng và không polling dày. Kết nối giọng nói chỉ sống trong lượt tác vụ có thời hạn; route đã giao cho Maps thì RobotAI trở về yên lặng. Đo CPU, mic active time, network, nhiệt và pin ở USB lẫn wireless; nguồn sạc trên xe không loại bỏ vấn đề nhiệt.</p>
+<div class="callout warn"><strong>Màn hình tắt, điện thoại khóa, bị hệ thống dừng process:</strong> phải thử riêng. Một foreground service hoạt động trong thử nghiệm điện thoại không chứng minh quyền dùng mic xe, hoạt động qua keyguard hay điều kiện phân phối trên Android Auto.</div>
+</section>
+
+<section id="baseline">
+<div class="section-label">07 / Đối chiếu source</div>
+<h2>Repo đã có nền hội thoại, chưa có nền hành động trên xe.</h2>
+<p>Đã đọc và tìm kiếm có phạm vi trong <code>lib/</code>, <code>android/</code>, <code>pubspec.yaml</code> tại commit <code>dc41d83788d63f0bf852695905cdfb08a3ff6841</code>. Kết luận dưới đây nói về baseline này, không suy đoán server đang chạy.</p>
+<div class="table-wrap"><table><caption>Phần tái dùng và phần phải xây</caption><thead><tr><th>Thành phần</th><th>Đã thấy trong source</th><th>Khoảng trống</th></tr></thead><tbody>
+<tr><td data-label="Thành phần"><a href="https://github.com/hieudaik145/xiaozhi-android-client/blob/dc41d83788d63f0bf852695905cdfb08a3ff6841/lib/services/xiaozhi_service.dart">xiaozhi_service.dart</a></td><td data-label="Đã có">Nhận STT, TTS, LLM text, audio binary; phát sự kiện và điều phối hội thoại.</td><td data-label="Thiếu">Không có bộ nhận/thi hành structured tool call hoặc MCP dispatch trong phần runtime được kiểm tra.</td></tr>
+<tr><td data-label="Thành phần"><a href="https://github.com/hieudaik145/xiaozhi-android-client/blob/dc41d83788d63f0bf852695905cdfb08a3ff6841/lib/services/voice_home_controller.dart">voice_home_controller.dart</a></td><td data-label="Đã có">Owner của Voice Home, pause khi không foreground và điều kiện lifecycle.</td><td data-label="Thiếu">Car session có vòng đời riêng. Không thể để vòng đời màn Flutter quyết định toàn bộ phiên xe.</td></tr>
+<tr><td data-label="Thành phần"><a href="https://github.com/hieudaik145/xiaozhi-android-client/blob/dc41d83788d63f0bf852695905cdfb08a3ff6841/lib/utils/audio_util.dart">audio_util.dart</a></td><td data-label="Đã có">Pipeline mic/Opus/playback, mono 16 kHz và hàng đợi phát.</td><td data-label="Thiếu">Adapter car mic, ownership xuyên màn/service, focus và interruption thử trên host.</td></tr>
+<tr><td data-label="Thành phần"><a href="https://github.com/hieudaik145/xiaozhi-android-client/blob/dc41d83788d63f0bf852695905cdfb08a3ff6841/android/app/src/main/AndroidManifest.xml">AndroidManifest.xml</a> và <a href="https://github.com/hieudaik145/xiaozhi-android-client/blob/dc41d83788d63f0bf852695905cdfb08a3ff6841/android/app/src/main/kotlin/com/lhht/ai_assistant/MainActivity.kt">MainActivity.kt</a></td><td data-label="Đã có">FlutterActivity và các quyền điện thoại cơ bản cho âm thanh/kết nối.</td><td data-label="Thiếu">Không thấy CarAppService, car metadata, MediaBrowser/MediaSession hay native map/media action bridge.</td></tr>
+<tr><td data-label="Thành phần">Profile / credential / OTA / lịch sử</td><td data-label="Đã có">Các service quản lý profile, credential, OTA và lịch sử Home nằm trong <a href="https://github.com/hieudaik145/xiaozhi-android-client/tree/dc41d83788d63f0bf852695905cdfb08a3ff6841/lib/services">lib/services</a>.</td><td data-label="Thiếu">Phạm vi quyền của từng tool, cấu hình provider và bộ lọc thông tin nhạy cảm khi phát trong xe.</td></tr>
+</tbody></table></div>
+<div class="callout warn"><strong>Không nhầm nghiên cứu đang mở với develop.</strong> <a href="https://github.com/hieudaik145/xiaozhi-android-client/pull/7">PR #7</a> là nhánh wake khi app foreground; <a href="https://github.com/hieudaik145/xiaozhi-android-client/pull/8">PR #8</a> là thử nghiệm wake khi khóa màn hình. Tại lúc đối chiếu, chúng chưa thuộc baseline trên. Có thể tham khảo kiểm soát lifecycle, nhưng không dùng kết quả đó làm bằng chứng Android Auto đã hỗ trợ.</div>
+<h3>“Bộ não robot” cần thêm hợp đồng hành động</h3>
+<p>Xiaozhi hiện cho client hội thoại và âm thanh. Để mở bản đồ/phát nhạc đáng tin cậy, cần kênh trả <em>đề nghị hành động có cấu trúc</em>, có ID, loại lệnh, tham số và kết quả. Chưa xác minh server riêng đã có khả năng này. Sự tồn tại của MCP trong một dự án Xiaozhi khác không chứng minh fork hoặc server này đã triển khai tương thích.</p>
+<p><strong>Không parse câu nói của AI bằng regex để chạy hành động.</strong> Ví dụ một câu trả lời có chữ “mở bản đồ” có thể chỉ là lời giải thích, không phải ý định được người dùng cho phép.</p>
+</section>
+
+<section id="architecture">
+<div class="section-label">08 / Kiến trúc mục tiêu, chưa triển khai</div>
+<h2>AI đề xuất. Điện thoại kiểm tra. Adapter mới thi hành.</h2>
+<div class="flow" aria-label="Luồng kiến trúc đề xuất gồm tám bước">
+<div class="node"><b>1. Ý định chủ động</b><small>Mic một lượt hoặc lựa chọn POI. Xác định nguồn, session và consent.</small></div>
+<div class="node"><b>2. Voice owner</b><small>Điện thoại hoặc car, không cả hai. Focus, timeout, pause và stop rõ ràng.</small></div>
+<div class="node"><b>3. Xiaozhi brain</b><small>ASR/LLM tạo câu trả lời và đề nghị hành động có schema đã thương lượng.</small></div>
+<div class="node"><b>4. Policy gate</b><small>Kiểm kiểu, allowlist, phiên còn sống, quyền và khả năng thực tế.</small></div>
+<div class="node"><b>5. Làm rõ / xác nhận</b><small>Tên điểm đến, provider, nội dung; hủy được. Không nhận xác nhận cũ.</small></div>
+<div class="node"><b>6. Typed adapter</b><small>POI lookup / host navigation / phone map / provider media riêng biệt.</small></div>
+<div class="node"><b>7. Kết quả có bằng chứng</b><small>Đã gửi, được nhận, thất bại, không hỗ trợ hoặc chưa xác minh.</small></div>
+<div class="node"><b>8. Trả lời và nghỉ</b><small>Phản hồi ngắn theo kết quả adapter, dừng mic và giải phóng focus.</small></div>
+</div>
+<p class="small">Sơ đồ mô tả đề xuất: các bước 4–7 và car voice owner chưa có trong baseline. Việc tái dùng transport không đồng nghĩa code Flutter hiện có đã sẵn sàng chạy trong service nền.</p>
+<h3>Ranh giới module đề xuất</h3>
+<ul>
+<li><strong>Dart/shared domain:</strong> model ý định, chính sách, vòng đời action, kết quả, xác nhận và test giả. Không chứa quyền Android hay Intent tùy ý.</li>
+<li><strong>Kotlin car adapter:</strong> CarAppService/Session/Screen và host template; car mic, focus, connection; không phụ thuộc một Activity luôn mở.</li>
+<li><strong>Kotlin action adapters:</strong> từng adapter có API nhỏ, parameter type rõ ràng, kiểm khả năng và callback riêng.</li>
+<li><strong>Server adapter:</strong> chỉ nhận action envelope đã thương lượng; chưa có capability thì trả “không hỗ trợ”, không suy diễn từ văn bản.</li>
+</ul>
+<h3>Chọn cách nối server sau khi kiểm chứng</h3>
+<p><strong>Ưu tiên khảo sát:</strong> một hợp đồng typed command tách biệt với văn bản hội thoại. Nếu server thực tế có MCP/tool protocol, dùng implementation chuẩn qua capability negotiation và giới hạn tool. Nếu không có, thiết kế endpoint/extension versioned hoặc tạm chạy fake-server. Không tự sửa backend production trong bước nghiên cứu này.</p>
+<div class="table-wrap"><table><caption>Hợp đồng đề xuất, không phải protocol đang tồn tại</caption><thead><tr><th>Trường / trạng thái</th><th>Quy tắc</th></tr></thead><tbody>
+<tr><td data-label="Trường">requestId · sessionGeneration · expiresAt</td><td data-label="Quy tắc">Chống lặp, hết hạn và phản hồi từ phiên đã ngắt. Khi reconnect không tự chạy lại lệnh còn treo.</td></tr>
+<tr><td data-label="Trường">action · typed arguments</td><td data-label="Quy tắc">Chỉ allowlist như <code>poi.search</code>, <code>navigation.propose</code>. Provider media là capability riêng, mặc định tắt.</td></tr>
+<tr><td data-label="Trường">resolvedTarget · confirmation</td><td data-label="Quy tắc">Kết quả từ nguồn tin cậy, gắn chính xác vào yêu cầu đã xác nhận. Model không được tự tạo cờ “đã đồng ý”.</td></tr>
+<tr><td data-label="Trường">capability snapshot</td><td data-label="Quy tắc">App/host hỗ trợ, auth còn hạn, quyền mic/vị trí, car session và điều kiện UX. Thay đổi trạng thái thì kiểm lại ngay trước khi làm.</td></tr>
+<tr><td data-label="Trường">result</td><td data-label="Quy tắc"><code>rejected</code> / <code>needsClarification</code> / <code>cancelled</code> / <code>handoffAccepted</code> / <code>confirmedByProvider</code> / <code>unknown</code>. Câu đọc phải khớp mức bằng chứng.</td></tr>
+</tbody></table></div>
+<h3>Quyền riêng tư và độ tin cậy</h3>
+<p>Không cho model gửi raw Intent, component, shell command hay URL tùy ý. Tên POI, metadata bài hát và tool result là dữ liệu không đáng tin: không được thay đổi policy hay ra lệnh tiếp. Không log audio, transcript, token, địa chỉ nhà hoặc tọa độ; chỉ marker/kết quả đã rút gọn. Giải thích trước phần âm thanh/vị trí nào gửi lên server, cấp quyền tối thiểu và có chỗ thu hồi lúc đỗ.</p>
+<div class="callout warn"><strong>Android MCP không phải đường tắt.</strong> AppFunctions đang experimental và hướng tới Android 16+. App có thể gọi function của chính nó; gọi function của app khác cần quyền <code>EXECUTE_APP_FUNCTIONS</code> được cấp cho trợ lý hệ thống được phép. Tích hợp Gemini còn qua developer preview. RobotAI không mặc nhiên dùng cơ chế này để điều khiển Maps/Spotify, và đây không phải chứng nhận Android Auto. <a class="cite" href="#s22">[22]</a></div>
+<p class="small">Cảnh báo tài liệu: hướng dẫn POI mới cập nhật 21/12/2026 nói App Actions đã deprecated, không nhận tích hợp mới, dù vẫn còn đoạn hướng dẫn cũ. Trang App Actions for Cars cũ chỉ liệt kê BII hẹp cho parking/charging. Vì vậy không chọn App Actions làm đường triển khai mới, cũng không hứa có câu “Hey Google, hỏi RobotAI bất kỳ điều gì”. <a href="#s8">[8]</a> <a href="#s23">[23]</a></p>
+</section>
+
+<section id="experience">
+<div class="section-label">09 / Trải nghiệm mục tiêu</div>
+<h2>Ít lời, rõ kết quả, không đòi nhìn điện thoại.</h2>
+<p>Các câu dưới là kịch bản đề xuất để thiết kế và test, không phải kết quả đã chạy.</p>
+<div class="scenario"><p class="quote">“Tìm trạm sạc gần đây.”</p><p>Kiểm tra quyền và vị trí còn mới → lấy POI từ provider → đưa ít kết quả dễ phân biệt → người dùng chọn. Không có quyền thì không giả định vị trí; nếu cần cấu hình, để sau khi đỗ.</p></div>
+<div class="scenario"><p class="quote">“Dẫn tôi tới Nhà hàng Sen.”</p><p>Có nhiều địa điểm cùng tên → hỏi lại một thông tin phân biệt → xác nhận điểm đích → gửi cho host. Nếu API chỉ nhận handoff: “Đã gửi điểm đến cho ứng dụng dẫn đường”, không nói “đã bắt đầu dẫn đường”.</p></div>
+<div class="scenario"><p class="quote">“Mở playlist đi làm.”</p><p>Chưa chọn provider/cấp quyền → chỉ báo tính năng chưa sẵn sàng, không bắt đăng nhập khi lái xe. Đã tích hợp provider → kiểm playlist và trạng thái playback; báo theo callback thật. Không tác động app khác bằng phím bấm giả.</p></div>
+<div class="scenario"><p class="quote">Đang nói thì cuộc gọi đến hoặc Maps đọc hướng rẽ.</p><p>Hủy/nhường lượt tương ứng với audio focus; không giữ mic hoặc phát TTS lấn tiếng. Không tự phát lại câu cũ sau khi cuộc gọi kết thúc nếu chưa có chủ ý mới.</p></div>
+<div class="scenario"><p class="quote">Rút dây, mất mạng, hoặc khóa điện thoại.</p><p>Vô hiệu action pending theo phiên; không phát lệnh trễ sau reconnect. Lỗi ngắn gọn, không tự mở màn hình setup. Khóa điện thoại cần một test độc lập, không coi là disconnect cũng không coi là được phép đọc dữ liệu riêng.</p></div>
+</section>
+
+<section id="roadmap">
+<div class="section-label">10 / Lộ trình đề xuất</div>
+<h2>Chốt từng cổng, không gom tất cả thành một feature lớn.</h2>
+<div class="table-wrap"><table><caption>Thứ tự triển khai sau khi Alex duyệt</caption><thead><tr><th>Giai đoạn</th><th>Phạm vi</th><th>Điều kiện hoàn tất</th><th>Độ lớn tương đối</th></tr></thead><tbody>
+<tr><td data-label="Giai đoạn">P0 · Tool foundation</td><td data-label="Phạm vi">Action schema, policy gate, fake server, fake providers; phone Maps handoff ở bench/đỗ xe. Khảo sát capability server, không mặc định đã có.</td><td data-label="Hoàn tất">Không có action từ lời nói tự do; dedupe/cancel/timeout; phân biệt handoff với success; tất cả negative tests xanh.</td><td data-label="Độ lớn">Vừa</td></tr>
+<tr><td data-label="Giai đoạn">P1a · POI projected shell</td><td data-label="Phạm vi">CarAppService + host template cho POI thật, điều hướng qua host; danh sách và target dùng fixture trước.</td><td data-label="Hoàn tất">App xuất hiện và thao tác được trên DHU; xác nhận đích/unsupported/disconnect; không có UI điện thoại bất ngờ.</td><td data-label="Độ lớn">Vừa</td></tr>
+<tr><td data-label="Giai đoạn">P1b · Voice và dữ liệu thật</td><td data-label="Phạm vi">Một lượt car mic, bridge voice ownership, server tool contract, nguồn POI có quyền sử dụng.</td><td data-label="Hoàn tất">Đúng đích, một owner, nhường focus; tự dừng và không tự nghe lại; test head unit thật khi đỗ và khóa điện thoại.</td><td data-label="Độ lớn">Lớn hơn P1a</td></tr>
+<tr><td data-label="Giai đoạn">P2 · Media chọn lọc</td><td data-label="Phạm vi">Chọn một provider hoặc sản phẩm media riêng; không làm đồng thời cả hai nếu chưa cần.</td><td data-label="Hoàn tất">Auth, catalog, unsupported, playback ack, pause/resume và tương tác với navigation/call được xác minh.</td><td data-label="Độ lớn">Tùy provider</td></tr>
+<tr><td data-label="Giai đoạn">Cổng phát hành</td><td data-label="Phạm vi">Category/quality, store review, permissions, privacy, API quota/cost, thiết bị và host compatibility.</td><td data-label="Hoàn tất">Có bằng chứng đủ cho phạm vi phát hành. Nội bộ chạy được chưa đủ; không công bố trước khi kiểm tra.</td><td data-label="Độ lớn">Chưa ước lượng lịch</td></tr>
+</tbody></table></div>
+<p><strong>Chưa cần Alex thao tác để viết test nền tảng và dựng skeleton.</strong> Những phần thật sự cần về sau: chọn nguồn nhạc/POI và tài khoản có quyền, quyền server để kiểm chứng giao thức, điện thoại + head unit/DHU được cho phép. Không cần lấy các thông tin đó ngay để đọc và duyệt hướng này.</p>
+<div class="callout"><strong>Khuyến nghị quyết định:</strong> duyệt P0 và P1a trước, đặt tên hướng sản phẩm là “RobotAI Điểm đến”. P1b chỉ nối server và mic thật sau khi vòng đời/dispatch đã chắc. Chưa chọn luôn nghe, generic chatbot hay tự dẫn đường làm mục tiêu đầu tiên.</div>
+</section>
+
+<section id="testing">
+<div class="section-label">11 / Kế hoạch kiểm chứng</div>
+<h2>Agent có thể tự làm phần lớn, nhưng phải phân lớp bằng chứng.</h2>
+<p><strong>DHU không phải máy ảo Android.</strong> Desktop Head Unit mô phỏng màn Android Auto trên Windows/macOS/Linux và kết nối điện thoại. Nó hỗ trợ kiểm thử host, trạng thái và âm thanh; máy từng thiếu hypervisor cho Android emulator không vì thế mà mất lựa chọn DHU. Cần thiết lập Android Auto/developer mode và kết nối theo tài liệu. <a class="cite" href="#s24">[24]</a></p>
+<p>Trong nghiên cứu này chưa cài DHU, đổi driver, mở server head unit, mở app, thu mic hoặc phát âm thanh. Đây là kế hoạch cho triển khai sau.</p>
+<div class="table-wrap"><table><caption>Ma trận bắt buộc trước khi gọi là “hỗ trợ Android Auto”</caption><thead><tr><th>Lớp / tình huống</th><th>Phép thử</th><th>Bằng chứng và tiêu chí</th></tr></thead><tbody>
+<tr><td data-label="Tình huống">Unit / contract, không thiết bị</td><td data-label="Phép thử">Đúng/sai schema; URI/component ngoài allowlist; tool metadata chứa chỉ thị; duplicate; expired; cancel; timeout; reconnect.</td><td data-label="Tiêu chí">Không side effect ở ca từ chối; một lệnh nhiều nhất một lần; không log dữ liệu riêng. Fake server không chứng minh backend thật.</td></tr>
+<tr><td data-label="Tình huống">Điện thoại, app Maps có/không có</td><td data-label="Phép thử">Target chính xác/mơ hồ; package absent; browser fallback; không resolver; error và user cancel.</td><td data-label="Tiêu chí">Phân biệt app mở với route bắt đầu. Không tự chuyển sang trình duyệt khi đang lái xe.</td></tr>
+<tr><td data-label="Tình huống">DHU, app projected</td><td data-label="Phép thử">Discovery, host template, mic indicator, POI list, navigation handoff, host không chấp nhận.</td><td data-label="Tiêu chí">Ảnh chụp màn DHU + log marker theo case và commit. Không dùng ảnh Flutter giả làm bằng chứng màn xe.</td></tr>
+<tr><td data-label="Tình huống">Host parked / moving giả lập</td><td data-label="Phép thử">Setup/sign-in/permission chỉ khi đỗ; thao tác vượt quota hoặc không được host hỗ trợ.</td><td data-label="Tiêu chí">Host chặn đúng; app không vòng qua bằng điện thoại/overlay. Không lấy GPS speed hay keyguard làm quyền bỏ chặn.</td></tr>
+<tr><td data-label="Tình huống">Keyguard / lifecycle</td><td data-label="Phép thử">Mở/khóa màn; Activity bị hủy; process death; permission bị rút; chuyển profile.</td><td data-label="Tiêu chí">Không capture ma, không credential/profile nhầm phiên, không action trễ. Ghi rõ trường hợp nào không hỗ trợ.</td></tr>
+<tr><td data-label="Tình huống">Kết nối có dây / wireless</td><td data-label="Phép thử">Connect/disconnect giữa mic, suy luận và handoff; wireless reconnect; đổi host; mạng chập chờn.</td><td data-label="Tiêu chí">Không replay lệnh cũ, không tự tái mở mic, không phát audio bất ngờ.</td></tr>
+<tr><td data-label="Tình huống">Audio đang có nhạc / dẫn đường / cuộc gọi</td><td data-label="Phép thử">Xin/mất focus, pause/duck theo chính sách, headset/route thay đổi, TTS kéo dài, cancel.</td><td data-label="Tiêu chí">Một owner; stop release đúng lúc; không thu tiếng đáp của chính mình thành lệnh. DHU pass chưa chứng minh echo trên xe thật.</td></tr>
+<tr><td data-label="Tình huống">Provider nhạc</td><td data-label="Phép thử">App absent/auth expired/tài khoản giới hạn; nội dung không có; request accepted nhưng chưa playing.</td><td data-label="Tiêu chí">Câu phản hồi theo callback, không đoán; không retry bừa lệnh thay bài.</td></tr>
+<tr><td data-label="Tình huống">Xe thật, đứng yên an toàn</td><td data-label="Phép thử">Mic/loa/head unit cụ thể, focus, route handoff, phone lock, rút kết nối; consent trước thu tiếng.</td><td data-label="Tiêu chí">Ghi phiên bản Android, Auto, host, commit, case và giới hạn. Không cần thử ngoài đường để xác nhận giai đoạn đầu.</td></tr>
+<tr><td data-label="Tình huống">Năng lượng / riêng tư</td><td data-label="Phép thử">Nghỉ, một lượt, mạng xấu, USB/wireless; inspect log, traffic ở môi trường test được phép.</td><td data-label="Tiêu chí">Không mic trong nghỉ; đo pin/nhiệt có baseline; không token/audio/transcript/vị trí trong log.</td></tr>
+</tbody></table></div>
+<h3>Gói evidence cần giao khi thực hiện</h3>
+<ul>
+<li>Commit, phiên bản dependency và host; bảng case <strong>pass / fail / blocked / chưa test</strong>.</li>
+<li>Ảnh DHU/thiết bị thật gắn trạng thái. Mockup, render Flutter, DHU và xe thật luôn ghi nhãn riêng.</li>
+<li>Log marker đã loại thông tin riêng tư: action state, cancellation, focus, disconnect; không transcript.</li>
+<li>Video/audio chỉ khi thật sự cần và được phép; không ghi thụ động trong xe.</li>
+<li>Danh sách phạm vi chưa chứng minh: tiếng ồn cabin, head unit khác, server thực tế, store approval và mức tiêu hao pin.</li>
+</ul>
+<div class="callout red"><strong>Cổng an toàn:</strong> không yêu cầu Alex đọc, gõ hoặc chạm điện thoại khi lái xe. Những test tương tác/cài đặt diễn ra ở bàn thử hoặc xe đã đỗ an toàn. Mô phỏng trạng thái moving trong DHU không đồng nghĩa phải thử trên đường thật.</div>
+</section>
+
+<section id="sources">
+<div class="section-label">12 / Nguồn và độ chắc chắn</div>
+<h2>Có căn cứ, nhưng không biến tài liệu thành kết quả test.</h2>
+<div class="grid three">
+<article class="card"><h3>Đã xác minh</h3><p>Mã baseline và khoảng trống integration; tài liệu nền tảng/provider trực tiếp; ranh giới Android Auto, AppFunctions và Navigation Connect.</p></article>
+<article class="card"><h3>Đề xuất cần duyệt</h3><p>POI-first, thứ tự P0 → P1, schema, allowlist, xác nhận, chính sách một lượt mic và dữ liệu tối thiểu.</p></article>
+<article class="card"><h3>Chưa xác minh</h3><p>Car category approval, host của Alex, server tool contract, provider auth, route/playback thật và mức pin thực tế.</p></article>
+</div>
+<p class="small">Nguồn tra cứu ngày 22/12/2026. Các trang có thể thay đổi; trước triển khai cần kiểm tra lại API, category và chương trình preview. Không trích hoặc đưa credential, endpoint riêng, GPS cá nhân hay danh tính thiết bị vào báo cáo.</p>
+<ol class="sources">
+<li id="s1"><a href="https://developer.android.com/training/cars">Android for Cars: nền tảng và nhóm ứng dụng</a><br><small>Auto/AAOS; trạng thái phân phối theo loại app.</small></li>
+<li id="s2"><a href="https://developer.android.com/training/cars/platforms/android-auto">Build apps for Android Auto</a><br><small>Mô hình ứng dụng và host.</small></li>
+<li id="s3"><a href="https://developer.android.com/reference/androidx/car/app/connection/CarConnection">CarConnection API</a><br><small>Phân loại kết nối, không phải chứng nhận trạng thái lái.</small></li>
+<li id="s4"><a href="https://developer.android.com/design/ui/cars/guides/ux-requirements/communicate-app-by-voice">Communicate with the app by voice</a><br><small>Trợ lý trong app và tương tác mic.</small></li>
+<li id="s5"><a href="https://developer.android.com/design/ui/cars/guides/ux-requirements/voice-actions">Plan voice actions</a><br><small>Điểm vào trợ lý của hệ thống/host.</small></li>
+<li id="s6"><a href="https://developer.android.com/docs/quality-guidelines/car-app-quality">Car app quality</a><br><small>Tiêu chí trải nghiệm và phân phối.</small></li>
+<li id="s7"><a href="https://developer.android.com/reference/androidx/car/app/model/ParkedOnlyOnClickListener">ParkedOnlyOnClickListener</a><br><small>Host chặn thao tác chỉ dành cho lúc đỗ.</small></li>
+<li id="s8"><a href="https://developer.android.com/training/cars/apps/poi">Build a point of interest app</a><br><small>POI template; lưu ý App Actions deprecated trên bản cập nhật 21/12/2026.</small></li>
+<li id="s9"><a href="https://developers.google.com/maps/documentation/urls/get-started">Google Maps URLs</a><br><small>Liên kết xuyên nền tảng, app/browser fallback.</small></li>
+<li id="s10"><a href="https://developer.android.com/reference/androidx/car/app/CarContext">CarContext API</a><br><small>ACTION_NAVIGATE và giới hạn startCarApp.</small></li>
+<li id="s11"><a href="https://developer.spotify.com/personal/documentation/android/tutorials/getting-started">Spotify Android SDK: Getting started</a><br><small>App Remote, cài app, đăng ký và cấp quyền.</small></li>
+<li id="s12"><a href="https://developer.android.com/training/cars/media">Build media apps for cars</a><br><small>Media service/session và cách tích hợp.</small></li>
+<li id="s13"><a href="https://developer.android.com/training/cars/apps/library/car-hardware-api">Car hardware APIs</a><br><small>Dữ liệu tùy thiết bị, API, quyền và khả năng host.</small></li>
+<li id="s14"><a href="https://developers.google.com/maps/documentation/urls/quick-reference">Maps URLs quick reference</a><br><small>Tùy chọn navigation không phải lúc nào cũng thực thi.</small></li>
+<li id="s15"><a href="https://developer.android.com/codelabs/car-app-library-fundamentals">Car App Library fundamentals</a><br><small>Luồng template và chuyển tác vụ dẫn đường.</small></li>
+<li id="s16"><a href="https://developers.google.com/maps/documentation/navigation/android-sdk/android-auto">Navigation SDK: Android Auto</a><br><small>Hướng xây ứng dụng navigation, khác với gọi app Maps.</small></li>
+<li id="s17"><a href="https://developers.google.com/maps/documentation/navigation/connect/overview">Navigation Connect overview</a><br><small>Nêu rõ không hỗ trợ Android Auto.</small></li>
+<li id="s18"><a href="https://developer.android.com/reference/android/media/session/MediaSessionManager">MediaSessionManager API</a><br><small>Quyền truy cập session của ứng dụng khác.</small></li>
+<li id="s19"><a href="https://developer.android.com/training/cars/apps/library/car-microphone">Record from a car microphone</a><br><small>CarAudioRecord, permission, focus và dừng ghi.</small></li>
+<li id="s20"><a href="https://developer.android.com/media/optimize/audio-focus">Manage audio focus</a><br><small>Focus và hành vi nhường âm thanh.</small></li>
+<li id="s21"><a href="https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start">Restrictions on starting foreground services</a><br><small>Giới hạn dịch vụ nền và quyền while-in-use.</small></li>
+<li id="s22"><a href="https://developer.android.com/ai/appfunctions">AppFunctions overview / FAQ</a><br><small>Experimental, own-package vs privileged cross-app callers.</small></li>
+<li id="s23"><a href="https://developer.android.com/develop/devices/assistant/cars">App Actions for Cars, tài liệu legacy</a><br><small>BII hẹp; không dùng làm khuyến nghị tích hợp mới.</small></li>
+<li id="s24"><a href="https://developer.android.com/training/cars/testing/dhu">Test using the Desktop Head Unit</a><br><small>Bench host trên máy tính và điện thoại Android.</small></li>
+</ol>
+</section>
+</main>
+<footer class="foot wrap"><p><strong>Kết luận:</strong> nên phát triển trợ lý tìm điểm đến có kiểm soát trước; nhạc là tích hợp có chủ đích ở giai đoạn sau. Android Auto là một bề mặt sản phẩm riêng, không phải bản mirror của màn RobotAI và không phải quyền điều khiển mọi app.</p><p>Bản nghiên cứu docs-only. Không thay đổi app, không thử mic/xe/server thực tế, không merge và không tạo bản phát hành trong công việc này.</p><a href="#summary">Quay lại kết luận</a></footer>
+</body>
+</html>
