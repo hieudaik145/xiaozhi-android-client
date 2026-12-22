@@ -5,7 +5,7 @@ class NativeVoiceWakeVad {
     throw UnsupportedError('Chờ nghe chỉ khả dụng trên Android.');
   }
 
-  bool accepts(Uint8List pcm) => throw UnsupportedError('Chưa hỗ trợ VAD.');
+  int classify(Uint8List pcm) => throw UnsupportedError('Chưa hỗ trợ VAD.');
   void reset() {}
   void close() {}
 }

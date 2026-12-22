@@ -95,9 +95,12 @@ class _Detector implements VoiceWakeDetector {
   int closes = 0;
   int evaluated = 0;
   @override
-  bool accepts(Uint8List data) {
+  VoiceWakeDecision classify(Uint8List data) {
     evaluated++;
-    return data.first >= 10;
+    if (data.first == 79) return VoiceWakeDecision.hangover;
+    return data.first >= 10
+        ? VoiceWakeDecision.speech
+        : VoiceWakeDecision.quiet;
   }
 
   @override
@@ -315,6 +318,43 @@ void main() {
         f.markers.map((r) => r.event),
         isNot(contains(VoiceWakeDiagEvent.dialStart)),
       );
+    },
+  );
+
+  test(
+    'hangover on room noise cannot supply a missing direct speech vote',
+    () async {
+      final peer = await _Peer.start(automaticHello: true);
+      final f = _Fixture(peer);
+      await f.initialize();
+      await f.controller.armWake();
+      f.capture.settle();
+      for (var attempt = 0; attempt < 2; attempt++) {
+        // A short onset plus a WebRTC tail all pass the PCM energy floor.
+        for (var i = 0; i < 3; i++) {
+          f.capture.feed(10);
+        }
+        for (var i = 0; i < 4; i++) {
+          f.capture.feed(79, amplitude: 48);
+        }
+        for (var i = 0; i < 12; i++) {
+          f.capture.feed(0);
+        }
+        expect(f.controller.phase, VoiceHomePhase.wakeStandby);
+        expect(f.encoded, 0);
+        expect(
+          f.markers.any((r) => r.event == VoiceWakeDiagEvent.dialStart),
+          false,
+        );
+      }
+
+      // Four direct speech frames can use a short tail, with the earlier
+      // unvoiced frame preserved ahead of the server hello.
+      for (final mark in [1, 10, 11, 12, 13, 79, 79]) {
+        f.capture.feed(mark);
+      }
+      await until(() => peer.audio.any((frame) => frame.contains(1)));
+      expect(peer.sockets, hasLength(1));
     },
   );
 

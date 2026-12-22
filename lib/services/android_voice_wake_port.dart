@@ -77,8 +77,10 @@ class _DeviceWakePlayback implements VoiceWakePlayback {
   Future<bool> waitForPlaybackDrain() => AudioUtil.waitForPlaybackDrain();
 }
 
+enum VoiceWakeDecision { quiet, speech, hangover }
+
 abstract interface class VoiceWakeDetector {
-  bool accepts(Uint8List pcm20ms);
+  VoiceWakeDecision classify(Uint8List pcm20ms);
   void reset();
   void close();
 }
@@ -86,7 +88,14 @@ abstract interface class VoiceWakeDetector {
 class _DeviceWakeDetector implements VoiceWakeDetector {
   final _vad = NativeVoiceWakeVad();
   @override
-  bool accepts(Uint8List pcm20ms) => _vad.accepts(pcm20ms);
+  VoiceWakeDecision classify(Uint8List pcm20ms) => switch (_vad.classify(
+    pcm20ms,
+  )) {
+    0 => VoiceWakeDecision.quiet,
+    1 => VoiceWakeDecision.speech,
+    2 => VoiceWakeDecision.hangover,
+    _ => throw StateError('Invalid voice activity result.'),
+  };
   @override
   void reset() => _vad.reset();
   @override
@@ -146,7 +155,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
   final _listeners = <XiaozhiServiceListener>{};
   final _framer = PcmFrameBuffer(bytesPerFrame: 640);
   final _ring = ListQueue<Uint8List>();
-  final _vadWindow = ListQueue<bool>();
+  final _vadWindow = ListQueue<VoiceWakeDecision>();
   // Retention ceilings, not behavior promises. 20ms PCM frames at 16kHz.
   static const _maxRing = 15;
   static const _preFrames = 13;
@@ -157,6 +166,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
   static const _settlingLimit = Duration(seconds: 2);
   static const _voteWindowFrames = 9;
   static const _requiredSpeechFrames = 6;
+  static const _requiredDirectSpeechFrames = 4;
   // Reject silence / DC and extremely small signal even inside VAD hangover.
   static const _minimumAcRms = 24; // About -63 dBFS.
 
@@ -276,7 +286,10 @@ class AndroidVoiceWakePort implements HomeWakePort {
           // Continue VAD during upload to bound extra background audio while
           // waiting for a reply. Keep a short silence tail for server VAD;
           // never rewind/replay if a server needs different end timing.
-          wire.quietFrames = _vad!.accepts(view) ? 0 : wire.quietFrames + 1;
+          wire.quietFrames =
+              _vad!.classify(view) == VoiceWakeDecision.quiet
+                  ? wire.quietFrames + 1
+                  : 0;
           if (!wire.audio.enqueue(Uint8List.fromList(view), _maxQueue)) {
             _fail(VoiceWakeDiagReason.queueLimit);
           }
@@ -306,15 +319,26 @@ class AndroidVoiceWakePort implements HomeWakePort {
           }
           continue;
         }
-        final speech =
-            _vad!.accepts(view) && (_postKeyword || _hasUsableSignal(view));
+        final decision = _vad!.classify(view);
+        final vote =
+            decision == VoiceWakeDecision.quiet ||
+                    (!_postKeyword && !_hasUsableSignal(view))
+                ? VoiceWakeDecision.quiet
+                : decision;
         _ring.addLast(Uint8List.fromList(view));
         if (_ring.length > _maxRing) _wipe(_ring.removeFirst());
-        _vadWindow.addLast(speech);
+        _vadWindow.addLast(vote);
         final windowFrames = _postKeyword ? 4 : _voteWindowFrames;
         final requiredFrames = _postKeyword ? 3 : _requiredSpeechFrames;
         if (_vadWindow.length > windowFrames) _vadWindow.removeFirst();
-        if (speech && _vadWindow.where((v) => v).length >= requiredFrames) {
+        // Hangover may bridge a gap, but a click followed by room noise
+        // cannot get all its qualifying votes from the classifier's tail.
+        if (vote != VoiceWakeDecision.quiet &&
+            _vadWindow.where((v) => v != VoiceWakeDecision.quiet).length >=
+                requiredFrames &&
+            (_postKeyword ||
+                _vadWindow.where((v) => v == VoiceWakeDecision.speech).length >=
+                    _requiredDirectSpeechFrames)) {
           _wake();
         }
       }

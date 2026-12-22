@@ -49,7 +49,8 @@ class NativeVoiceWakeVad {
   final int Function(Pointer<Void>) _reset;
   final void Function(Pointer<Void>) _free;
 
-  bool accepts(Uint8List pcm) {
+  // 0 quiet; 1 direct speech; 2 hangover from the pinned WebRTC core.
+  int classify(Uint8List pcm) {
     if (_handle == nullptr || pcm.length != 640) {
       throw StateError('Khung tiếng nói không hợp lệ.');
     }
@@ -61,7 +62,7 @@ class NativeVoiceWakeVad {
     try {
       final result = _process(_handle, _scratch, samples.length);
       if (result < 0) throw StateError('Không nhận được tiếng nói.');
-      return result == 1;
+      return result;
     } finally {
       samples.fillRange(0, samples.length, 0);
     }

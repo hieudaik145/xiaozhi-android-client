@@ -2,9 +2,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include "webrtc/common_audio/vad/include/webrtc_vad.h"
+#include "webrtc/common_audio/vad/vad_core.h"
 
 #define ROBOTAI_API __attribute__((visibility("default")))
-enum { kSamples = 320, kSampleRate = 16000, kDetectionMode = 2 };
+enum { kSamples = 320, kDetectionMode = 2 };
 
 typedef struct {
   VadInst* impl;
@@ -46,5 +47,10 @@ ROBOTAI_API int robotai_vad_process(void* handle, const int16_t* pcm,
                                    int samples) {
   RobotAiVad* vad = handle;
   if (vad == NULL || pcm == NULL || samples != kSamples) return -1;
-  return WebRtcVad_Process(vad->impl, kSampleRate, pcm, kSamples);
+  // The public WebRTC API collapses direct speech and hangover to 1.
+  // This pinned core processes the same validated 16 kHz / 20 ms frame
+  // exactly once. Keep direct speech distinct without changing vendored code.
+  const int result =
+      WebRtcVad_CalcVad16khz((VadInstT*)vad->impl, pcm, kSamples);
+  return result > 1 ? 2 : result; // 0 quiet, 1 direct speech, 2 hangover.
 }

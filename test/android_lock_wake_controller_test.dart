@@ -58,7 +58,8 @@ class _Bridge implements LockWakeBridge {
 
 class _Vad implements VoiceWakeDetector {
   @override
-  bool accepts(Uint8List pcm) => pcm.first >= 7;
+  VoiceWakeDecision classify(Uint8List pcm) =>
+      pcm.first >= 7 ? VoiceWakeDecision.hangover : VoiceWakeDecision.quiet;
   @override
   void close() {}
   @override
