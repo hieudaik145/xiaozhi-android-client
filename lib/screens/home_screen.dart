@@ -11,9 +11,12 @@ import 'package:ai_assistant/widgets/slidable_delete_tile.dart';
 import 'package:flutter/rendering.dart';
 import 'package:ai_assistant/utils/offline_history_search.dart';
 import 'package:ai_assistant/screens/offline_history_search_screen.dart';
+import '../widgets/signal_message_route.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.voiceHomeEntry = false});
+
+  final bool voiceHomeEntry;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -23,6 +26,11 @@ class _HomeScreenState extends State<HomeScreen> {
   final FocusNode _searchFocusNode = FocusNode();
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+  static const _navy = Color(0xff0a0e1a);
+  static const _panel = Color(0xff142339);
+  static const _ink = Color(0xfff4f7ff);
+  static const _soft = Color(0xffaebedb);
+  static const _accent = Color(0xffa2e9ff);
 
   void _updateSearch(String value) {
     setState(() => _query = normalizeVietnameseSearch(value));
@@ -60,58 +68,72 @@ class _HomeScreenState extends State<HomeScreen> {
         SlidableController.instance.closeCurrentTile();
       },
       child: Scaffold(
-        backgroundColor: const Color(0xFFF8F9FA),
+        backgroundColor:
+            widget.voiceHomeEntry ? _navy : const Color(0xFFF8F9FA),
         appBar: AppBar(
-          title: const Text(
+          leading:
+              widget.voiceHomeEntry
+                  ? IconButton(
+                    tooltip: 'Về robot',
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(Icons.arrow_back),
+                    color: _accent,
+                  )
+                  : null,
+          title: Text(
             'Tin nhắn',
             style: TextStyle(
               fontWeight: FontWeight.bold,
               fontSize: 28,
-              color: Colors.black,
+              color: widget.voiceHomeEntry ? _ink : Colors.black,
             ),
           ),
           elevation: 0,
           scrolledUnderElevation: 0,
-          backgroundColor: const Color(0xFFF8F9FA),
+          backgroundColor:
+              widget.voiceHomeEntry ? _navy : const Color(0xFFF8F9FA),
+          systemOverlayStyle:
+              widget.voiceHomeEntry ? SystemUiOverlayStyle.light : null,
           centerTitle: false,
-          titleSpacing: 20,
+          titleSpacing: widget.voiceHomeEntry ? 4 : 20,
           toolbarHeight: 65,
           actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: 16),
-              child: Material(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-                child: InkWell(
+            if (!widget.voiceHomeEntry)
+              Padding(
+                padding: const EdgeInsets.only(right: 16),
+                child: Material(
+                  color: Colors.transparent,
                   borderRadius: BorderRadius.circular(12),
-                  splashColor: Colors.grey.withOpacity(0.1),
-                  highlightColor: Colors.grey.withOpacity(0.1),
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const SettingsScreen(),
-                      ),
-                    );
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Icon(
-                      Icons.settings,
-                      size: 26,
-                      color: Colors.grey.shade700,
-                      shadows: [
-                        Shadow(
-                          color: Colors.black.withOpacity(0.1),
-                          blurRadius: 0.5,
-                          offset: const Offset(0, 0.5),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    splashColor: Colors.grey.withOpacity(0.1),
+                    highlightColor: Colors.grey.withOpacity(0.1),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const SettingsScreen(),
                         ),
-                      ],
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Icon(
+                        Icons.settings,
+                        size: 26,
+                        color: Colors.grey.shade700,
+                        shadows: [
+                          Shadow(
+                            color: Colors.black.withOpacity(0.1),
+                            blurRadius: 0.5,
+                            offset: const Offset(0, 0.5),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
           ],
         ),
         body: SafeArea(
@@ -127,6 +149,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: TextButton(
                     key: const ValueKey('home-history-search'),
                     onPressed: _openHistorySearch,
+                    style:
+                        widget.voiceHomeEntry
+                            ? TextButton.styleFrom(
+                              foregroundColor: _accent,
+                              minimumSize: const Size(48, 48),
+                              tapTargetSize: MaterialTapTargetSize.padded,
+                            )
+                            : null,
                     child: const Text('Tìm trong tin nhắn'),
                   ),
                 ),
@@ -159,12 +189,22 @@ class _HomeScreenState extends State<HomeScreen> {
               _searchFocusNode.unfocus();
               Navigator.of(context).push<void>(
                 MaterialPageRoute<void>(
-                  builder: (_) => const XiaozhiConfigSelectorScreen(),
+                  builder:
+                      (_) => SignalMessageRoute.wrap(
+                        widget.voiceHomeEntry,
+                        XiaozhiConfigSelectorScreen(
+                          voiceHomeEntry: widget.voiceHomeEntry,
+                        ),
+                      ),
                 ),
               );
             },
-            backgroundColor: Colors.black,
-            child: const Icon(Icons.add, size: 30, color: Colors.white),
+            backgroundColor: widget.voiceHomeEntry ? _accent : Colors.black,
+            child: Icon(
+              Icons.add,
+              size: 30,
+              color: widget.voiceHomeEntry ? _navy : Colors.white,
+            ),
             elevation: 0,
             shape: const CircleBorder(),
           ),
@@ -178,7 +218,14 @@ class _HomeScreenState extends State<HomeScreen> {
     _searchFocusNode.unfocus();
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => OfflineHistorySearchScreen(initialQuery: query),
+        builder:
+            (_) => SignalMessageRoute.wrap(
+              widget.voiceHomeEntry,
+              OfflineHistorySearchScreen(
+                initialQuery: query,
+                voiceHomeEntry: widget.voiceHomeEntry,
+              ),
+            ),
       ),
     );
   }
@@ -187,7 +234,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Container(
       margin: const EdgeInsets.fromLTRB(20, 16, 20, 0),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: widget.voiceHomeEntry ? _panel : Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
@@ -201,8 +248,9 @@ class _HomeScreenState extends State<HomeScreen> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(16),
         child: Material(
-          color: Colors.white,
+          color: widget.voiceHomeEntry ? _panel : Colors.white,
           child: TextField(
+            style: widget.voiceHomeEntry ? const TextStyle(color: _ink) : null,
             focusNode: _searchFocusNode,
             controller: _searchController,
             onChanged: _updateSearch,
@@ -214,7 +262,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 padding: const EdgeInsets.all(12),
                 child: Icon(
                   Icons.search,
-                  color: Colors.grey.shade500,
+                  color: widget.voiceHomeEntry ? _soft : Colors.grey.shade500,
                   size: 22,
                 ),
               ),
@@ -227,11 +275,14 @@ class _HomeScreenState extends State<HomeScreen> {
                           _searchController.clear();
                           _updateSearch('');
                         },
-                        icon: const Icon(Icons.clear),
+                        icon: Icon(
+                          Icons.clear,
+                          color: widget.voiceHomeEntry ? _soft : null,
+                        ),
                       ),
               filled: true,
-              fillColor: Colors.white,
-              focusColor: Colors.white,
+              fillColor: widget.voiceHomeEntry ? _panel : Colors.white,
+              focusColor: widget.voiceHomeEntry ? _panel : Colors.white,
               border: InputBorder.none,
               contentPadding: const EdgeInsets.symmetric(
                 vertical: 16,
@@ -249,6 +300,9 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (context, provider, child) {
         final pinnedConversations = _matching(provider.pinnedConversations);
         final unpinnedConversations = _matching(provider.unpinnedConversations);
+        if (widget.voiceHomeEntry) {
+          return _buildVoiceInbox(pinnedConversations, unpinnedConversations);
+        }
 
         return ListView(
           padding: EdgeInsets.only(
@@ -417,10 +471,64 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildVoiceInbox(
+    List<Conversation> pinned,
+    List<Conversation> recent,
+  ) {
+    final archived = [...pinned, ...recent].where((item) => item.isArchived);
+    Iterable<Widget> section(String label, Iterable<Conversation> items) sync* {
+      if (items.isEmpty) return;
+      yield Padding(
+        padding: const EdgeInsets.fromLTRB(22, 14, 22, 4),
+        child: Semantics(
+          header: true,
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: _soft,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1,
+            ),
+          ),
+        ),
+      );
+      yield* items.map(_buildConversationTile);
+    }
+
+    return ListView(
+      padding: EdgeInsets.only(
+        bottom: 88 + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: [
+        ...section('Đã ghim', pinned.where((item) => !item.isArchived)),
+        ...section('Gần đây', recent.where((item) => !item.isArchived)),
+        ...section('Lịch sử cũ', archived),
+        if (pinned.isEmpty && recent.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(28),
+            child: Text(
+              _query.isEmpty
+                  ? 'Chưa có cuộc trò chuyện'
+                  : 'Không tìm thấy cuộc trò chuyện',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: _soft),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _buildConversationTile(Conversation conversation) {
     void open() => Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => ChatScreen(conversation: conversation),
+        builder:
+            (_) => SignalMessageRoute.wrap(
+              widget.voiceHomeEntry,
+              ChatScreen(
+                conversation: conversation,
+                voiceHomeEntry: widget.voiceHomeEntry,
+              ),
+            ),
       ),
     );
 
@@ -428,6 +536,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return ConversationTile(
         key: Key(conversation.id),
         conversation: conversation,
+        voiceHomeEntry: widget.voiceHomeEntry,
         onTap: open,
       );
     }
@@ -437,7 +546,10 @@ class _HomeScreenState extends State<HomeScreen> {
       onDelete: () => _deleteConversation(conversation),
       onTap: open,
       onLongPress: () => _showConversationOptions(conversation),
-      child: ConversationTile(conversation: conversation),
+      child: ConversationTile(
+        conversation: conversation,
+        voiceHomeEntry: widget.voiceHomeEntry,
+      ),
     );
   }
 

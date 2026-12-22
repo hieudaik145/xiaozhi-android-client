@@ -50,7 +50,7 @@ Future<void> pumpApp(WidgetTester tester, {double scale = 1}) async {
         ChangeNotifierProvider.value(value: conversations),
         ChangeNotifierProvider.value(value: theme),
       ],
-      child: const MyApp(),
+      child: const MyApp(home: HomeScreen()),
     ),
   );
   await tester.pumpAndSettle();
@@ -233,7 +233,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('Vietnamese voice-call error and duration fit narrow screen', (
+  testWidgets('Vietnamese voice-call error and retry fit narrow screen', (
     tester,
   ) async {
     await pumpApp(tester, scale: 1.3);
@@ -265,8 +265,8 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    expect(find.textContaining('Thời lượng:'), findsOneWidget);
-    expect(find.text('Đã dừng ghi âm. Bấm mic để thử lại.'), findsOneWidget);
+    expect(find.text('Thử lại'), findsOneWidget);
+    expect(find.text('Không thể tiếp tục cuộc gọi'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

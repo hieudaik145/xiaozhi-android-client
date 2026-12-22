@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">@color/robotai_launch_background</item>
+        <item name="android:windowSplashScreenBackground">@color/robotai_launch_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/robotai_splash_platform</item>
+        <item name="android:statusBarColor">@color/robotai_launch_background</item>
+        <item name="android:navigationBarColor">@color/robotai_launch_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

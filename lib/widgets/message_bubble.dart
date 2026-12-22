@@ -8,17 +8,36 @@ import 'package:provider/provider.dart';
 import 'package:ai_assistant/providers/conversation_provider.dart';
 import 'package:ai_assistant/models/conversation.dart';
 
+enum _SignalMessageTone {
+  surface(Color(0xff11182a)),
+  userSurface(Color(0xff203551)),
+  control(Color(0xff1a2943)),
+  line(Color(0xff3b4b67)),
+  ink(Color(0xfff4f7ff)),
+  secondary(Color(0xffaebedb)),
+  accent(Color(0xff90f6e7)),
+  accentInk(Color(0xff102727));
+
+  const _SignalMessageTone(this.color);
+  final Color color;
+}
+
 class MessageBubble extends StatelessWidget {
   final Message message;
   final bool isThinking;
   final ConversationType? conversationType;
+  final bool voiceHomeEntry;
 
   const MessageBubble({
     super.key,
     required this.message,
     this.isThinking = false,
     this.conversationType,
+    this.voiceHomeEntry = false,
   });
+
+  Color _tone(_SignalMessageTone tone, Color legacy) =>
+      voiceHomeEntry ? tone.color : legacy;
 
   @override
   Widget build(BuildContext context) {
@@ -54,11 +73,22 @@ class MessageBubble extends StatelessWidget {
                             vertical: 12,
                           ),
                   decoration: BoxDecoration(
-                    color: isUser ? const Color(0xFF4B5563) : Colors.white,
+                    color:
+                        isUser
+                            ? _tone(
+                              _SignalMessageTone.userSurface,
+                              const Color(0xFF4B5563),
+                            )
+                            : _tone(_SignalMessageTone.surface, Colors.white),
                     borderRadius: BorderRadius.circular(12),
                     border:
                         !isUser
-                            ? Border.all(color: Colors.grey.shade200)
+                            ? Border.all(
+                              color: _tone(
+                                _SignalMessageTone.line,
+                                Colors.grey.shade200,
+                              ),
+                            )
                             : null,
                   ),
                   // 检查是否为图片消息
@@ -70,7 +100,10 @@ class MessageBubble extends StatelessWidget {
                           : Text(
                             message.content,
                             style: TextStyle(
-                              color: isUser ? Colors.white : Colors.black87,
+                              color: _tone(
+                                _SignalMessageTone.ink,
+                                isUser ? Colors.white : Colors.black87,
+                              ),
                               fontSize: 15,
                               // 添加高性能的文本渲染选项
                               height: 1.3,
@@ -82,7 +115,13 @@ class MessageBubble extends StatelessWidget {
                 if (message.timestamp != null)
                   Text(
                     _formatTime(message.timestamp),
-                    style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _tone(
+                        _SignalMessageTone.secondary,
+                        Colors.grey.shade500,
+                      ),
+                    ),
                   ),
               ],
             ),
@@ -104,12 +143,14 @@ class MessageBubble extends StatelessWidget {
 
     return CircleAvatar(
       radius: 16,
-      backgroundColor:
-          isMinimax
-              ? Colors.teal.shade400
-              : isDify
-              ? Colors.blue.shade400
-              : Colors.grey.shade700,
+      backgroundColor: _tone(
+        _SignalMessageTone.accent,
+        isMinimax
+            ? Colors.teal.shade400
+            : isDify
+            ? Colors.blue.shade400
+            : Colors.grey.shade700,
+      ),
       child: Icon(
         isMinimax
             ? Icons.auto_awesome
@@ -122,7 +163,7 @@ class MessageBubble extends StatelessWidget {
                 : isDify
                 ? 16
                 : 18,
-        color: Colors.white,
+        color: _tone(_SignalMessageTone.accentInk, Colors.white),
       ),
     );
   }
@@ -141,7 +182,10 @@ class MessageBubble extends StatelessWidget {
   Widget _buildPulsatingDot(BuildContext context, int index) {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 2),
-      child: _ThinkingDot(index: index, color: Colors.grey.shade600),
+      child: _ThinkingDot(
+        index: index,
+        color: _tone(_SignalMessageTone.secondary, Colors.grey.shade600),
+      ),
     );
   }
 
@@ -157,7 +201,7 @@ class MessageBubble extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           decoration: BoxDecoration(
-            color: Colors.grey.shade100,
+            color: _tone(_SignalMessageTone.control, Colors.grey.shade100),
             borderRadius: BorderRadius.circular(16),
           ),
           child: Text(
@@ -202,7 +246,10 @@ class MessageBubble extends StatelessWidget {
               child: Text(
                 message.content,
                 style: TextStyle(
-                  color: isUser ? Colors.white : Colors.black87,
+                  color: _tone(
+                    _SignalMessageTone.ink,
+                    isUser ? Colors.white : Colors.black87,
+                  ),
                   fontSize: 13,
                 ),
               ),
@@ -223,7 +270,10 @@ class MessageBubble extends StatelessWidget {
       width: 150,
       height: 150,
       decoration: BoxDecoration(
-        color: isUser ? Colors.grey.shade700 : Colors.grey.shade200,
+        color: _tone(
+          _SignalMessageTone.control,
+          isUser ? Colors.grey.shade700 : Colors.grey.shade200,
+        ),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Center(
@@ -232,7 +282,10 @@ class MessageBubble extends StatelessWidget {
           children: [
             Icon(
               Icons.image_not_supported,
-              color: isUser ? Colors.white70 : Colors.black45,
+              color: _tone(
+                _SignalMessageTone.secondary,
+                isUser ? Colors.white70 : Colors.black45,
+              ),
               size: 40,
             ),
             const SizedBox(height: 8),
@@ -240,7 +293,10 @@ class MessageBubble extends StatelessWidget {
               message,
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: isUser ? Colors.white70 : Colors.black45,
+                color: _tone(
+                  _SignalMessageTone.secondary,
+                  isUser ? Colors.white70 : Colors.black45,
+                ),
                 fontSize: 12,
               ),
             ),

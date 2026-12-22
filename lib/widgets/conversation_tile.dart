@@ -7,12 +7,18 @@ class ConversationTile extends StatelessWidget {
   final Conversation conversation;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final bool voiceHomeEntry;
+
+  static const _ink = Color(0xfff4f7ff);
+  static const _soft = Color(0xffaebedb);
+  static const _accent = Color(0xffa2e9ff);
 
   const ConversationTile({
     super.key,
     required this.conversation,
     this.onTap,
     this.onLongPress,
+    this.voiceHomeEntry = false,
   });
 
   @override
@@ -20,9 +26,17 @@ class ConversationTile extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color:
+            voiceHomeEntry
+                ? (conversation.isPinned
+                    ? const Color(0xff203653)
+                    : const Color(0xff142339))
+                : Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade100),
+        border: Border.all(
+          color:
+              voiceHomeEntry ? const Color(0xff415377) : Colors.grey.shade100,
+        ),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(0.04),
@@ -52,10 +66,10 @@ class ConversationTile extends StatelessWidget {
                         conversation.title,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 16,
-                          color: Colors.black,
+                          color: voiceHomeEntry ? _ink : Colors.black,
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -66,10 +80,14 @@ class ConversationTile extends StatelessWidget {
                         children: [
                           _buildTypeTag(context),
                           Text(
-                            _formatTime(conversation.lastMessageTime),
+                            formatConversationTime(
+                              conversation.lastMessageTime,
+                              now: DateTime.now(),
+                            ),
                             style: TextStyle(
                               fontSize: 14,
-                              color: Colors.grey.shade500,
+                              color:
+                                  voiceHomeEntry ? _soft : Colors.grey.shade500,
                             ),
                           ),
                         ],
@@ -81,7 +99,7 @@ class ConversationTile extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 14,
-                          color: Colors.grey.shade600,
+                          color: voiceHomeEntry ? _soft : Colors.grey.shade600,
                         ),
                       ),
                     ],
@@ -91,7 +109,7 @@ class ConversationTile extends StatelessWidget {
                   margin: const EdgeInsets.only(left: 8),
                   child: Icon(
                     Icons.chevron_right,
-                    color: Colors.grey.shade300,
+                    color: voiceHomeEntry ? _soft : Colors.grey.shade300,
                     size: 20,
                   ),
                 ),
@@ -118,20 +136,50 @@ class ConversationTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
-        color: archived ? Colors.blue.shade50 : Colors.purple.shade50,
+        color:
+            voiceHomeEntry
+                ? const Color(0xff223452)
+                : archived
+                ? Colors.blue.shade50
+                : Colors.purple.shade50,
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
         label,
         style: TextStyle(
           fontSize: 12,
-          color: archived ? Colors.blue.shade600 : Colors.purple.shade600,
+          color:
+              voiceHomeEntry
+                  ? (archived ? const Color(0xffd9c6ff) : _accent)
+                  : archived
+                  ? Colors.blue.shade600
+                  : Colors.purple.shade600,
         ),
       ),
     );
   }
 
   Widget _buildAvatar() {
+    if (voiceHomeEntry) {
+      return Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xff415377)),
+          color: const Color(0xff1a2b43),
+        ),
+        child: Icon(
+          conversation.isArchived
+              ? Icons.archive_outlined
+              : conversation.isPinned
+              ? Icons.push_pin_outlined
+              : Icons.chat_bubble_outline,
+          color: _accent,
+          size: 20,
+        ),
+      );
+    }
     if (conversation.isArchived) {
       return CircleAvatar(
         radius: 24,
@@ -150,41 +198,33 @@ class ConversationTile extends StatelessWidget {
       );
     }
   }
+}
 
-  String _formatTime(DateTime dateTime) {
-    final now = DateTime.now();
-    final difference = now.difference(dateTime);
-
-    if (difference.inDays > 0 && difference.inDays <= 1) {
-      return 'Hôm qua';
-    } else if (difference.inDays > 1 && difference.inDays <= 7) {
-      return '${_getWeekday(dateTime.weekday)}';
-    } else {
-      // 当天显示时间
-      final hour = dateTime.hour.toString().padLeft(2, '0');
-      final minute = dateTime.minute.toString().padLeft(2, '0');
-      return '$hour:$minute';
-    }
+/// Labels a message by local calendar day, not by elapsed 24-hour periods.
+String formatConversationTime(DateTime value, {required DateTime now}) {
+  final local = value.toLocal();
+  final today = now.toLocal();
+  // These UTC dates represent day labels only; a daylight-saving change
+  // cannot turn a calendar day into a 23- or 25-hour interval here.
+  final day = DateTime.utc(local.year, local.month, local.day);
+  final currentDay = DateTime.utc(today.year, today.month, today.day);
+  final daysAgo = currentDay.difference(day).inDays;
+  String twoDigits(int part) => part.toString().padLeft(2, '0');
+  if (daysAgo == 0) {
+    return '${twoDigits(local.hour)}:${twoDigits(local.minute)}';
   }
-
-  String _getWeekday(int weekday) {
-    switch (weekday) {
-      case 1:
-        return 'Thứ Hai';
-      case 2:
-        return 'Thứ Ba';
-      case 3:
-        return 'Thứ Tư';
-      case 4:
-        return 'Thứ Năm';
-      case 5:
-        return 'Thứ Sáu';
-      case 6:
-        return 'Thứ Bảy';
-      case 7:
-        return 'Chủ nhật';
-      default:
-        return '';
-    }
+  if (daysAgo == 1) return 'Hôm qua';
+  if (daysAgo >= 2 && daysAgo <= 7) {
+    return const [
+      'Thứ Hai',
+      'Thứ Ba',
+      'Thứ Tư',
+      'Thứ Năm',
+      'Thứ Sáu',
+      'Thứ Bảy',
+      'Chủ nhật',
+    ][local.weekday - 1];
   }
+  final date = '${twoDigits(local.day)}/${twoDigits(local.month)}';
+  return local.year == today.year ? date : '$date/${local.year}';
 }

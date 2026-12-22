@@ -7,9 +7,12 @@ import 'package:ai_assistant/providers/conversation_provider.dart';
 import 'package:ai_assistant/screens/chat_screen.dart';
 import 'package:ai_assistant/screens/settings_screen.dart';
 import 'package:ai_assistant/screens/xiaozhi_ota_screen.dart';
+import '../widgets/signal_message_route.dart';
 
 class XiaozhiConfigSelectorScreen extends StatefulWidget {
-  const XiaozhiConfigSelectorScreen({super.key});
+  const XiaozhiConfigSelectorScreen({super.key, this.voiceHomeEntry = false});
+
+  final bool voiceHomeEntry;
 
   @override
   State<XiaozhiConfigSelectorScreen> createState() =>
@@ -120,7 +123,14 @@ class _XiaozhiConfigSelectorScreenState
       if (!mounted) return;
       Navigator.of(context).pushReplacement<void, void>(
         MaterialPageRoute<void>(
-          builder: (_) => ChatScreen(conversation: conversation),
+          builder:
+              (_) => SignalMessageRoute.wrap(
+                widget.voiceHomeEntry,
+                ChatScreen(
+                  conversation: conversation,
+                  voiceHomeEntry: widget.voiceHomeEntry,
+                ),
+              ),
         ),
       );
     } catch (_) {

@@ -85,19 +85,26 @@ class ConversationProvider extends ChangeNotifier {
     _changed();
   }
 
+  List<String> _conversationRecords([Conversation? initial]) => [
+    ..._conversations.map(
+      (c) => _archivedMetadata[c.id] ?? jsonEncode(c.toJson()),
+    ),
+    if (initial != null) jsonEncode(initial.toJson()),
+  ];
+
   Future<void> _saveConversations({String? messagesFor}) {
-    final metadata =
-        _conversations
-            .map((c) => _archivedMetadata[c.id] ?? jsonEncode(c.toJson()))
-            .toList();
-    final records =
-        messagesFor == null
-            ? null
-            : (_messages[messagesFor] ?? [])
-                .map((message) => jsonEncode(message.toJson()))
-                .toList();
     final operation = _saveWork.then((_) async {
       final prefs = await SharedPreferences.getInstance();
+      // Snapshot inside the same serialized queue as seeded thread creation.
+      // A save queued while a new voice row is being committed cannot later
+      // overwrite it with metadata captured before its commit.
+      final metadata = _conversationRecords();
+      final records =
+          messagesFor == null
+              ? null
+              : (_messages[messagesFor] ?? [])
+                  .map((message) => jsonEncode(message.toJson()))
+                  .toList();
       if (messagesFor != null &&
           !await prefs.setStringList('messages_$messagesFor', records!)) {
         throw StateError('Không thể lưu tin nhắn.');
@@ -114,24 +121,46 @@ class ConversationProvider extends ChangeNotifier {
     required String title,
     required ConversationType type,
     String configId = '',
+    String? initialUserMessage,
   }) async {
     if (type != ConversationType.xiaozhi) {
       throw UnsupportedError('Chỉ có thể tạo trò chuyện Xiaozhi.');
     }
+    final initial = initialUserMessage?.trim();
+    if (initial != null && initial.isEmpty) {
+      throw ArgumentError('Tin nhắn đầu tiên không được để trống.');
+    }
     await initialized;
+    if (_disposed) throw StateError('Đã đóng kho hội thoại.');
     final uuid = const Uuid();
     final conversationId = uuid.v4();
+    final now = DateTime.now();
 
     final newConversation = Conversation(
       id: conversationId,
       title: title,
       type: type,
       configId: configId,
-      lastMessageTime: DateTime.now(),
-      lastMessage: '',
+      lastMessageTime: now,
+      lastMessage: initial ?? '',
       unreadCount: 0,
       isPinned: false,
     );
+
+    if (initial != null) {
+      await _saveSeededConversation(
+        newConversation,
+        Message(
+          id: uuid.v4(),
+          conversationId: conversationId,
+          role: MessageRole.user,
+          content: initial,
+          timestamp: now,
+          isRead: true,
+        ),
+      );
+      return newConversation;
+    }
 
     _conversations.add(newConversation);
     _messages[newConversation.id] = [];
@@ -139,6 +168,61 @@ class ConversationProvider extends ChangeNotifier {
     await _saveConversations();
     _changed();
     return newConversation;
+  }
+
+  Future<void> _saveSeededConversation(
+    Conversation conversation,
+    Message first,
+  ) {
+    final operation = _saveWork.then((_) async {
+      final prefs = await SharedPreferences.getInstance();
+      if (_disposed) throw StateError('Đã đóng kho hội thoại.');
+      final messageKey = 'messages_${conversation.id}';
+      final oldMetadata = prefs.getStringList('conversations');
+      var metadataStarted = false;
+      try {
+        // SharedPreferences cannot transact across two keys. Write the
+        // message before publishing the row, so even an interrupted write
+        // cannot expose an empty voice conversation on the next launch.
+        if (!await prefs.setStringList(messageKey, [
+          jsonEncode(first.toJson()),
+        ])) {
+          throw StateError('Không thể lưu tin nhắn đầu tiên.');
+        }
+        metadataStarted = true;
+        if (!await prefs.setStringList(
+          'conversations',
+          _conversationRecords(conversation),
+        )) {
+          throw StateError('Không thể lưu cuộc trò chuyện mới.');
+        }
+      } catch (_) {
+        var reverted = !metadataStarted;
+        if (metadataStarted) {
+          try {
+            reverted =
+                oldMetadata == null
+                    ? await prefs.remove('conversations')
+                    : await prefs.setStringList('conversations', oldMetadata);
+          } catch (_) {
+            // Retain the message if metadata could not be rolled back.
+          }
+        }
+        if (reverted) {
+          try {
+            await prefs.remove(messageKey);
+          } catch (_) {
+            // An unindexed message is not exposed in the conversation list.
+          }
+        }
+        rethrow;
+      }
+      _conversations.add(conversation);
+      _messages[conversation.id] = [first];
+      _changed();
+    });
+    _saveWork = operation.catchError((Object _) {});
+    return operation;
   }
 
   Future<void> _serializeDeletion(Future<void> Function() action) {
@@ -260,7 +344,8 @@ class ConversationProvider extends ChangeNotifier {
     String? fileId,
   }) async {
     await initialized;
-    if (!_conversations.any((c) => c.id == conversationId && !c.isArchived)) {
+    if (_disposed ||
+        !_conversations.any((c) => c.id == conversationId && !c.isArchived)) {
       return;
     }
     final messageId = id ?? const Uuid().v4();

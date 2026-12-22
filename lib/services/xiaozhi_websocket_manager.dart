@@ -152,11 +152,11 @@ class XiaozhiWebSocketManager {
     if (_pending.isEmpty) {
       release();
     } else {
-      unawaited(_waitForQuiescence().then((_) => release()));
+      unawaited(waitForQuiescence().then((_) => release()));
     }
   }
 
-  Future<void> _waitForQuiescence() async {
+  Future<void> waitForQuiescence() async {
     while (_pending.isNotEmpty) {
       await Future.wait(List.of(_pending));
     }

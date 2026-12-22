@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../widgets/signal_message_route.dart';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -8,7 +9,13 @@ import '../providers/conversation_provider.dart';
 import '../utils/offline_history_search.dart';
 
 class OfflineHistorySearchScreen extends StatefulWidget {
-  const OfflineHistorySearchScreen({super.key, this.initialQuery = ''});
+  const OfflineHistorySearchScreen({
+    super.key,
+    this.initialQuery = '',
+    this.voiceHomeEntry = false,
+  });
+
+  final bool voiceHomeEntry;
 
   final String initialQuery;
 
@@ -115,7 +122,11 @@ class _OfflineHistorySearchScreenState
     try {
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
-          builder: (_) => _HistoryContextScreen(hit: hit, history: _history),
+          builder:
+              (_) => SignalMessageRoute.wrap(
+                widget.voiceHomeEntry,
+                _HistoryContextScreen(hit: hit, history: _history),
+              ),
         ),
       );
     } finally {

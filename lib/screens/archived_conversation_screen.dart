@@ -7,9 +7,14 @@ import '../widgets/message_bubble.dart';
 
 /// Read an old local conversation without any profile, transport or composer.
 class ArchivedConversationScreen extends StatelessWidget {
-  const ArchivedConversationScreen({super.key, required this.conversation});
+  const ArchivedConversationScreen({
+    super.key,
+    required this.conversation,
+    this.voiceHomeEntry = false,
+  });
 
   final Conversation conversation;
+  final bool voiceHomeEntry;
 
   @override
   Widget build(BuildContext context) {
@@ -60,6 +65,7 @@ class ArchivedConversationScreen extends StatelessWidget {
                             key: ValueKey(message.id),
                             message: message,
                             conversationType: conversation.type,
+                            voiceHomeEntry: voiceHomeEntry,
                           );
                         },
                       ),

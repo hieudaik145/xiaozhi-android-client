@@ -13,9 +13,20 @@ enum XiaozhiServiceEventType {
   error,
   userMessage,
   autoVoicePhase,
+  voiceCaption,
 }
 
 enum XiaozhiAutoVoicePhase { listening, playing, interrupted }
+
+enum XiaozhiCaptionSpeaker { user, assistant }
+
+/// Ephemeral display data for hands-free calls, distinct from chat messages.
+class XiaozhiVoiceCaption {
+  const XiaozhiVoiceCaption(this.speaker, this.text);
+
+  final XiaozhiCaptionSpeaker speaker;
+  final String text;
+}
 
 class XiaozhiServiceEvent {
   const XiaozhiServiceEvent(this.type, [this.data]);
@@ -72,6 +83,7 @@ class _AutoVoiceTurn {
   bool terminal = false;
   bool draining = false;
   bool interrupting = false;
+  bool captionWaitingForSpeech = false;
   bool warned = false;
   int revision = 0;
   Timer? watchdog;
@@ -83,8 +95,15 @@ class _DeviceAudio implements XiaozhiAudio, XiaozhiPlaybackDrain {
   @override
   Stream<Uint8List> get frames => AudioUtil.audioStream;
   @override
-  Future<void> start({VoiceDiagnostics? diagnostics}) =>
-      AudioUtil.startRecording(diagnostics: diagnostics);
+  Future<void> start({
+    VoiceDiagnostics? diagnostics,
+    bool requestPermission = true,
+    bool Function()? mayStart,
+  }) => AudioUtil.startRecording(
+    diagnostics: diagnostics,
+    requestPermission: requestPermission,
+    mayStart: mayStart,
+  );
   @override
   Future<void> stop({required bool flush, VoiceDiagnostics? diagnostics}) =>
       AudioUtil.stopRecording(flush: flush, diagnostics: diagnostics);
@@ -110,6 +129,7 @@ class XiaozhiService {
     XiaozhiAudio? audio,
     XiaozhiNetworkActivity? networkActivity,
     bool voiceDiagnosticsEnabled = true,
+    this.requestMicInAudio = true,
     Duration connectionTimeout = const Duration(seconds: 10),
     Duration firstTextTimeout = const Duration(seconds: 15),
     Duration textStopTimeout = const Duration(seconds: 30),
@@ -146,6 +166,8 @@ class XiaozhiService {
   void Function()? _networkUse;
   Future<void>? _disconnecting;
   final XiaozhiAudio _audio;
+  final bool requestMicInAudio;
+  bool _homeRecorderAttempted = false;
   final bool _voiceDiagnosticsEnabled;
   VoiceDiagnostics? _voiceDiagnostics;
   late final XiaozhiWebSocketManager _socket;
@@ -158,6 +180,10 @@ class XiaozhiService {
   static const _interruptTail = Duration(milliseconds: 120);
   _AutoVoiceTurn? _autoVoice;
   int _autoGeneration = 0;
+  int _manualStartGeneration = 0;
+  String? _manualCaptureSession;
+  bool _manualQueuedAudio = false;
+  bool _dropManualFrames = false;
   bool _discardLateAutoReply = false;
   _TextTurn? _textTurn;
   bool _startingCapture = false;
@@ -428,6 +454,28 @@ class XiaozhiService {
     _autoPhase(XiaozhiAutoVoicePhase.listening);
   }
 
+  void _emitVoiceCaption(
+    _AutoVoiceTurn? call,
+    XiaozhiCaptionSpeaker speaker,
+    String rawText,
+  ) {
+    final text = rawText.trim();
+    if (call == null || !_isCurrentAuto(call) || text.isEmpty) return;
+    if (call.captionWaitingForSpeech) {
+      // No turn IDs are available. After an explicit abort, require the next
+      // recognized speech while listening before showing reply fragments again.
+      // This only gates captions; audio and chat events are unchanged.
+      if (speaker != XiaozhiCaptionSpeaker.user || call.gated) return;
+      call.captionWaitingForSpeech = false;
+    }
+    _emit(
+      XiaozhiServiceEvent(
+        XiaozhiServiceEventType.voiceCaption,
+        XiaozhiVoiceCaption(speaker, text),
+      ),
+    );
+  }
+
   void _onMessage(Object? packet) {
     final turn = _textTurn;
     final diagnostics = _activeVoiceDiagnostics;
@@ -470,6 +518,7 @@ class XiaozhiService {
         if (text is String && text.isNotEmpty) {
           diagnostics?.count(VoiceMetric.sttNonempty);
           _emit(XiaozhiServiceEvent(XiaozhiServiceEventType.userMessage, text));
+          _emitVoiceCaption(auto, XiaozhiCaptionSpeaker.user, text);
         }
       case 'tts':
         final state = packet['state'];
@@ -512,6 +561,7 @@ class XiaozhiService {
             _emit(
               XiaozhiServiceEvent(XiaozhiServiceEventType.textMessage, text),
             );
+            _emitVoiceCaption(auto, XiaozhiCaptionSpeaker.assistant, text);
           }
         }
       case 'llm':
@@ -634,10 +684,27 @@ class XiaozhiService {
     }
   }
 
+  /// Supersedes unfinished push-to-talk starts synchronously. An already
+  /// established capture is unaffected; use [stopListening] or
+  /// [abortListening] for that capture.
+  void cancelPendingManualStart() => _manualStartGeneration++;
+
   Future<void> startListening({String mode = 'manual'}) {
-    final generation = _autoGeneration;
+    final autoGeneration = _autoGeneration;
+    final manualGeneration = _manualStartGeneration;
+    bool currentGeneration() => switch (mode) {
+      'auto' => autoGeneration == _autoGeneration,
+      'manual' => manualGeneration == _manualStartGeneration,
+      _ => true,
+    };
+    const cancelled = XiaozhiConnectionException(
+      XiaozhiConnectionFailure.cancelled,
+    );
     return _serial(() async {
-      if (mode == 'auto' && generation != _autoGeneration) return;
+      if (!currentGeneration()) {
+        if (mode == 'manual') throw cancelled;
+        return;
+      }
       if (_capturing) return;
       _activeVoiceDiagnostics?.finish(VoiceDiagnosticEnd.replaced);
       final diagnostics =
@@ -660,28 +727,36 @@ class XiaozhiService {
         );
       }
       final sessionId = _socket.sessionId;
+      bool mayStart() =>
+          !_disposed &&
+          isConnected &&
+          _socket.sessionId == sessionId &&
+          currentGeneration();
       _startingCapture = true;
       bool recorderReady = false;
       try {
         _audio.setMuted(_muted);
         if (_muted) diagnostics?.count(VoiceMetric.muted);
         final deviceAudio = _audio;
+        if (!mayStart()) throw cancelled;
         diagnostics?.count(VoiceMetric.recorderRequested);
         if (deviceAudio is _DeviceAudio) {
-          await deviceAudio.start(diagnostics: diagnostics);
+          if (!requestMicInAudio) _homeRecorderAttempted = true;
+          await deviceAudio.start(
+            diagnostics: diagnostics,
+            requestPermission: requestMicInAudio,
+            mayStart: mayStart,
+          );
         } else {
           await deviceAudio.start();
         }
         recorderReady = true;
         diagnostics?.count(VoiceMetric.recorderReady);
-        if (!isConnected ||
-            _disposed ||
-            _socket.sessionId != sessionId ||
-            (mode == 'auto' && generation != _autoGeneration)) {
-          diagnostics?.count(VoiceMetric.connectionLost);
-          throw const XiaozhiConnectionException(
-            XiaozhiConnectionFailure.cancelled,
-          );
+        if (!mayStart()) {
+          if (currentGeneration()) {
+            diagnostics?.count(VoiceMetric.connectionLost);
+          }
+          throw cancelled;
         }
         _voiceReplyUncertain = true;
         _discardLateAutoReply = false;
@@ -696,6 +771,9 @@ class XiaozhiService {
           VoiceMetric.listenStartQueued,
         );
         _mode = mode;
+        _manualCaptureSession = mode == 'manual' ? sessionId : null;
+        _manualQueuedAudio = false;
+        _dropManualFrames = false;
         if (mode == 'auto') _autoVoice = _AutoVoiceTurn(sessionId);
         _capture = _audio.frames.listen(
           (bytes) {
@@ -714,8 +792,12 @@ class XiaozhiService {
               diagnostics?.count(VoiceMetric.autoUplinkDropped);
               return;
             }
+            if (mode == 'manual' && (_dropManualFrames || bytes.isEmpty)) {
+              return;
+            }
             try {
               _socket.send(bytes);
+              if (mode == 'manual') _manualQueuedAudio = true;
               // A synchronous channel acceptance, not server receipt.
               diagnostics?.count(VoiceMetric.uplinkQueuedFrames);
               diagnostics?.count(VoiceMetric.uplinkQueuedBytes, bytes.length);
@@ -736,13 +818,21 @@ class XiaozhiService {
         );
         _capturing = true;
       } catch (error) {
-        _cancelAutoVoice();
-        if (!recorderReady) diagnostics?.count(VoiceMetric.recorderFailed);
+        final manualPreempted = mode == 'manual' && !currentGeneration();
+        if (!manualPreempted) _cancelAutoVoice();
+        if (!recorderReady && !manualPreempted) {
+          diagnostics?.count(VoiceMetric.recorderFailed);
+        }
         try {
           await _stopAudio(flush: false, diagnostics: diagnostics);
         } finally {
-          diagnostics?.finish(VoiceDiagnosticEnd.captureError);
+          diagnostics?.finish(
+            manualPreempted
+                ? VoiceDiagnosticEnd.aborted
+                : VoiceDiagnosticEnd.captureError,
+          );
         }
+        if (manualPreempted) throw cancelled;
         rethrow;
       } finally {
         _startingCapture = false;
@@ -752,8 +842,12 @@ class XiaozhiService {
 
   Future<void> startListeningCall() => startListening(mode: 'auto');
 
-  Future<void> _stopCapture({required bool flush, bool abort = false}) async {
-    if (!_capturing) return;
+  Future<bool> _stopCapture({
+    required bool flush,
+    bool abort = false,
+    String? expectedSessionId,
+  }) async {
+    if (!_capturing) return false;
     final mode = _mode;
     if (_autoVoice != null) _cancelAutoVoice();
     final diagnostics = _activeVoiceDiagnostics;
@@ -767,9 +861,14 @@ class XiaozhiService {
       try {
         _capturing = false;
         _mode = null;
+        _manualCaptureSession = null;
+        _manualQueuedAudio = false;
+        _dropManualFrames = false;
         await _capture?.cancel();
         _capture = null;
-        if (isConnected) {
+        if (isConnected &&
+            (expectedSessionId == null ||
+                _socket.sessionId == expectedSessionId)) {
           _writeVoiceControl(
             abort
                 ? {'type': 'abort', 'session_id': _socket.sessionId}
@@ -799,12 +898,48 @@ class XiaozhiService {
         }
       }
     }
+    return stopQueued;
   }
 
   Future<void> _endCapture({required bool flush, bool abort = false}) {
     // Invalidate synchronously; a queued drain must not rearm after hang-up.
     _cancelAutoVoice();
-    return _serial(() => _stopCapture(flush: flush, abort: abort));
+    if (!flush && _mode == 'manual') _dropManualFrames = true;
+    return _serial(() async {
+      await _stopCapture(flush: flush, abort: abort);
+    });
+  }
+
+  /// Completes an explicit Chat push-to-talk turn only when a nonempty audio
+  /// frame was queued to its own socket. This does not imply server receipt.
+  Future<bool> finishManualChatCapture() async {
+    var submitted = false;
+    await _serial(() async {
+      final sessionId = _manualCaptureSession;
+      if (!_capturing || _mode != 'manual') return;
+      if (sessionId == null || !isConnected || _socket.sessionId != sessionId) {
+        _dropManualFrames = true;
+        await _stopCapture(
+          flush: false,
+          abort: true,
+          expectedSessionId: sessionId,
+        );
+        return;
+      }
+      final hasAudio = _manualQueuedAudio;
+      if (!hasAudio) _dropManualFrames = true;
+      final stopQueued = await _stopCapture(
+        flush: hasAudio,
+        abort: !hasAudio,
+        expectedSessionId: sessionId,
+      );
+      submitted =
+          hasAudio &&
+          stopQueued &&
+          isConnected &&
+          _socket.sessionId == sessionId;
+    });
+    return submitted;
   }
 
   Future<void> stopListening() => _endCapture(flush: true);
@@ -831,6 +966,7 @@ class XiaozhiService {
     if (auto != null && _isCurrentAuto(auto)) {
       if (auto.interrupting) return;
       auto.interrupting = true;
+      auto.captionWaitingForSpeech = true;
       auto.terminal = false;
       auto.revision++;
       auto.watchdog?.cancel();
@@ -893,6 +1029,31 @@ class XiaozhiService {
       _networkUse = null;
       if (release != null) {
         _socket.releaseWhenQuiescent(release);
+      }
+    }
+  }
+
+  /// Terminal stop for the Home-owned service. Unlike ordinary call-screen
+  /// reuse, wait for cancelled dials and verify release of native capture.
+  Future<void> closeHomeVoice() async {
+    _disposed = true;
+    _listeners.clear();
+    try {
+      await disconnect();
+    } finally {
+      try {
+        if (_homeRecorderAttempted) {
+          // Also release playback when stopRecording failed before _disconnectSession
+          // reached its ordinary stopPlayback call.
+          try {
+            await stopPlayback();
+          } finally {
+            await AudioUtil.releaseHomeRecorder();
+          }
+          _homeRecorderAttempted = false;
+        }
+      } finally {
+        await _socket.waitForQuiescence();
       }
     }
   }

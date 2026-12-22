@@ -1,0 +1,633 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+import '../services/voice_home_controller.dart';
+import '../services/xiaozhi_service.dart';
+import 'robot_companion_face.dart';
+import 'robotai_boot_view.dart';
+import 'signal_face.dart';
+
+/// The immersive Home surface. Transport, permission and navigation state
+/// remain outside this widget; a pointer event does not directly touch audio.
+class VoiceHomeView extends StatefulWidget {
+  const VoiceHomeView({
+    super.key,
+    required this.phase,
+    required this.trayVisible,
+    required this.caption,
+    required this.onFaceTap,
+    required this.onBackgroundTap,
+    required this.onMessages,
+    required this.onSettings,
+    required this.onSetup,
+    required this.onManualSetup,
+    required this.onAuthorizeMicrophone,
+    this.microphonePermission,
+  });
+
+  final VoiceHomePhase phase;
+  final bool trayVisible;
+  final XiaozhiVoiceCaption? caption;
+  final VoidCallback onFaceTap;
+  final VoidCallback onBackgroundTap;
+  final VoidCallback onMessages;
+  final VoidCallback onSettings;
+  final VoidCallback onSetup;
+  final VoidCallback onManualSetup;
+  final VoidCallback onAuthorizeMicrophone;
+  final PermissionStatus? microphonePermission;
+
+  @override
+  State<VoiceHomeView> createState() => _VoiceHomeViewState();
+}
+
+class _VoiceHomeViewState extends State<VoiceHomeView> {
+  static const _navy = Color(0xff0a0e1a);
+  static const _ink = Color(0xfff4f7ff);
+  static const _secondary = Color(0xffaebedb);
+  static const _accent = Color(0xffa2e9ff);
+  static const _violet = Color(0xffd9c6ff);
+  static const _amber = Color(0xffffd89e);
+  static const _red = Color(0xffffb0a1);
+
+  final _faceFocus = FocusNode(debugLabel: 'RobotAI face');
+  final _trayFocus = FocusScopeNode(debugLabel: 'RobotAI shortcuts');
+
+  @override
+  void didUpdateWidget(VoiceHomeView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.trayVisible && !widget.trayVisible && _trayFocus.hasFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.trayVisible || !_faceFocus.canRequestFocus) {
+          return;
+        }
+        if (ModalRoute.isCurrentOf(context) == true) _faceFocus.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _faceFocus.dispose();
+    _trayFocus.dispose();
+    super.dispose();
+  }
+
+  String? get _faceAction {
+    if (!widget.trayVisible) return 'Hiện Tin nhắn và Cài đặt';
+    return switch (widget.phase) {
+      VoiceHomePhase.listening => 'Tạm dừng nghe',
+      VoiceHomePhase.replying =>
+        'Ngắt phản hồi và đưa trợ lý về trạng thái nghỉ',
+      VoiceHomePhase.interrupted => 'Dừng phiên giọng nói',
+      VoiceHomePhase.connecting => 'Hủy kết nối',
+      VoiceHomePhase.standby || VoiceHomePhase.error => 'Bắt đầu nghe',
+      VoiceHomePhase.loading ||
+      VoiceHomePhase.noProfile ||
+      VoiceHomePhase.permissionRequired ||
+      VoiceHomePhase.stopping => null,
+    };
+  }
+
+  ({SignalFaceMood mood, String mic, String title, String? hint, Color color})
+  get _appearance => switch (widget.phase) {
+    VoiceHomePhase.loading => (
+      mood: SignalFaceMood.connecting,
+      mic: 'Chưa thu âm',
+      title: 'Đang mở RobotAI…',
+      hint: null,
+      color: _secondary,
+    ),
+    VoiceHomePhase.noProfile => (
+      mood: SignalFaceMood.listening,
+      mic: 'Không thu âm',
+      title: 'Chào bạn!',
+      hint: 'Thêm hồ sơ Xiaozhi để bắt đầu.',
+      color: _accent,
+    ),
+    VoiceHomePhase.permissionRequired => (
+      mood: SignalFaceMood.resting,
+      mic: 'Không thu âm',
+      title: 'Chưa có quyền mic.',
+      hint: switch (widget.microphonePermission) {
+        PermissionStatus.permanentlyDenied =>
+          'Bật mic trong cài đặt ứng dụng hoặc dùng Tin nhắn.',
+        PermissionStatus.restricted =>
+          'Thiết bị giới hạn quyền mic. Bạn vẫn có thể dùng Tin nhắn.',
+        _ => 'Bạn vẫn có thể dùng Tin nhắn.',
+      },
+      color: _amber,
+    ),
+    VoiceHomePhase.standby => (
+      mood: SignalFaceMood.resting,
+      mic: 'Không thu âm',
+      title: 'Mình đang nghỉ.',
+      hint: 'Chạm robot để nói tiếp.',
+      color: _amber,
+    ),
+    VoiceHomePhase.connecting => (
+      mood: SignalFaceMood.connecting,
+      mic: 'Đang mở phiên giọng nói',
+      title: 'Đang kết nối…',
+      hint: 'Chạm robot để hủy.',
+      color: _secondary,
+    ),
+    VoiceHomePhase.listening => (
+      mood: SignalFaceMood.listening,
+      mic: 'Đang thu âm',
+      title: 'Mình đang nghe.',
+      hint: 'Cứ nói tự nhiên. Chạm robot để nghỉ.',
+      color: _accent,
+    ),
+    VoiceHomePhase.replying => (
+      mood: SignalFaceMood.speaking,
+      mic: 'Không gửi tiếng',
+      title: 'Mình đang trả lời.',
+      hint: 'Chạm robot để ngắt và nghỉ.',
+      color: _violet,
+    ),
+    VoiceHomePhase.interrupted => (
+      mood: SignalFaceMood.resting,
+      mic: 'Không gửi tiếng',
+      title: 'Mình đang tạm ngừng.',
+      hint: 'Chạm robot để kết thúc lượt này.',
+      color: _amber,
+    ),
+    VoiceHomePhase.stopping => (
+      mood: SignalFaceMood.resting,
+      mic: 'Đang dừng thu âm',
+      title: 'Mình đang tạm nghỉ…',
+      hint: null,
+      color: _amber,
+    ),
+    VoiceHomePhase.error => (
+      mood: SignalFaceMood.error,
+      mic: 'Có lỗi trong phiên giọng nói',
+      title: 'Chưa thể tiếp tục.',
+      hint: 'Chạm robot để thử lại.',
+      color: _red,
+    ),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.phase == VoiceHomePhase.loading) {
+      return const RobotAiBootView();
+    }
+    final appearance = _appearance;
+    final allowCaption =
+        widget.phase == VoiceHomePhase.listening ||
+        widget.phase == VoiceHomePhase.replying;
+    final caption = allowCaption ? widget.caption : null;
+    final hasSetup =
+        widget.phase == VoiceHomePhase.noProfile ||
+        widget.phase == VoiceHomePhase.permissionRequired;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: _navy,
+        systemNavigationBarIconBrightness: Brightness.light,
+        systemNavigationBarContrastEnforced: false,
+      ),
+      child: Scaffold(
+        backgroundColor: _navy,
+        body: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: widget.onBackgroundTap,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: const Alignment(0, -.16),
+                radius: .75,
+                stops: const [0, .57, 1],
+                colors: switch (appearance.mood) {
+                  SignalFaceMood.speaking => const [
+                    Color(0xff2b2352),
+                    Color(0xff171730),
+                    _navy,
+                  ],
+                  SignalFaceMood.resting => const [
+                    Color(0xff172037),
+                    Color(0xff0e1527),
+                    _navy,
+                  ],
+                  _ => const [Color(0xff1a2b49), Color(0xff10192e), _navy],
+                },
+              ),
+            ),
+            child: SafeArea(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(22, 17, 22, 9),
+                        child: Row(
+                          children: [
+                            ExcludeSemantics(child: _BrandWave()),
+                            SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                'RobotAI',
+                                style: TextStyle(
+                                  color: _ink,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -.55,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            // Leave the same gesture clearance with the tray
+                            // open or closed: revealing it does not jump the face.
+                            final minHeight = math.max(
+                              0.0,
+                              constraints.maxHeight - 90,
+                            );
+                            return SingleChildScrollView(
+                              padding: const EdgeInsets.fromLTRB(17, 0, 17, 90),
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minHeight: minHeight,
+                                ),
+                                child: Center(
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 400,
+                                    ),
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        _face(appearance.mood),
+                                        _stateText(
+                                          mic: appearance.mic,
+                                          title: appearance.title,
+                                          hint: appearance.hint,
+                                          color: appearance.color,
+                                          showHint:
+                                              widget.trayVisible || hasSetup,
+                                        ),
+                                        if (caption != null &&
+                                            caption.text.trim().isNotEmpty)
+                                          _caption(caption),
+                                        if (hasSetup) _setupActions(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (widget.trayVisible)
+                    Positioned(
+                      left: 15,
+                      right: 15,
+                      bottom: 11,
+                      child: Center(
+                        child: FocusScope(
+                          node: _trayFocus,
+                          child: _VoiceHomeTray(
+                            onMessages: widget.onMessages,
+                            onSettings: widget.onSettings,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _face(SignalFaceMood mood) {
+    final action = _faceAction;
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(32),
+    );
+    return Semantics(
+      key: const ValueKey('voice-home-face'),
+      button: action != null,
+      label: action,
+      excludeSemantics: true,
+      onTap: action == null ? null : widget.onFaceTap,
+      child: Material(
+        color: Colors.transparent,
+        shape: shape,
+        child: InkWell(
+          focusNode: _faceFocus,
+          customBorder: shape,
+          onTap: action == null ? null : widget.onFaceTap,
+          focusColor: const Color(0x2597e9ff),
+          hoverColor: const Color(0x0d97e9ff),
+          highlightColor: const Color(0x1297e9ff),
+          splashColor: const Color(0x1797e9ff),
+          child: RobotCompanionFace(mood: mood),
+        ),
+      ),
+    );
+  }
+
+  Widget _stateText({
+    required String mic,
+    required String title,
+    required String? hint,
+    required Color color,
+    required bool showHint,
+  }) {
+    return Column(
+      children: [
+        Semantics(
+          key: const ValueKey('voice-home-state'),
+          liveRegion: true,
+          label: '$mic. $title',
+          excludeSemantics: true,
+          child: Column(
+            children: [
+              Text(
+                mic.toUpperCase(),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.45,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: _ink,
+                  fontSize: 28,
+                  height: 1.16,
+                  letterSpacing: -1.55,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (hint != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Visibility(
+              visible: showHint,
+              maintainSize: true,
+              maintainAnimation: true,
+              maintainState: true,
+              child: Text(
+                hint,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: _secondary,
+                  fontSize: 13,
+                  height: 1.4,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _caption(XiaozhiVoiceCaption caption) {
+    final fromUser = caption.speaker == XiaozhiCaptionSpeaker.user;
+    return Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(maxWidth: 310),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+      margin: const EdgeInsets.only(top: 14),
+      decoration: BoxDecoration(
+        color: const Color(0xff141d31),
+        border: Border.all(color: const Color(0xff465778)),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            fromUser ? 'Bạn' : 'Xiaozhi',
+            style: TextStyle(
+              color: fromUser ? _accent : _violet,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            caption.text,
+            maxLines: 5,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: _ink, fontSize: 14, height: 1.4),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _setupActions() {
+    final needsProfile = widget.phase == VoiceHomePhase.noProfile;
+    final micRestricted = widget.microphonePermission?.isRestricted ?? false;
+    final micBlocked =
+        widget.microphonePermission?.isPermanentlyDenied ?? false;
+    return Container(
+      margin: const EdgeInsets.only(top: 13),
+      width: double.infinity,
+      constraints: const BoxConstraints(maxWidth: 300),
+      child: Column(
+        children: [
+          if (needsProfile || !micRestricted)
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                key: const ValueKey('voice-home-primary-setup'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _accent,
+                  foregroundColor: const Color(0xff101f31),
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 9,
+                    horizontal: 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                ),
+                onPressed:
+                    needsProfile
+                        ? widget.onSetup
+                        : widget.onAuthorizeMicrophone,
+                child: Text(
+                  needsProfile
+                      ? 'Thiết lập Xiaozhi'
+                      : micBlocked
+                      ? 'Mở cài đặt ứng dụng'
+                      : 'Cấp quyền mic',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          if (needsProfile)
+            TextButton(
+              key: const ValueKey('voice-home-manual-setup'),
+              onPressed: widget.onManualSetup,
+              style: TextButton.styleFrom(
+                foregroundColor: _secondary,
+                minimumSize: const Size(48, 48),
+              ),
+              child: const Text(
+                'Cấu hình WebSocket thủ công',
+                textAlign: TextAlign.center,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BrandWave extends StatelessWidget {
+  const _BrandWave();
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+    width: 25,
+    height: 24,
+    child: CustomPaint(painter: _BrandWavePainter()),
+  );
+}
+
+class _BrandWavePainter extends CustomPainter {
+  const _BrandWavePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke =
+        Paint()
+          ..color = const Color(0xffa2e9ff)
+          ..strokeWidth = 1.55
+          ..strokeCap = StrokeCap.round
+          ..style = PaintingStyle.stroke;
+    final signal =
+        Path()
+          ..moveTo(2, 12)
+          ..cubicTo(5.5, 12, 6.5, 6, 10, 6)
+          ..cubicTo(13.5, 6, 14.5, 16, 18, 16)
+          ..cubicTo(20, 16, 22, 12, 24, 12);
+    canvas.drawPath(signal, stroke);
+    canvas.drawPath(
+      Path()
+        ..moveTo(3, 16)
+        ..quadraticBezierTo(5.5, 16, 7, 13.5),
+      stroke,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_BrandWavePainter oldDelegate) => false;
+}
+
+class _VoiceHomeTray extends StatelessWidget {
+  const _VoiceHomeTray({required this.onMessages, required this.onSettings});
+
+  final VoidCallback onMessages;
+  final VoidCallback onSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      key: const ValueKey('voice-home-tray'),
+      constraints: const BoxConstraints(maxWidth: 286),
+      child: Material(
+        color: const Color(0xff142339),
+        shape: RoundedRectangleBorder(
+          side: const BorderSide(color: Color(0xff526b94)),
+          borderRadius: BorderRadius.circular(19),
+        ),
+        elevation: 4,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: _shortcut(
+                  key: const ValueKey('voice-home-messages'),
+                  icon: Icons.chat_bubble_outline,
+                  label: 'Tin nhắn',
+                  onPressed: onMessages,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: _shortcut(
+                  key: const ValueKey('voice-home-settings'),
+                  icon: Icons.settings_outlined,
+                  label: 'Cài đặt',
+                  onPressed: onSettings,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _shortcut({
+    required Key key,
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+  }) {
+    return TextButton(
+      key: key,
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: const Color(0xffc3d4ee),
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 17),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13,
+                height: 1.24,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

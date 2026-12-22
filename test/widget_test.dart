@@ -1,3 +1,4 @@
+import 'package:ai_assistant/screens/home_screen.dart';
 import 'package:ai_assistant/models/conversation.dart';
 import 'package:ai_assistant/screens/chat_screen.dart';
 import 'package:ai_assistant/main.dart';
@@ -25,7 +26,7 @@ void main() {
           ChangeNotifierProvider.value(value: conversations),
           ChangeNotifierProvider(create: (_) => ThemeProvider()),
         ],
-        child: const MyApp(),
+        child: const MyApp(home: HomeScreen()),
       ),
     );
     await tester.pumpAndSettle();

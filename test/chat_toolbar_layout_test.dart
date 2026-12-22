@@ -6,6 +6,8 @@ import 'package:ai_assistant/screens/chat_screen.dart';
 import 'package:ai_assistant/screens/voice_call_screen.dart';
 import 'package:ai_assistant/services/xiaozhi_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -68,6 +70,13 @@ Future<void> _chatApp(
   required String title,
   XiaozhiService Function(XiaozhiConfig)? makeVoice,
 }) async {
+  const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(permissions, (call) async {
+    expect(call.method, 'checkPermissionStatus');
+    return PermissionStatus.granted.index;
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(permissions, null));
   SharedPreferences.setMockInitialValues({});
   final profiles = ConfigProvider(credentials: MemoryCredentials());
   final chats = ConversationProvider();
@@ -137,9 +146,12 @@ void main() {
       expect(find.byType(VoiceCallScreen), findsOneWidget);
       expect(fake.callStarts, 1); // fake only, no audio hardware or networking
       expect(tester.takeException(), isNull);
-      await tester.ensureVisible(find.byIcon(Icons.call_end_rounded));
+      await tester.ensureVisible(find.byKey(const Key('voice-call-end')));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byIcon(Icons.call_end_rounded).hitTestable(), findsOneWidget);
+      expect(
+        find.byKey(const Key('voice-call-end')).hitTestable(),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
@@ -175,10 +187,14 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 400));
     expect(tester.takeException(), isNull);
-    await tester.ensureVisible(find.byIcon(Icons.call_end_rounded));
+    await tester.ensureVisible(find.byKey(const Key('voice-call-end')));
     await tester.pump(const Duration(milliseconds: 400));
-    for (final icon in [Icons.mic, Icons.call_end_rounded, Icons.pan_tool]) {
-      expect(find.byIcon(icon).hitTestable(), findsOneWidget);
+    for (final key in [
+      'voice-call-mute',
+      'voice-call-action',
+      'voice-call-end',
+    ]) {
+      expect(find.byKey(Key(key)).hitTestable(), findsOneWidget);
     }
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
