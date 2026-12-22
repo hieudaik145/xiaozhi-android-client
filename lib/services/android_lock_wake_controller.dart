@@ -102,6 +102,7 @@ class AndroidLockWakeController extends ChangeNotifier {
     profile,
     capture: capture,
     playback: playback,
+    postKeyword: true,
     isForeground: current,
     diagnostics: VoiceWakeDiagnostics(VoiceWakeDiagScope.lockTurn),
   );

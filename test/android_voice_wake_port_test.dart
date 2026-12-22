@@ -46,16 +46,41 @@ class _Capture implements VoiceWakeCapture {
     inputLost = onInputLost;
   }
 
-  void feed(int mark) {
-    final frame = Uint8List(640)..fillRange(0, 640, mark);
-    pcm?.call(frame);
+  void feed(
+    int mark, {
+    int amplitude = 512,
+    int dc = 0,
+    bool fragmented = false,
+  }) {
+    final frame = Uint8List(640);
+    final sample = ByteData.sublistView(frame);
+    for (var i = 1; i < 320; i++) {
+      final swing = mark > 0 ? (i.isOdd ? amplitude : -amplitude) : 0;
+      sample.setInt16(i * 2, dc + swing, Endian.little);
+    }
+    sample.setInt16(0, dc + mark, Endian.little);
+    if (fragmented) {
+      pcm?.call(Uint8List.sublistView(frame, 0, 127));
+      pcm?.call(Uint8List.sublistView(frame, 127));
+    } else {
+      pcm?.call(frame);
+    }
+  }
+
+  void settle() {
+    for (var i = 0; i < 20; i++) {
+      feed(0, fragmented: true);
+    }
   }
 
   void wake() {
     feed(1); // Audible onset intentionally missed by fixture detector.
     feed(10);
     feed(11);
-    feed(12);
+    feed(2); // Brief pause or unvoiced phoneme.
+    for (var mark = 12; mark <= 15; mark++) {
+      feed(mark);
+    }
   }
 
   @override
@@ -68,8 +93,13 @@ class _Capture implements VoiceWakeCapture {
 class _Detector implements VoiceWakeDetector {
   int resets = 0;
   int closes = 0;
+  int evaluated = 0;
   @override
-  bool accepts(Uint8List data) => data.first >= 10;
+  bool accepts(Uint8List data) {
+    evaluated++;
+    return data.first >= 10;
+  }
+
   @override
   void reset() => resets++;
   @override
@@ -203,6 +233,110 @@ class _Fixture {
 }
 
 void main() {
+  test('recorder startup noise cannot dial or enter the next turn', () async {
+    final peer = await _Peer.start(automaticHello: true);
+    final f = _Fixture(peer);
+    await f.initialize();
+    await f.controller.armWake();
+    expect(f.controller.phase, VoiceHomePhase.wakeStarting);
+    for (var i = 0; i < 19; i++) {
+      f.capture.feed(61, fragmented: true);
+    }
+    expect(f.controller.phase, VoiceHomePhase.wakeStarting);
+    f.capture.feed(61, fragmented: true);
+    expect(f.controller.phase, VoiceHomePhase.wakeStandby);
+    expect(f.detector.evaluated, 0);
+    expect(
+      f.markers.map((r) => r.event),
+      isNot(contains(VoiceWakeDiagEvent.dialStart)),
+    );
+
+    f.capture.wake();
+    await until(() => peer.audio.length >= 2);
+    final sent = peer.audio.expand((packet) => packet);
+    expect(sent.first, 1);
+    expect(sent, isNot(contains(61)));
+  });
+
+  test('short VAD bursts and quiet or DC hangover cannot dial', () async {
+    final peer = await _Peer.start();
+    final f = _Fixture(peer);
+    await f.initialize();
+    await f.controller.armWake();
+    f.capture.settle();
+
+    for (var cycle = 0; cycle < 20; cycle++) {
+      // Five energetic frames are insufficient; the detector says "speech"
+      // even on the following zero/constant-level input, emulating hangover.
+      for (var i = 0; i < 5; i++) {
+        f.capture.feed(10, amplitude: i == 0 ? 30000 : 512);
+      }
+      for (var i = 0; i < 5; i++) {
+        f.capture.feed(10, dc: cycle.isOdd ? 4096 : 0, amplitude: 8);
+      }
+    }
+    expect(f.controller.phase, VoiceHomePhase.wakeStandby);
+    expect(
+      f.markers.map((r) => r.event),
+      isNot(contains(VoiceWakeDiagEvent.dialStart)),
+    );
+    expect(f.encoded, 0);
+    expect(f.playback.acquisitions, 0);
+    expect(peer.sockets, isEmpty);
+
+    await f.controller.pauseAndHide();
+    f.capture.wake();
+    expect(f.capture.active, false);
+    expect(f.controller.phase, VoiceHomePhase.standby);
+    expect(
+      f.markers.map((r) => r.event),
+      isNot(contains(VoiceWakeDiagEvent.dialStart)),
+    );
+  });
+
+  test(
+    'background before the recorder settles does not later dial or rearm',
+    () async {
+      final peer = await _Peer.start();
+      final f = _Fixture(peer);
+      await f.initialize();
+      await f.controller.armWake();
+      for (var i = 0; i < 8; i++) {
+        f.capture.feed(10);
+      }
+      expect(f.controller.phase, VoiceHomePhase.wakeStarting);
+      await f.controller.setForeground(false);
+      f.capture.settle();
+      f.capture.wake();
+      await f.controller.setForeground(true);
+      expect(f.controller.phase, VoiceHomePhase.standby);
+      expect(f.capture.active, false);
+      expect(
+        f.markers.map((r) => r.event),
+        isNot(contains(VoiceWakeDiagEvent.dialStart)),
+      );
+    },
+  );
+
+  test('recorder that never delivers startup PCM fails closed', () async {
+    final peer = await _Peer.start();
+    final f = _Fixture(peer);
+    await f.initialize();
+    await f.controller.armWake();
+    expect(f.controller.phase, VoiceHomePhase.wakeStarting);
+    await until(() => f.controller.phase == VoiceHomePhase.error);
+    expect(f.capture.active, false);
+    expect(f.encoded, 0);
+    expect(peer.sockets, isEmpty);
+    expect(
+      f.markers
+          .where((r) => r.event == VoiceWakeDiagEvent.failed)
+          .single
+          .reason,
+      VoiceWakeDiagReason.inputLost,
+    );
+  });
+
   test(
     'Home wake preserves the onset, fences playback, and rearms the same mic',
     () async {
@@ -214,6 +348,7 @@ void main() {
       expect(peer.sockets, isEmpty);
 
       await f.controller.armWake();
+      f.capture.settle();
       expect(f.controller.phase, VoiceHomePhase.wakeStandby);
       for (var i = 0; i < 40; i++) {
         f.capture.feed(0);
@@ -228,28 +363,31 @@ void main() {
       expect(f.controller.phase, VoiceHomePhase.connecting);
       expect(peer.json.map((x) => x['type']), ['hello']);
       expect(f.encoded, 0);
-      f.capture.feed(13);
-      f.capture.feed(14);
+      f.capture.feed(16);
+      f.capture.feed(17);
       peer.hello();
-      await until(() => peer.audio.length >= 3);
+      await until(() => peer.audio.length >= 5);
       expect(peer.messages[1], isA<String>());
       expect(jsonDecode(peer.messages[1] as String)['state'], 'start');
       expect(peer.audio.expand((frame) => frame), [
-        0,
-        0,
-        0,
-        0,
+        ...List.filled(5, 0),
         1,
         10,
         11,
+        2,
         12,
         13,
+        14,
+        15,
+        16,
+        17,
       ]);
       // Boundary between queued packets and newly arriving microphone is ordered.
-      f.capture.feed(15);
-      f.capture.feed(16);
-      await until(() => peer.audio.length >= 4);
-      expect(peer.audio.last, [14, 15, 16]);
+      f.capture.feed(18);
+      f.capture.feed(19);
+      f.capture.feed(20);
+      await until(() => peer.audio.length >= 6);
+      expect(peer.audio.last, [18, 19, 20]);
       peer.sockets.single.add('{"type":"stt","text":"Câu thử"}');
       await until(() => f.controller.caption?.text == 'Câu thử');
       expect(f.saved, isEmpty);
@@ -305,6 +443,15 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(peer.sockets.length, 1); // No speech after drain, no redial.
 
+      // Brief sound after TTS is a new candidate, never an old partial vote.
+      for (var i = 0; i < 5; i++) {
+        f.capture.feed(25);
+      }
+      for (var i = 0; i < 9; i++) {
+        f.capture.feed(0);
+      }
+      expect(f.controller.phase, VoiceHomePhase.wakeStandby);
+      expect(peer.sockets.length, 1);
       f.capture.wake();
       await until(() => peer.sockets.length == 2);
       await f.controller.pauseAndHide();
@@ -370,6 +517,7 @@ void main() {
       );
       await f.initialize();
       await f.controller.armWake();
+      f.capture.settle();
       f.capture.wake();
       await until(() => dialed);
       final stopping = f.controller.setForeground(false);
@@ -393,6 +541,7 @@ void main() {
       final late = f.playback.focus = Completer<bool>();
       await f.initialize();
       await f.controller.armWake();
+      f.capture.settle();
       f.capture.wake();
       await until(() => f.playback.acquisitions == 1);
       peer.sockets.single.add(<int>[123]);
@@ -414,6 +563,7 @@ void main() {
     final f = _Fixture(peer, coldLimit: const Duration(milliseconds: 350));
     await f.initialize();
     await f.controller.armWake();
+    f.capture.settle();
     f.capture.wake();
     await until(() => f.controller.phase == VoiceHomePhase.error);
     expect(f.controller.wakeError, true);
@@ -427,6 +577,7 @@ void main() {
     final f = _Fixture(peer);
     await f.initialize();
     await f.controller.armWake();
+    f.capture.settle();
     f.capture.wake();
     await until(() => peer.json.isNotEmpty);
     for (var i = 0; i < 300; i++) {
@@ -443,6 +594,7 @@ void main() {
     final f = _Fixture(peer, turnLimit: const Duration(milliseconds: 180));
     await f.initialize();
     await f.controller.armWake();
+    f.capture.settle();
     f.capture.wake();
     await until(() => f.controller.phase == VoiceHomePhase.listening);
     await until(() => f.controller.phase == VoiceHomePhase.error);
@@ -458,6 +610,7 @@ void main() {
       final f = _Fixture(peer);
       await f.initialize();
       await f.controller.armWake();
+      f.capture.settle();
       f.capture.wake();
       await until(() => f.controller.phase == VoiceHomePhase.listening);
       for (var i = 0; i < 80; i++) {
@@ -467,8 +620,8 @@ void main() {
       for (var i = 0; i < 20; i++) {
         f.capture.feed(39);
       }
-      await until(() => peer.audio.length == 26);
-      // Replay was paced; only the original 4 candidate frames plus 75 silent
+      await until(() => peer.audio.length == 27);
+      // Replay was paced; only the original 8 candidate frames plus 75 silent
       // frames are eligible. Later loud speech is not sent as the same turn.
       await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(peer.audio.expand((frame) => frame), isNot(contains(39)));

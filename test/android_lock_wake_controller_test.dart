@@ -132,6 +132,7 @@ class _Fixture {
           profile,
           capture: capture,
           playback: playback,
+          postKeyword: true,
           diagnostics: VoiceWakeDiagnostics(
             VoiceWakeDiagScope.lockTurn,
             markers.add,

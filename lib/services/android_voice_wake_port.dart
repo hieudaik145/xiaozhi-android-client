@@ -107,6 +107,9 @@ class AndroidVoiceWakePort implements HomeWakePort {
     Uint8List Function(Uint8List)? encodeForTest,
     bool Function()? isForeground,
     VoiceWakeDiagnostics? diagnostics,
+    // The lock controller supplies only post-keyword/post-cue PCM from an
+    // already running mic. Its first command frames must not be discarded.
+    bool postKeyword = false,
     this.coldLimit = const Duration(seconds: 4),
     this.turnLimit = const Duration(seconds: 60),
   }) : _capture = capture ?? _DeviceWakeCapture(),
@@ -120,6 +123,8 @@ class AndroidVoiceWakePort implements HomeWakePort {
        _activity = activity,
        _testEncode = encodeForTest,
        _diagnostics = diagnostics ?? VoiceWakeDiagnostics(),
+       _postKeyword = postKeyword,
+       _settlingLeft = postKeyword ? 0 : _settlingFrames,
        _device = capture == null {
     _playback = playback ?? _DeviceWakePlayback(_diagnostics);
   }
@@ -133,6 +138,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
   final XiaozhiNetworkActivity? _activity;
   final Uint8List Function(Uint8List)? _testEncode;
   final bool _device;
+  final bool _postKeyword;
   final VoiceWakeDiagnostics _diagnostics;
   VoiceWakeDiagReason? _failure;
   final Duration coldLimit;
@@ -143,9 +149,18 @@ class AndroidVoiceWakePort implements HomeWakePort {
   final _vadWindow = ListQueue<bool>();
   // Retention ceilings, not behavior promises. 20ms PCM frames at 16kHz.
   static const _maxRing = 15;
-  static const _preFrames = 8;
+  static const _preFrames = 13;
+  static const _postKeywordPreFrames = 8;
   static const _maxQueue = 250;
+  // 400 ms of actual PCM, independent of callback pacing or chunk size.
+  static const _settlingFrames = 20;
+  static const _settlingLimit = Duration(seconds: 2);
+  static const _voteWindowFrames = 9;
+  static const _requiredSpeechFrames = 6;
+  // Reject silence / DC and extremely small signal even inside VAD hangover.
+  static const _minimumAcRms = 24; // About -63 dBFS.
 
+  int _settlingLeft;
   VoiceWakeDetector? _vad;
   void Function(VoiceHomePhase)? _phase;
   _WakeWire? _wire;
@@ -235,8 +250,18 @@ class AndroidVoiceWakePort implements HomeWakePort {
     }
     if (!_current) return;
     _diagnostics.mark(VoiceWakeDiagEvent.recorderReady);
+    // Stay in the existing "starting" UI until we have real PCM from the
+    // settled recorder. It is still possible to cancel this phase.
     _armed = true;
-    _phase?.call(VoiceHomePhase.wakeStandby);
+    if (_settlingLeft == 0) {
+      _phase?.call(VoiceHomePhase.wakeStandby);
+    } else {
+      _deadline = Timer(_settlingLimit, () {
+        if (_current && _armed && _settlingLeft > 0) {
+          _fail(VoiceWakeDiagReason.inputLost);
+        }
+      });
+    }
   }
 
   void _onPcm(Uint8List pcm) {
@@ -272,17 +297,46 @@ class AndroidVoiceWakePort implements HomeWakePort {
           }
           continue;
         }
-        final row = Uint8List.fromList(view);
-        final speech = _vad!.accepts(row);
-        _ring.addLast(row);
+        if (_settlingLeft > 0) {
+          // Discard initial frames altogether; even the detector must not
+          // carry startup noise or its hangover into the candidate window.
+          if (--_settlingLeft == 0) {
+            _deadline?.cancel();
+            _phase?.call(VoiceHomePhase.wakeStandby);
+          }
+          continue;
+        }
+        final speech =
+            _vad!.accepts(view) && (_postKeyword || _hasUsableSignal(view));
+        _ring.addLast(Uint8List.fromList(view));
         if (_ring.length > _maxRing) _wipe(_ring.removeFirst());
         _vadWindow.addLast(speech);
-        if (_vadWindow.length > 4) _vadWindow.removeFirst();
-        if (speech && _vadWindow.where((v) => v).length >= 3) _wake();
+        final windowFrames = _postKeyword ? 4 : _voteWindowFrames;
+        final requiredFrames = _postKeyword ? 3 : _requiredSpeechFrames;
+        if (_vadWindow.length > windowFrames) _vadWindow.removeFirst();
+        if (speech && _vadWindow.where((v) => v).length >= requiredFrames) {
+          _wake();
+        }
       }
     } catch (_) {
       _fail(VoiceWakeDiagReason.detectorFailed);
     }
+  }
+
+  static bool _hasUsableSignal(Uint8List frame) {
+    final samples = ByteData.sublistView(frame);
+    final count = frame.length ~/ 2;
+    var sum = 0;
+    var squared = 0;
+    for (var i = 0; i < frame.length; i += 2) {
+      final value = samples.getInt16(i, Endian.little);
+      sum += value;
+      squared += value * value;
+    }
+    // Compare mean-centered energy without a square root or integer division.
+    // This excludes a constant mic offset from qualifying as voice.
+    return squared * count - sum * sum >=
+        count * count * _minimumAcRms * _minimumAcRms;
   }
 
   void _wake() {
@@ -317,7 +371,8 @@ class AndroidVoiceWakePort implements HomeWakePort {
     wire = _WakeWire(engine, audio);
     _wire = wire;
     // Only the suffix around the fresh candidate, never the whole ring.
-    while (_ring.length > _preFrames) {
+    final preFrames = _postKeyword ? _postKeywordPreFrames : _preFrames;
+    while (_ring.length > preFrames) {
       _wipe(_ring.removeFirst());
     }
     _diagnostics.mark(
