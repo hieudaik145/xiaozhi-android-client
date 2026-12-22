@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../services/voice_home_controller.dart';
 import '../services/xiaozhi_service.dart';
 import 'robot_companion_face.dart';
+import 'robotai_boot_view.dart';
 import 'signal_face.dart';
 
 /// The immersive Home surface. Transport, permission and navigation state
@@ -173,6 +174,9 @@ class _VoiceHomeViewState extends State<VoiceHomeView> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.phase == VoiceHomePhase.loading) {
+      return const RobotAiBootView();
+    }
     final appearance = _appearance;
     final allowCaption =
         widget.phase == VoiceHomePhase.listening ||

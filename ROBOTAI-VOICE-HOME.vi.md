@@ -25,3 +25,9 @@ Kiểm thử nội bộ có opt-in: chạy `test/voice_home_render_evidence_test
 - Khi đang giữ, vuốt lên để đánh dấu hủy, rồi thả. Về màn trước, đổi hồ sơ, xuống nền hoặc chuyển sang bàn phím giữa lượt đều chặn khởi động mic muộn và không tạo lượt gửi mới. Nếu thu rồi, các khung đã truyền trước lệnh hủy không thể thu hồi. Kết thúc khi chưa có khung âm thanh đưa vào WebSocket sẽ hủy lượt rỗng.
 - Bản chép lời STT của lượt đã gửi có thể xuất hiện sau khi chuyển sang bàn phím. App chỉ nhận một bản trong cửa sổ cục bộ tối đa 20 giây, đóng khi có lượt mới, đổi màn, hồ sơ hoặc kết nối. Giao thức không có ID lượt cho STT, nên không thể luôn phân biệt gói rất muộn không có dấu hiệu nhận dạng.
 - `test/chat_push_to_talk_test.dart` tái tạo ảnh PTT với cùng ba tùy chọn font/thư mục ở trên. Kiểm thử Flutter dùng recorder giả; cần xác nhận âm thanh/chuyển trạng thái và TalkBack trên Android thật trước nghiệm thu.
+
+## Biểu tượng Signal và khởi động Android
+
+- Mark RobotAI là visor hình học hai mắt cyan trên nền navy, không có chữ bên trong. Android dùng PNG theo mật độ ở bản cũ, adaptive icon ở API 26+ và lớp đơn sắc ở API 33+ nếu launcher bật hỗ trợ. Tên dưới icon vẫn là **AI-LHHT**; package và khóa ký không đổi.
+- Android 24–30 và 31+ dùng cùng mark với các tài nguyên phù hợp cho splash của mỗi phiên bản. Flutter dùng cùng ngôn ngữ thị giác lúc khởi tạo Home, không thêm hiệu ứng lặp. Spinner chức năng ở các màn khác không đổi.
+- Previews launcher là tài nguyên lấy từ APK và áp mask trung tính để so sánh; không phải ảnh launcher sau khi cài. Nên kiểm tra cold start và icon thường/themed trên thiết bị Android ở bước nghiệm thu.
