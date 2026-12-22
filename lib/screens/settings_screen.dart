@@ -561,10 +561,23 @@ class _SettingsScreenState extends State<SettingsScreen>
     final tokenController = TextEditingController();
     final macAddressController = TextEditingController();
 
+    final colors = Theme.of(context).colorScheme;
+    final surface = widget.voiceHomeEntry ? _navy : colors.surface;
+    final fieldSurface =
+        widget.voiceHomeEntry ? _panel : colors.surfaceContainerHighest;
+    final ink = widget.voiceHomeEntry ? _ink : colors.onSurface;
+    final muted = widget.voiceHomeEntry ? _soft : colors.onSurfaceVariant;
+    final line = widget.voiceHomeEntry ? _line : colors.outline;
+    final action = widget.voiceHomeEntry ? _accent : colors.primary;
+    final onAction = widget.voiceHomeEntry ? _navy : colors.onPrimary;
+
     showDialog(
       context: context,
       builder:
           (context) => Dialog(
+            key: const ValueKey('xiaozhi-manual-add-dialog'),
+            backgroundColor: surface,
+            surfaceTintColor: Colors.transparent,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(20),
             ),
@@ -572,7 +585,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             child: Container(
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: surface,
                 borderRadius: BorderRadius.circular(20),
                 boxShadow: [
                   BoxShadow(
@@ -592,9 +605,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Expanded(
-                          child: const Text(
+                          child: Text(
                             'Thêm dịch vụ Xiaozhi',
                             style: TextStyle(
+                              color: ink,
                               fontSize: 22,
                               fontWeight: FontWeight.bold,
                             ),
@@ -602,7 +616,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ),
                         Container(
                           decoration: BoxDecoration(
-                            color: Colors.grey.shade100,
+                            color: fieldSurface,
                             borderRadius: BorderRadius.circular(12),
                             boxShadow: [
                               BoxShadow(
@@ -613,7 +627,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                             ],
                           ),
                           child: IconButton(
-                            icon: const Icon(Icons.close, size: 22),
+                            icon: Icon(Icons.close, color: ink, size: 22),
                             onPressed: () => Navigator.pop(context),
                             padding: const EdgeInsets.all(4),
                             constraints: const BoxConstraints(),
@@ -622,14 +636,15 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ],
                     ),
                     const SizedBox(height: 8),
-                    const Text(
+                    Text(
                       'Thêm cấu hình dịch vụ giọng nói Xiaozhi mới',
-                      style: TextStyle(color: Colors.grey, fontSize: 14),
+                      style: TextStyle(color: muted, fontSize: 14),
                     ),
                     const SizedBox(height: 24),
-                    const Text(
+                    Text(
                       'Tên dịch vụ',
                       style: TextStyle(
+                        color: ink,
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                       ),
@@ -637,9 +652,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                     const SizedBox(height: 8),
                     Container(
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: fieldSurface,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.grey.shade300),
+                        border: Border.all(color: line),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withOpacity(0.03),
@@ -650,10 +665,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ],
                       ),
                       child: TextField(
+                        style: TextStyle(color: ink),
                         controller: nameController,
                         decoration: InputDecoration(
                           hintText: 'Ví dụ: Xiaozhi gia đình',
-                          hintStyle: TextStyle(color: Colors.grey.shade400),
+                          hintStyle: TextStyle(color: muted),
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 16,
                             vertical: 14,
@@ -663,9 +679,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ),
                     ),
                     const SizedBox(height: 16),
-                    const Text(
+                    Text(
                       'Địa chỉ WebSocket',
                       style: TextStyle(
+                        color: ink,
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                       ),
@@ -673,9 +690,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                     const SizedBox(height: 8),
                     Container(
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: fieldSurface,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.grey.shade300),
+                        border: Border.all(color: line),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withOpacity(0.03),
@@ -686,10 +703,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ],
                       ),
                       child: TextField(
+                        style: TextStyle(color: ink),
                         controller: websocketUrlController,
                         decoration: InputDecoration(
                           hintText: 'Ví dụ: wss://example.com',
-                          hintStyle: TextStyle(color: Colors.grey.shade400),
+                          hintStyle: TextStyle(color: muted),
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 16,
                             vertical: 14,
@@ -699,9 +717,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ),
                     ),
                     const SizedBox(height: 16),
-                    const Text(
+                    Text(
                       'Địa chỉ MAC (tùy chọn)',
                       style: TextStyle(
+                        color: ink,
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                       ),
@@ -709,9 +728,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                     const SizedBox(height: 8),
                     Container(
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: fieldSurface,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.grey.shade300),
+                        border: Border.all(color: line),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withOpacity(0.03),
@@ -722,11 +741,12 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ],
                       ),
                       child: TextField(
+                        style: TextStyle(color: ink),
                         enabled: true,
                         controller: macAddressController,
                         decoration: InputDecoration(
                           hintText: 'Để trống để tự động tạo',
-                          hintStyle: TextStyle(color: Colors.grey.shade400),
+                          hintStyle: TextStyle(color: muted),
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 16,
                             vertical: 14,
@@ -736,14 +756,15 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ),
                     ),
                     const SizedBox(height: 4),
-                    const Text(
+                    Text(
                       'Để trống để tự tạo từ ID thiết bị',
-                      style: TextStyle(color: Colors.grey, fontSize: 12),
+                      style: TextStyle(color: muted, fontSize: 12),
                     ),
                     const SizedBox(height: 16),
-                    const Text(
+                    Text(
                       'Token xác thực',
                       style: TextStyle(
+                        color: ink,
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                       ),
@@ -751,9 +772,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                     const SizedBox(height: 8),
                     Container(
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: fieldSurface,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.grey.shade300),
+                        border: Border.all(color: line),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withOpacity(0.03),
@@ -764,6 +785,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ],
                       ),
                       child: TextField(
+                        style: TextStyle(color: ink),
                         controller: tokenController,
                         obscureText: true,
                         enableSuggestions: false,
@@ -834,8 +856,8 @@ class _SettingsScreenState extends State<SettingsScreen>
                         );
                       },
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.black,
-                        foregroundColor: Colors.white,
+                        backgroundColor: action,
+                        foregroundColor: onAction,
                         elevation: 4,
                         shadowColor: Colors.black.withOpacity(0.3),
                         padding: const EdgeInsets.symmetric(vertical: 16),
@@ -855,8 +877,8 @@ class _SettingsScreenState extends State<SettingsScreen>
                     OutlinedButton(
                       onPressed: () => Navigator.pop(context),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.black,
-                        side: const BorderSide(color: Colors.grey),
+                        foregroundColor: ink,
+                        side: BorderSide(color: line),
                         padding: const EdgeInsets.symmetric(vertical: 16),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),

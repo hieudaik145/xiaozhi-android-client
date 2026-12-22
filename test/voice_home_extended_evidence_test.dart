@@ -346,6 +346,56 @@ Future<void> _unmount(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('manual WebSocket Add is readable in dark Settings', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      profile: false,
+      entry:
+          (_) => const SettingsScreen(openXiaozhi: true, voiceHomeEntry: true),
+    );
+    await _tap(tester, find.text('Thêm dịch vụ'));
+    final scope = find.byKey(const ValueKey('xiaozhi-manual-add-dialog'));
+    final modal = tester.widget<Dialog>(scope);
+    final surface = modal.backgroundColor!;
+    expect(surface.computeLuminance(), lessThan(.1));
+
+    double contrast(Color a, Color b) {
+      final x = a.computeLuminance();
+      final y = b.computeLuminance();
+      return x > y ? (x + .05) / (y + .05) : (y + .05) / (x + .05);
+    }
+
+    for (final label in [
+      'Thêm dịch vụ Xiaozhi',
+      'Thêm cấu hình dịch vụ giọng nói Xiaozhi mới',
+      'Tên dịch vụ',
+      'Địa chỉ WebSocket',
+    ]) {
+      final text = tester.widget<Text>(
+        find.descendant(of: scope, matching: find.text(label)),
+      );
+      expect(contrast(text.style!.color!, surface), greaterThanOrEqualTo(4.5));
+    }
+    final inputs = find.descendant(of: scope, matching: find.byType(TextField));
+    expect(inputs, findsNWidgets(4));
+    for (var i = 0; i < 4; i++) {
+      final finder = inputs.at(i);
+      final input = tester.widget<TextField>(finder);
+      final wrapper = tester.widget<Container>(
+        find.ancestor(of: finder, matching: find.byType(Container)).first,
+      );
+      final fill = (wrapper.decoration! as BoxDecoration).color!;
+      expect(contrast(input.style!.color!, fill), greaterThanOrEqualTo(4.5));
+      final hint = input.decoration?.hintStyle?.color;
+      if (hint != null) expect(contrast(hint, fill), greaterThanOrEqualTo(4.5));
+    }
+    await _pop(tester);
+    expect(scope, findsNothing);
+    await _unmount(tester);
+  });
+
   testWidgets(
     'capture typed reply, list, legacy archives and local history',
     (tester) async {
