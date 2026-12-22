@@ -24,7 +24,12 @@ XiaozhiConfig _profile(String url, {String id = 'fixture-a'}) => XiaozhiConfig(
 class _Peer {
   _Peer._(this.http);
 
-  static Future<_Peer> open({Object? answer, int? reject}) async {
+  static Future<_Peer> open({
+    Object? answer,
+    int? reject,
+    int? closeBeforeHello,
+    bool replyToText = false,
+  }) async {
     final peer = _Peer._(
       await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
     );
@@ -44,7 +49,24 @@ class _Peer {
         (packet) {
           peer.frames.add(packet);
           if (!peer.firstFrame.isCompleted) peer.firstFrame.complete();
-          if (answer != null) socket.add(jsonEncode(answer));
+          if (closeBeforeHello != null) {
+            unawaited(socket.close(closeBeforeHello));
+          } else if (replyToText &&
+              packet is String &&
+              (jsonDecode(packet) as Map)['type'] == 'listen') {
+            for (final reply in [
+              {
+                'type': 'tts',
+                'state': 'sentence_start',
+                'text': 'Fixture reply',
+              },
+              {'type': 'tts', 'state': 'stop'},
+            ]) {
+              socket.add(jsonEncode(reply));
+            }
+          } else if (answer != null) {
+            socket.add(jsonEncode(answer));
+          }
         },
         onDone: () {
           if (!peer.firstClosed.isCompleted) peer.firstClosed.complete();
@@ -264,6 +286,69 @@ void main() {
       },
     );
   }
+
+  for (final code in [1008, 4401, 4403]) {
+    test(
+      'a WebSocket close $code before hello is not an HTTP rejection',
+      () async {
+        final peer = await _Peer.open(closeBeforeHello: code);
+        final check = XiaozhiConnectionCheck(
+          activity: XiaozhiNetworkActivity(),
+          timeout: _guard,
+        );
+        expect(
+          await check.run(_profile(peer.url)),
+          XiaozhiCheckOutcome.closedBeforeHello,
+        );
+        expect(peer.upgrades, 1);
+        expect(jsonDecode(peer.frames.single! as String)['type'], 'hello');
+      },
+    );
+  }
+
+  test(
+    'a successful check releases the gate for a same-profile chat text turn',
+    () async {
+      final peer = await _Peer.open(answer: _hello, replyToText: true);
+      final profile = _profile(peer.url);
+      final activity = XiaozhiNetworkActivity();
+      final check = XiaozhiConnectionCheck(activity: activity, timeout: _guard);
+      final app = XiaozhiService(
+        websocketUrl: profile.websocketUrl,
+        macAddress: profile.macAddress,
+        clientId: profile.clientId,
+        token: profile.token,
+        networkActivity: activity,
+        audio: _UnusedAudio(),
+        voiceDiagnosticsEnabled: false,
+        connectionTimeout: _guard,
+      );
+      addTearDown(app.dispose);
+
+      expect(await check.run(profile), XiaozhiCheckOutcome.verified);
+      await peer.firstClosed.future.timeout(_guard);
+      await app.connect().timeout(_guard);
+      expect(
+        await app.sendTextMessage('Fixture question').timeout(_guard),
+        'Fixture reply',
+      );
+
+      expect(peer.upgrades, 2);
+      expect(peer.devices, [profile.macAddress, profile.macAddress]);
+      expect(peer.clients, [profile.clientId, profile.clientId]);
+      final frames =
+          peer.frames
+              .map((value) => jsonDecode(value! as String) as Map)
+              .toList();
+      expect(frames.map((frame) => frame['type']), [
+        'hello',
+        'hello',
+        'listen',
+      ]);
+      expect(frames.last['source'], 'text');
+      expect(frames.last['text'], 'Fixture question');
+    },
+  );
 
   test('TLS and generic connectivity errors do not guess the cause', () async {
     for (final (error, expected) in [

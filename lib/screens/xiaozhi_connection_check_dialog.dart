@@ -165,6 +165,8 @@ class _XiaozhiConnectionCheckDialogState
       'Địa chỉ WebSocket không hợp lệ. Kiểm tra lại địa chỉ đã lưu; dùng WSS nếu hồ sơ có token.',
     XiaozhiCheckOutcome.rejected =>
       'Máy chủ từ chối mở kết nối. Kiểm tra địa chỉ và quyền kết nối với quản trị viên máy chủ.',
+    XiaozhiCheckOutcome.closedBeforeHello =>
+      'WebSocket đã mở, nhưng máy chủ đóng kết nối trước khi gửi gói chào Xiaozhi. Kiểm tra cấu hình và chính sách kết nối của máy chủ.',
     XiaozhiCheckOutcome.tlsError =>
       'Không thiết lập được kết nối bảo mật. Kiểm tra chứng chỉ máy chủ và ngày giờ trên thiết bị.',
     XiaozhiCheckOutcome.noHello =>

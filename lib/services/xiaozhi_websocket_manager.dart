@@ -20,6 +20,7 @@ enum XiaozhiConnectionFailure {
   cancelled,
   protocol,
   httpRejected,
+  closedBeforeHello,
   tls,
   helloMissing,
   checkInProgress,
@@ -43,6 +44,8 @@ class XiaozhiConnectionException implements Exception {
       'Phản hồi phiên Xiaozhi không tương thích.',
     XiaozhiConnectionFailure.httpRejected =>
       'Máy chủ từ chối mở kết nối WebSocket.',
+    XiaozhiConnectionFailure.closedBeforeHello =>
+      'Máy chủ đóng WebSocket trước khi gửi gói chào Xiaozhi.',
     XiaozhiConnectionFailure.tls =>
       'Không thể xác minh kết nối TLS của Xiaozhi.',
     XiaozhiConnectionFailure.helloMissing =>
@@ -349,7 +352,9 @@ class XiaozhiWebSocketManager {
     if (!isReady) {
       _rejectHello(
         unauthorized
-            ? XiaozhiConnectionFailure.unauthorized
+            ? (checkOnly
+                ? XiaozhiConnectionFailure.closedBeforeHello
+                : XiaozhiConnectionFailure.unauthorized)
             : checkOnly
             ? XiaozhiConnectionFailure.helloMissing
             : XiaozhiConnectionFailure.unavailable,

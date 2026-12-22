@@ -237,6 +237,7 @@ class XiaozhiService {
             VoiceMetric.connectionUnavailable,
           XiaozhiConnectionFailure.cancelled => VoiceMetric.connectionCancelled,
           XiaozhiConnectionFailure.protocol ||
+          XiaozhiConnectionFailure.closedBeforeHello ||
           XiaozhiConnectionFailure
               .helloMissing => VoiceMetric.connectionProtocol,
           XiaozhiConnectionFailure.httpRejected =>

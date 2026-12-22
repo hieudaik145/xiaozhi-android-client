@@ -142,6 +142,35 @@ void main() {
     },
   );
 
+  for (final (outcome, expected) in [
+    (XiaozhiCheckOutcome.rejected, 'Máy chủ từ chối mở kết nối.'),
+    (
+      XiaozhiCheckOutcome.closedBeforeHello,
+      'WebSocket đã mở, nhưng máy chủ đóng kết nối trước khi gửi gói chào Xiaozhi.',
+    ),
+  ]) {
+    testWidgets('shows the correct rejection phase for $outcome', (
+      tester,
+    ) async {
+      final check = _FakeCheck();
+      await _open(tester, check);
+      await _tapCheck(tester);
+      check.result.complete(outcome);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining(expected), findsOneWidget);
+      expect(
+        find.textContaining(
+          outcome == XiaozhiCheckOutcome.rejected
+              ? 'WebSocket đã mở, nhưng máy chủ đóng kết nối'
+              : 'Máy chủ từ chối mở kết nối.',
+        ),
+        findsNothing,
+      );
+      expect(find.textContaining('ghép lại'), findsNothing);
+    });
+  }
+
   testWidgets('cancel is signaled once and late success cannot replace it', (
     tester,
   ) async {

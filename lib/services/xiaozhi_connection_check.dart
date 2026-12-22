@@ -9,6 +9,7 @@ enum XiaozhiCheckOutcome {
   busy,
   invalidAddress,
   rejected,
+  closedBeforeHello,
   tlsError,
   noHello,
   invalidHello,
@@ -141,6 +142,8 @@ class XiaozhiConnectionCheck {
         XiaozhiCheckOutcome.invalidAddress,
       XiaozhiConnectionFailure.unauthorized ||
       XiaozhiConnectionFailure.httpRejected => XiaozhiCheckOutcome.rejected,
+      XiaozhiConnectionFailure.closedBeforeHello =>
+        XiaozhiCheckOutcome.closedBeforeHello,
       XiaozhiConnectionFailure.tls => XiaozhiCheckOutcome.tlsError,
       XiaozhiConnectionFailure.helloMissing => XiaozhiCheckOutcome.noHello,
       XiaozhiConnectionFailure.protocol => XiaozhiCheckOutcome.invalidHello,
