@@ -11,6 +11,7 @@ import 'package:ai_assistant/widgets/slidable_delete_tile.dart';
 import 'package:flutter/rendering.dart';
 import 'package:ai_assistant/utils/offline_history_search.dart';
 import 'package:ai_assistant/screens/offline_history_search_screen.dart';
+import '../widgets/signal_message_route.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, this.voiceHomeEntry = false});
@@ -188,7 +189,13 @@ class _HomeScreenState extends State<HomeScreen> {
               _searchFocusNode.unfocus();
               Navigator.of(context).push<void>(
                 MaterialPageRoute<void>(
-                  builder: (_) => const XiaozhiConfigSelectorScreen(),
+                  builder:
+                      (_) => SignalMessageRoute.wrap(
+                        widget.voiceHomeEntry,
+                        XiaozhiConfigSelectorScreen(
+                          voiceHomeEntry: widget.voiceHomeEntry,
+                        ),
+                      ),
                 ),
               );
             },
@@ -211,7 +218,14 @@ class _HomeScreenState extends State<HomeScreen> {
     _searchFocusNode.unfocus();
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => OfflineHistorySearchScreen(initialQuery: query),
+        builder:
+            (_) => SignalMessageRoute.wrap(
+              widget.voiceHomeEntry,
+              OfflineHistorySearchScreen(
+                initialQuery: query,
+                voiceHomeEntry: widget.voiceHomeEntry,
+              ),
+            ),
       ),
     );
   }
@@ -507,7 +521,14 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildConversationTile(Conversation conversation) {
     void open() => Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => ChatScreen(conversation: conversation),
+        builder:
+            (_) => SignalMessageRoute.wrap(
+              widget.voiceHomeEntry,
+              ChatScreen(
+                conversation: conversation,
+                voiceHomeEntry: widget.voiceHomeEntry,
+              ),
+            ),
       ),
     );
 

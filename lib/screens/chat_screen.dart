@@ -1,4 +1,5 @@
 import 'xiaozhi_config_selector_screen.dart';
+import '../widgets/signal_message_route.dart';
 import 'archived_conversation_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -22,19 +23,25 @@ class ChatScreen extends StatelessWidget {
     super.key,
     required this.conversation,
     this.xiaozhiServiceFactory,
+    this.voiceHomeEntry = false,
   });
 
   final Conversation conversation;
   final XiaozhiService Function(XiaozhiConfig)? xiaozhiServiceFactory;
+  final bool voiceHomeEntry;
 
   @override
   Widget build(BuildContext context) {
     if (conversation.isArchived) {
-      return ArchivedConversationScreen(conversation: conversation);
+      return ArchivedConversationScreen(
+        conversation: conversation,
+        voiceHomeEntry: voiceHomeEntry,
+      );
     }
     return _ActiveChatScreen(
       conversation: conversation,
       xiaozhiServiceFactory: xiaozhiServiceFactory,
+      voiceHomeEntry: voiceHomeEntry,
     );
   }
 }
@@ -43,17 +50,51 @@ class _ActiveChatScreen extends StatefulWidget {
   const _ActiveChatScreen({
     required this.conversation,
     this.xiaozhiServiceFactory,
+    required this.voiceHomeEntry,
   });
 
   final Conversation conversation;
   final XiaozhiService Function(XiaozhiConfig)? xiaozhiServiceFactory;
+  final bool voiceHomeEntry;
 
   @override
   State<_ActiveChatScreen> createState() => _ChatScreenState();
 }
 
+enum _SignalChatTone {
+  canvas(Color(0xff0a0e1a)),
+  surface(Color(0xff11182a)),
+  control(Color(0xff182842)),
+  line(Color(0xff3b4b67)),
+  ink(Color(0xfff4f7ff)),
+  secondary(Color(0xffaebedb)),
+  muted(Color(0xff8395b7)),
+  accent(Color(0xff90f6e7)),
+  accentInk(Color(0xff102727)),
+  error(Color(0xffffb0a1)),
+  cancelSurface(Color(0xff3a2334));
+
+  const _SignalChatTone(this.color);
+  final Color color;
+}
+
 class _ChatScreenState extends State<_ActiveChatScreen>
     with WidgetsBindingObserver {
+  Color _tone(_SignalChatTone tone, Color legacy) =>
+      widget.voiceHomeEntry ? tone.color : legacy;
+
+  SystemUiOverlayStyle get _bars => SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness:
+        widget.voiceHomeEntry ? Brightness.light : Brightness.dark,
+    statusBarBrightness:
+        widget.voiceHomeEntry ? Brightness.dark : Brightness.light,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarIconBrightness:
+        widget.voiceHomeEntry ? Brightness.light : Brightness.dark,
+    systemNavigationBarDividerColor: Colors.transparent,
+  );
+
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   bool _isLoading = false;
@@ -84,30 +125,12 @@ class _ChatScreenState extends State<_ActiveChatScreen>
     WidgetsBinding.instance.addObserver(this);
 
     // 设置状态栏为透明并使图标为黑色
-    SystemChrome.setSystemUIOverlayStyle(
-      const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-        systemNavigationBarColor: Colors.transparent,
-        systemNavigationBarIconBrightness: Brightness.dark,
-        systemNavigationBarDividerColor: Colors.transparent,
-      ),
-    );
+    SystemChrome.setSystemUIOverlayStyle(_bars);
 
     // 在帧绘制后再次设置系统UI样式，避免被覆盖
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      SystemChrome.setSystemUIOverlayStyle(
-        const SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
-          statusBarIconBrightness: Brightness.dark,
-          statusBarBrightness: Brightness.light,
-          systemNavigationBarColor: Colors.transparent,
-          systemNavigationBarIconBrightness: Brightness.dark,
-          systemNavigationBarDividerColor: Colors.transparent,
-        ),
-      );
+      SystemChrome.setSystemUIOverlayStyle(_bars);
 
       Provider.of<ConversationProvider>(
         context,
@@ -300,16 +323,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
   @override
   Widget build(BuildContext context) {
     // 确保状态栏设置正确
-    SystemChrome.setSystemUIOverlayStyle(
-      const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-        systemNavigationBarColor: Colors.transparent,
-        systemNavigationBarIconBrightness: Brightness.dark,
-        systemNavigationBarDividerColor: Colors.transparent,
-      ),
-    );
+    SystemChrome.setSystemUIOverlayStyle(_bars);
 
     final profiles = context.watch<ConfigProvider>();
     final id = widget.conversation.configId;
@@ -323,16 +337,19 @@ class _ChatScreenState extends State<_ActiveChatScreen>
     final titleHeight =
         (textScaler.scale(18) + textScaler.scale(12)) * 1.3 + 12;
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: _tone(_SignalChatTone.canvas, Colors.white),
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: _tone(_SignalChatTone.canvas, Colors.white),
         elevation: 1,
         toolbarHeight: math.max(70.0, titleHeight),
-        systemOverlayStyle: const SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
-          statusBarIconBrightness: Brightness.dark,
-          statusBarBrightness: Brightness.light,
-        ),
+        systemOverlayStyle:
+            widget.voiceHomeEntry
+                ? _bars
+                : const SystemUiOverlayStyle(
+                  statusBarColor: Colors.transparent,
+                  statusBarIconBrightness: Brightness.dark,
+                  statusBarBrightness: Brightness.light,
+                ),
         actions: [
           if (available)
             Padding(
@@ -344,12 +361,15 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                   icon: Container(
                     padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(
-                      color: Colors.grey.shade300,
+                      color: _tone(
+                        _SignalChatTone.control,
+                        Colors.grey.shade300,
+                      ),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.phone,
-                      color: Colors.black,
+                      color: _tone(_SignalChatTone.accent, Colors.black),
                       size: 16,
                     ),
                   ),
@@ -360,7 +380,11 @@ class _ChatScreenState extends State<_ActiveChatScreen>
             ),
         ],
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.black, size: 26),
+          icon: Icon(
+            Icons.arrow_back,
+            color: _tone(_SignalChatTone.ink, Colors.black),
+            size: 26,
+          ),
           onPressed: () {
             unawaited(_xiaozhiService?.stopPlayback());
             Navigator.of(context).pop();
@@ -382,8 +406,15 @@ class _ChatScreenState extends State<_ActiveChatScreen>
               ),
               child: CircleAvatar(
                 radius: 20,
-                backgroundColor: Colors.grey.shade700,
-                child: const Icon(Icons.mic, color: Colors.white, size: 22),
+                backgroundColor: _tone(
+                  _SignalChatTone.accent,
+                  Colors.grey.shade700,
+                ),
+                child: Icon(
+                  Icons.mic,
+                  color: _tone(_SignalChatTone.accentInk, Colors.white),
+                  size: 22,
+                ),
               ),
             ),
             const SizedBox(width: 12),
@@ -391,37 +422,90 @@ class _ChatScreenState extends State<_ActiveChatScreen>
               child: _buildToolbarLabel(
                 widget.conversation.title,
                 'Giọng nói',
-                Colors.grey,
-                Colors.grey.shade200,
+                _tone(_SignalChatTone.secondary, Colors.grey),
+                _tone(_SignalChatTone.control, Colors.grey.shade200),
               ),
             ),
           ],
         ),
       ),
-      body: Column(
-        children: [
-          _buildXiaozhiInfo(),
-          Expanded(child: _buildMessageList()),
-          if (available)
-            _buildInputArea()
-          else if (profiles.isLoaded)
-            MaterialBanner(
-              content: const Text(_missingProfile),
-              actions: [
-                TextButton(
-                  onPressed:
-                      () => Navigator.push<void>(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const XiaozhiConfigSelectorScreen(),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final mustChooseProfile = profiles.isLoaded && !available;
+          return Column(
+            children: [
+              if (mustChooseProfile)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: constraints.maxHeight / 3,
+                  ),
+                  child: SingleChildScrollView(child: _buildXiaozhiInfo()),
+                )
+              else
+                _buildXiaozhiInfo(),
+              Expanded(child: _buildMessageList()),
+              if (available)
+                _buildInputArea()
+              else if (mustChooseProfile)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: constraints.maxHeight / 2,
+                  ),
+                  child: SingleChildScrollView(
+                    child: SafeArea(
+                      top: false,
+                      child: _buildMissingProfileBanner(),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildMissingProfileBanner() {
+    return MaterialBanner(
+      // Keep the long Vietnamese recovery action below the message so both
+      // can wrap at narrow widths instead of competing for a single row.
+      forceActionsBelow: true,
+      backgroundColor:
+          widget.voiceHomeEntry ? _SignalChatTone.surface.color : null,
+      content: Text(
+        _missingProfile,
+        style:
+            widget.voiceHomeEntry
+                ? TextStyle(color: _SignalChatTone.ink.color)
+                : null,
+      ),
+      actions: [
+        TextButton(
+          onPressed:
+              () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder:
+                      (_) => SignalMessageRoute.wrap(
+                        widget.voiceHomeEntry,
+                        XiaozhiConfigSelectorScreen(
+                          voiceHomeEntry: widget.voiceHomeEntry,
                         ),
                       ),
-                  child: const Text('Tạo trò chuyện Xiaozhi'),
                 ),
-              ],
-            ),
-        ],
-      ),
+              ),
+          style:
+              widget.voiceHomeEntry
+                  ? TextButton.styleFrom(
+                    foregroundColor: _SignalChatTone.accent.color,
+                  )
+                  : null,
+          child: const Text(
+            'Tạo trò chuyện Xiaozhi',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ],
     );
   }
 
@@ -441,8 +525,8 @@ class _ChatScreenState extends State<_ActiveChatScreen>
           semanticsLabel: title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: Colors.black,
+          style: TextStyle(
+            color: _tone(_SignalChatTone.ink, Colors.black),
             fontWeight: FontWeight.bold,
             fontSize: 18,
           ),
@@ -480,13 +564,17 @@ class _ChatScreenState extends State<_ActiveChatScreen>
     );
 
     final bool isConnected = _xiaozhiService?.isConnected ?? false;
+    final statusColor =
+        isConnected
+            ? _tone(_SignalChatTone.accent, Colors.green)
+            : _tone(_SignalChatTone.error, Colors.red);
 
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _tone(_SignalChatTone.surface, Colors.white),
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
@@ -510,11 +598,10 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                 height: 10,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: isConnected ? Colors.green : Colors.red,
+                  color: statusColor,
                   boxShadow: [
                     BoxShadow(
-                      color: (isConnected ? Colors.green : Colors.red)
-                          .withOpacity(0.4),
+                      color: statusColor.withOpacity(0.4),
                       blurRadius: 4,
                       spreadRadius: 1,
                     ),
@@ -533,7 +620,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 13,
-                    color: isConnected ? Colors.green : Colors.red,
+                    color: statusColor,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -544,15 +631,20 @@ class _ChatScreenState extends State<_ActiveChatScreen>
             _profileError ?? xiaozhiConfig.name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.black54, fontSize: 12),
+            style: TextStyle(
+              color: _tone(_SignalChatTone.secondary, Colors.black54),
+              fontSize: 12,
+            ),
           ),
           if (xiaozhiConfig.macAddress.isNotEmpty)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: _tone(_SignalChatTone.control, Colors.white),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.grey.shade200),
+                border: Border.all(
+                  color: _tone(_SignalChatTone.line, Colors.grey.shade200),
+                ),
                 boxShadow: [
                   BoxShadow(
                     color: Colors.black.withOpacity(0.04),
@@ -561,7 +653,10 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                     offset: const Offset(0, 1),
                   ),
                   BoxShadow(
-                    color: Colors.white.withOpacity(0.9),
+                    color:
+                        widget.voiceHomeEntry
+                            ? Colors.transparent
+                            : Colors.white.withOpacity(0.9),
                     blurRadius: 3,
                     spreadRadius: 0,
                     offset: const Offset(0, -1),
@@ -571,7 +666,14 @@ class _ChatScreenState extends State<_ActiveChatScreen>
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.devices, size: 12, color: Colors.grey.shade500),
+                  Icon(
+                    Icons.devices,
+                    size: 12,
+                    color: _tone(
+                      _SignalChatTone.secondary,
+                      Colors.grey.shade500,
+                    ),
+                  ),
                   const SizedBox(width: 4),
                   Flexible(
                     child: Text(
@@ -579,7 +681,10 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: Colors.grey.shade700,
+                        color: _tone(
+                          _SignalChatTone.secondary,
+                          Colors.grey.shade700,
+                        ),
                         fontSize: 11,
                         fontWeight: FontWeight.w500,
                       ),
@@ -602,7 +707,10 @@ class _ChatScreenState extends State<_ActiveChatScreen>
           return Center(
             child: Text(
               'Bắt đầu trò chuyện mới',
-              style: TextStyle(color: Colors.grey.shade400, fontSize: 16),
+              style: TextStyle(
+                color: _tone(_SignalChatTone.secondary, Colors.grey.shade400),
+                fontSize: 16,
+              ),
             ),
           );
         }
@@ -628,6 +736,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                 ),
                 isThinking: true,
                 conversationType: widget.conversation.type,
+                voiceHomeEntry: widget.voiceHomeEntry,
               );
             }
 
@@ -639,6 +748,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                 key: ValueKey(message.id),
                 message: message,
                 conversationType: widget.conversation.type,
+                voiceHomeEntry: widget.voiceHomeEntry,
               ),
             );
           },
@@ -663,7 +773,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _tone(_SignalChatTone.surface, Colors.white),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(0.08),
@@ -687,7 +797,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
               maxWidth: MediaQuery.of(context).size.width * 0.85,
             ),
             decoration: BoxDecoration(
-              color: const Color(0xFFF5F7F9),
+              color: _tone(_SignalChatTone.control, const Color(0xFFF5F7F9)),
               borderRadius: BorderRadius.circular(24),
               boxShadow: [
                 BoxShadow(
@@ -697,7 +807,10 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                   offset: const Offset(0, 3),
                 ),
                 BoxShadow(
-                  color: Colors.white.withOpacity(0.8),
+                  color:
+                      widget.voiceHomeEntry
+                          ? Colors.transparent
+                          : Colors.white.withOpacity(0.8),
                   blurRadius: 5,
                   spreadRadius: 0,
                   offset: const Offset(0, -2),
@@ -709,20 +822,30 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                 Expanded(
                   child: TextField(
                     controller: _textController,
-                    decoration: const InputDecoration(
+                    cursorColor:
+                        widget.voiceHomeEntry
+                            ? _SignalChatTone.accent.color
+                            : null,
+                    decoration: InputDecoration(
                       hintText: 'Nhập tin nhắn...',
                       hintStyle: TextStyle(
-                        color: Color(0xFF9CA3AF),
+                        color: _tone(
+                          _SignalChatTone.secondary,
+                          const Color(0xFF9CA3AF),
+                        ),
                         fontSize: 16,
                       ),
                       border: InputBorder.none,
-                      contentPadding: EdgeInsets.symmetric(
+                      contentPadding: const EdgeInsets.symmetric(
                         horizontal: 20,
                         vertical: 14,
                       ),
                     ),
-                    style: const TextStyle(
-                      color: Color(0xFF1F2937),
+                    style: TextStyle(
+                      color: _tone(
+                        _SignalChatTone.ink,
+                        const Color(0xFF1F2937),
+                      ),
                       fontSize: 16,
                     ),
                     maxLines: 1,
@@ -734,9 +857,12 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                 _buildSendButton(hasText),
                 if (!hasText)
                   IconButton(
-                    icon: const Icon(
+                    icon: Icon(
                       Icons.mic,
-                      color: Color.fromARGB(255, 108, 108, 112),
+                      color: _tone(
+                        _SignalChatTone.secondary,
+                        const Color.fromARGB(255, 108, 108, 112),
+                      ),
                       size: 24,
                     ),
                     onPressed: () {
@@ -761,7 +887,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _tone(_SignalChatTone.surface, Colors.white),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(0.08),
@@ -840,9 +966,18 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                   color:
                       _isRecording
                           ? _isCancelling
-                              ? Colors.red.shade50
-                              : Colors.blue.shade50
-                          : const Color(0xFFF5F7F9),
+                              ? _tone(
+                                _SignalChatTone.cancelSurface,
+                                Colors.red.shade50,
+                              )
+                              : _tone(
+                                _SignalChatTone.control,
+                                Colors.blue.shade50,
+                              )
+                          : _tone(
+                            _SignalChatTone.control,
+                            const Color(0xFFF5F7F9),
+                          ),
                   borderRadius: BorderRadius.circular(24),
                   boxShadow: [
                     BoxShadow(
@@ -872,9 +1007,15 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                           color:
                               _isRecording
                                   ? _isCancelling
-                                      ? Colors.red
-                                      : Colors.blue.shade700
-                                  : const Color.fromARGB(255, 9, 9, 9),
+                                      ? _tone(_SignalChatTone.error, Colors.red)
+                                      : _tone(
+                                        _SignalChatTone.accent,
+                                        Colors.blue.shade700,
+                                      )
+                                  : _tone(
+                                    _SignalChatTone.ink,
+                                    const Color.fromARGB(255, 9, 9, 9),
+                                  ),
                           fontSize: 16,
                           fontWeight:
                               _isRecording
@@ -892,7 +1033,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
           // 键盘按钮 (切换回文本模式)
           Container(
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: _tone(_SignalChatTone.control, Colors.white),
               shape: BoxShape.circle,
               boxShadow: [
                 BoxShadow(
@@ -902,7 +1043,10 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                   offset: const Offset(0, 2),
                 ),
                 BoxShadow(
-                  color: Colors.white.withOpacity(0.8),
+                  color:
+                      widget.voiceHomeEntry
+                          ? Colors.transparent
+                          : Colors.white.withOpacity(0.8),
                   blurRadius: 4,
                   spreadRadius: 0,
                   offset: const Offset(0, -1),
@@ -931,7 +1075,10 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                   padding: const EdgeInsets.all(12.0),
                   child: Icon(
                     Icons.keyboard,
-                    color: Colors.grey.shade700,
+                    color: _tone(
+                      _SignalChatTone.secondary,
+                      Colors.grey.shade700,
+                    ),
                     size: 22,
                   ),
                 ),
@@ -948,7 +1095,10 @@ class _ChatScreenState extends State<_ActiveChatScreen>
       key: const ValueKey('send_button'),
       icon: Icon(
         Icons.send_rounded,
-        color: hasText ? Colors.black : const Color(0xFFC4C9D2),
+        color:
+            hasText
+                ? _tone(_SignalChatTone.accent, Colors.black)
+                : _tone(_SignalChatTone.muted, const Color(0xFFC4C9D2)),
         size: 24,
       ),
       onPressed: hasText ? _sendMessage : null,
@@ -1064,7 +1214,10 @@ class _ChatScreenState extends State<_ActiveChatScreen>
         ),
       ),
       behavior: SnackBarBehavior.floating,
-      backgroundColor: Colors.black.withOpacity(0.7),
+      backgroundColor: _tone(
+        _SignalChatTone.surface,
+        Colors.black.withOpacity(0.7),
+      ),
       duration: const Duration(seconds: 2),
       margin: EdgeInsets.only(
         bottom: MediaQuery.of(context).size.height - 120,
@@ -1190,7 +1343,10 @@ class _ChatScreenState extends State<_ActiveChatScreen>
             width: 3,
             height: 20 * _waveHeights[index],
             decoration: BoxDecoration(
-              color: Colors.blue.withOpacity(0.6),
+              color: _tone(
+                _SignalChatTone.accent,
+                Colors.blue,
+              ).withOpacity(0.6),
               borderRadius: BorderRadius.circular(1.5),
             ),
             curve: Curves.easeInOut,

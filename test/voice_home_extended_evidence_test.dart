@@ -17,6 +17,7 @@ import 'package:ai_assistant/screens/voice_home_screen.dart';
 import 'package:ai_assistant/services/voice_home_controller.dart';
 import 'package:ai_assistant/services/xiaozhi_service.dart';
 import 'package:ai_assistant/widgets/voice_home_view.dart';
+import 'package:ai_assistant/widgets/signal_message_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -163,6 +164,7 @@ Future<_Fixture> _mount(
   bool profile = true,
   bool sampleChats = false,
   bool readableFonts = false,
+  bool darkTheme = true,
   Size size = const Size(390, 844),
   double scale = 1,
   bool Function()? micPermission,
@@ -200,7 +202,7 @@ Future<_Fixture> _mount(
     persistAutoListen: (_) async {},
   );
   final boundary = GlobalKey();
-  final base = ThemeData.dark().copyWith(
+  final base = (darkTheme ? ThemeData.dark() : ThemeData.light()).copyWith(
     splashFactory: InkRipple.splashFactory,
   );
   final renderTheme =
@@ -346,6 +348,106 @@ Future<void> _unmount(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'Signal inbox keeps Chat, archive and history dark under light settings',
+    (tester) async {
+      await _mount(
+        tester,
+        profile: false,
+        sampleChats: true,
+        darkTheme: false,
+        size: const Size(320, 720),
+        scale: 1.25,
+        entry: (_) => const HomeScreen(voiceHomeEntry: true),
+      );
+
+      void expectSignal() {
+        final finder = find.byType(Scaffold);
+        final scaffold = tester.widget<Scaffold>(finder);
+        final theme = Theme.of(tester.element(finder));
+        expect(
+          scaffold.backgroundColor ?? theme.scaffoldBackgroundColor,
+          SignalMessageRoute.surface,
+        );
+        expect(theme.brightness, Brightness.dark);
+        final colors = theme.colorScheme;
+        final contrast =
+            (colors.onSurface.computeLuminance() + .05) /
+            (colors.surface.computeLuminance() + .05);
+        expect(contrast, greaterThanOrEqualTo(4.5));
+      }
+
+      void expectReadableBubble(String message) {
+        final finder = find.text(message);
+        final fg = tester.widget<Text>(finder).style!.color!;
+        final parent = tester.widget<Container>(
+          find.ancestor(of: finder, matching: find.byType(Container)).first,
+        );
+        final bg = (parent.decoration! as BoxDecoration).color!;
+        expect(bg.computeLuminance(), lessThan(.15));
+        final contrast =
+            (fg.computeLuminance() + .05) / (bg.computeLuminance() + .05);
+        expect(contrast, greaterThanOrEqualTo(4.5));
+      }
+
+      await _tap(tester, find.byKey(const Key('demo-assistant')));
+      expect(
+        tester.widget<ChatScreen>(find.byType(ChatScreen)).voiceHomeEntry,
+        isTrue,
+      );
+      expectSignal();
+      expectReadableBubble('Mình đã tóm tắt ba việc ưu tiên hôm nay.');
+      expect(find.text('Tạo trò chuyện Xiaozhi'), findsOneWidget);
+      await _pop(tester);
+      final archive = find.text(_archiveTitle);
+      await tester.scrollUntilVisible(
+        archive,
+        160,
+        scrollable: find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await _tap(tester, archive);
+      expect(find.byType(ArchivedConversationScreen), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expectSignal();
+      expectReadableBubble(_archiveText);
+      await _pop(tester);
+      await _tap(tester, find.byKey(const ValueKey('home-history-search')));
+      expectSignal();
+      final search = find.byKey(const ValueKey('history-search-input'));
+      await tester.enterText(search, 'di bo');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump(const Duration(milliseconds: 300));
+      await _tap(tester, find.byKey(const ValueKey('history-search-hit-0')));
+      expect(find.text('Ngữ cảnh tin nhắn'), findsOneWidget);
+      expectSignal();
+      await _unmount(tester);
+    },
+  );
+
+  testWidgets('legacy text entry leaves its existing light appearance', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      profile: false,
+      sampleChats: true,
+      darkTheme: false,
+      entry: (_) => const HomeScreen(),
+    );
+    await _tap(tester, find.byKey(const Key('demo-assistant')));
+    expect(
+      tester.widget<ChatScreen>(find.byType(ChatScreen)).voiceHomeEntry,
+      isFalse,
+    );
+    final screen = find.byType(Scaffold);
+    expect(tester.widget<Scaffold>(screen).backgroundColor, Colors.white);
+    expect(Theme.of(tester.element(screen)).brightness, Brightness.light);
+    await _unmount(tester);
+  });
+
   testWidgets('manual WebSocket Add is readable in dark Settings', (
     tester,
   ) async {
@@ -570,11 +672,14 @@ void main() {
         sampleChats: true,
         readableFonts: true,
         entry:
-            (conversations) => ChatScreen(
-              conversation: conversations.conversations.firstWhere(
-                (c) => c.id == 'demo-assistant',
+            (conversations) => SignalMessageRoute(
+              child: ChatScreen(
+                conversation: conversations.conversations.firstWhere(
+                  (c) => c.id == 'demo-assistant',
+                ),
+                xiaozhiServiceFactory: (_) => chat,
+                voiceHomeEntry: true,
               ),
-              xiaozhiServiceFactory: (_) => chat,
             ),
       );
       expect(find.byType(ChatScreen), findsOneWidget);
