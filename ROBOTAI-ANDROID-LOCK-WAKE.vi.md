@@ -26,12 +26,34 @@ cd <repo>
 python3 android/prepare_lock_wake_kws.py --download
 flutter pub get --enforce-lockfile
 flutter test --exclude-tags live
-flutter build apk --debug --no-pub --build-name=2.0.10 --build-number=23
+flutter build apk --debug --no-pub --build-name=2.0.10 --build-number=24
 ```
 
 Windows có thể dùng `py -3` thay `python3`. Dùng `--cache <thư mục đã chứa các input pin>` (không thêm `--download`) để chuẩn bị hoàn toàn offline. Script kiểm SHA-256 của từng APK/AAR upstream, lấy chỉ Kotlin classes/metadata đúng phiên bản và hai thư viện từ **APK KWS-only** mỗi ABI. Loại toàn bộ native binaries của AAR nhiều tính năng (có eSpeak/TTS), mọi DEX, assets hoặc resource của APK KWS. Kết quả AAR build-local có SHA-256 `733a861f807b9ba02e1debfbd37e986fb2baa77c2d11b3d2daac635852e406e5`; không commit AAR hoặc đưa APK lên release. Gradle từ chối digest khác và chỉ bật build debug cho thử nghiệm này.
 
 Nguồn và notices: [Sherpa v2.0.2 script KWS tắt TTS](https://github.com/k2-fsa/sherpa-onnx/blob/5d2bd37de78b223a2e8e00e25483d12c5b164299/scripts/apk/build-apk-kws.sh), [APK KWS v2.0.2 đã pin](https://huggingface.co/csukuangfj2/sherpa-onnx-apk/tree/41c194da6a291accc924ecda0118395c0565fab9/kws/2.0.2), [xác nhận giấy phép model của maintainer](https://github.com/k2-fsa/sherpa-onnx/issues/3802). Nguồn, model archive digest và notices xem `android/app/src/main/assets/robot-keyword-en/`. JNI và ONNX Runtime KWS có đủ arm64-v8a, armeabi-v7a, x86, x86_64. Căn lề ELF 16 KB của các thư viện KWS không biến Opus cũ thành tương thích 16 KB; không xem toàn APK là đã hỗ trợ thiết bị 16 KB.
+
+## Chẩn đoán wake trên bản debug b24
+
+Chỉ chạy khi được phép trên máy thử, với một thiết bị ADB. Mở app, lấy PID hiện tại và bắt đầu lọc **trước** khi bật chế độ; chạy một lượt rồi dừng bằng Ctrl+C. Không xóa logcat hoặc dữ liệu app. Nếu tiến trình khởi động lại, lấy PID mới. Không gửi bản logcat thô; chỉ chia sẻ các dòng đã lọc.
+
+```powershell
+$appPid = (adb shell pidof -s com.lhht.ai_assistant.robotai.debug).Trim()
+# Nếu PID rỗng, mở app rồi lấy PID lại.
+adb logcat --pid=$appPid -v raw -T 1 RobotAIWake:D flutter:I '*:S' |
+  Select-String '^wake_diag scope=(foreground_entry|foreground|lock_entry|lock|lock_native|lock_turn) event=[a-z_]+ elapsed_ms=\d+( reason=[a-z_]+)?( frames=\d+)?( bytes=\d+)?( pcm_chunks=\d+)?( pcm_bytes=\d+)?$' |
+  ForEach-Object { $_.Line }
+```
+
+| Cần tìm | Dấu mốc gợi ý |
+|---|---|
+| Chờ nghe có thật sự bật? | `foreground_entry`: `arm_blocked` với `permission_denied`, hoặc `foreground`: `recorder_ready`. Với màn khóa, `lock_entry` cho biết lý do bị chặn trước khi có dịch vụ; chỉ `lock_native recorder_ready` xác nhận native đã mở AudioRecord. |
+| Đã qua từ khóa và âm báo chưa? | `lock_native keyword_accepted → cue_requested → command_open`; `command_expired` khi cửa sổ hết hạn. `command_pcm_total` là tổng chunk chiếm qua cầu native, không phải byte gửi mạng. `lock post_cue_summary` là PCM đã vào cầu Dart; `lock_turn vad_accepted` xác nhận qua VAD sau âm báo. |
+| Kẹt ở đâu trên đường tới server? | `dial_start → socket_opened → hello_accepted → listen_start_queued`; nếu lỗi, đọc `connection_failed reason=…` hoặc `failed reason=cold_timeout`. `queued` và `uplink_summary` nói về việc socket **trên máy** nhận dữ liệu, không chứng minh server nhận. Có thể có TTS trước khi app chủ động xếp `listen_stop_queued`. |
+| TTS tới chưa và có qua player không? | `tts_start`/`tts_sentence`/`tts_stop` thuộc giao thức. `audio_queued`/`player_feed_summary` chỉ có sau khi plugin nhận PCM đã giải mã; `reply_drained` là hàng đợi được báo đã chạy hết cho lượt hiện tại. Không dấu nào trong số này chứng minh loa phát ra tiếng hoặc câu nghe rõ. |
+| Ai dừng và mic đã thả chưa? | So `stop_requested reason=…` với `recorder_release` và `stop_finished` (`lock_native`). `notification_stop` dành cho nút thông báo; quyền, audio focus, route, thời hạn và watchdog có lý do riêng. `lock stop_confirmed` yêu cầu ACK native và các tác vụ wire đã dừng. `lock_turn recorder_ready/released` chỉ là adapter PCM, không phải một mic thứ hai. |
+
+`elapsed_ms` đếm đơn điệu từ lúc bắt đầu của **từng scope**, không phải giờ đồng hồ; không lấy hiệu giữa hai scope để suy ra độ trễ. Dùng thứ tự các dòng và hiệu trong cùng scope. Các trường số là tổng giới hạn theo lượt/dịch vụ, không có bản ghi theo frame, âm thanh, transcript, URL, token, định danh, hoặc nội dung lỗi. Kotlin dùng `BuildConfig.DEBUG`; Dart dùng `kDebugMode`. Dấu `cue_requested` là đã yêu cầu phát bíp, không phải đo được tiếng bíp.
 
 ## Kết quả có và còn thiếu
 

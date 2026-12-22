@@ -26,6 +26,9 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import io.flutter.plugin.common.MethodChannel
+import com.lhht.ai_assistant.lockwake.RobotLockWakeDiagnostics as WakeDiag
+import com.lhht.ai_assistant.lockwake.RobotLockWakeDiagnostics.Event
+import com.lhht.ai_assistant.lockwake.RobotLockWakeDiagnostics.Reason
 
 /** Process-local bridge. The foreground Activity must explicitly start it. */
 internal object RobotLockWakeBridge {
@@ -36,8 +39,18 @@ internal object RobotLockWakeBridge {
     var owner: RobotLockWakeService? = null
 
     fun start(context: Context): Boolean {
-        if (unsafeCapture || !activityVisible || channel == null || requested || owner != null ||
-            !RobotLockWakeService.canArm(context)) return false
+        val denial = when {
+            unsafeCapture -> Reason.CAPTURE_UNCERTAIN
+            !activityVisible -> Reason.INVALID_CONTEXT
+            channel == null -> Reason.BRIDGE_UNAVAILABLE
+            requested || owner != null -> Reason.ALREADY_ACTIVE
+            else -> RobotLockWakeService.armDenial(context)
+        }
+        if (denial != null) {
+            WakeDiag.reject(denial)
+            return false
+        }
+        WakeDiag.begin()
         requested = true
         emit("state", "starting")
         return try {
@@ -48,6 +61,8 @@ internal object RobotLockWakeBridge {
             true
         } catch (_: RuntimeException) {
             requested = false
+            WakeDiag.emit(Event.STOP_REQUESTED, Reason.START_FAILED)
+            WakeDiag.finish(Reason.NO_ACTIVE_RECORDER)
             emit("state", "error")
             false
         }
@@ -56,9 +71,11 @@ internal object RobotLockWakeBridge {
     fun stop(context: Context, result: MethodChannel.Result? = null) {
         requested = false
         val service = owner
-        if (service != null) service.requestStop(false, result)
+        if (service != null) service.requestStop(false, Reason.USER_OR_APP_STOP, result)
         else {
+            WakeDiag.emit(Event.STOP_REQUESTED, Reason.USER_OR_APP_STOP)
             context.stopService(Intent(context, RobotLockWakeService::class.java))
+            WakeDiag.finish(if (unsafeCapture) Reason.CAPTURE_UNCERTAIN else Reason.NO_ACTIVE_RECORDER)
             emit("state", if (unsafeCapture) "error" else "off")
             result?.success(!unsafeCapture)
         }
@@ -83,17 +100,22 @@ class RobotLockWakeService : Service() {
         private const val CUE_MS = 340L
         private const val MAX_PENDING = 8
 
-        internal fun canArm(context: Context): Boolean {
+        internal fun armDenial(context: Context): Reason? {
             if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
-                PackageManager.PERMISSION_GRANTED) return false
+                PackageManager.PERMISSION_GRANTED) return Reason.MIC_PERMISSION
             if (Build.VERSION.SDK_INT >= 33 &&
                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED) return false
+                PackageManager.PERMISSION_GRANTED) return Reason.NOTIFICATION_PERMISSION
             val nm = context.getSystemService(NotificationManager::class.java)
-            if (!nm.areNotificationsEnabled()) return false
-            return Build.VERSION.SDK_INT < 26 ||
-                nm.getNotificationChannel(CH)?.importance != NotificationManager.IMPORTANCE_NONE
+            if (!nm.areNotificationsEnabled()) return Reason.NOTIFICATION_UNAVAILABLE
+            if (Build.VERSION.SDK_INT >= 26 &&
+                nm.getNotificationChannel(CH)?.importance == NotificationManager.IMPORTANCE_NONE) {
+                return Reason.NOTIFICATION_UNAVAILABLE
+            }
+            return null
         }
+
+        internal fun canArm(context: Context): Boolean = armDenial(context) == null
     }
 
     private enum class Mode(val label: String) {
@@ -122,10 +144,11 @@ class RobotLockWakeService : Service() {
     private var finished = false
     private var workerStopped = false
     private var releaseVerified = true
+    private var recorderOpenedForDiagnostics = false
     private var platformStopFinished = true
     private var serviceDestroyed = false
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        if (change < 0 && mode == Mode.CUE) requestStop(true)
+        if (change < 0 && mode == Mode.CUE) requestStop(true, Reason.FOCUS_LOST)
     }
     internal val state: String get() = mode.label
 
@@ -133,22 +156,37 @@ class RobotLockWakeService : Service() {
         override fun run() {
             if (mode == Mode.STOPPING) return
             val now = SystemClock.elapsedRealtime()
-            if (!canArm(this@RobotLockWakeService) || RobotLockWakeBridge.channel == null ||
-                audio.isMicrophoneMute || now >= armedUntil) {
-                requestStop(true)
+            val stopReason = armDenial(this@RobotLockWakeService) ?: when {
+                RobotLockWakeBridge.channel == null -> Reason.BRIDGE_UNAVAILABLE
+                audio.isMicrophoneMute -> Reason.MIC_MUTED
+                now >= armedUntil -> Reason.ARM_TIMEOUT
+                else -> null
+            }
+            if (stopReason != null) {
+                requestStop(true, stopReason)
                 return
             }
             if (now >= nextDeadline) {
                 if (mode == Mode.COMMAND) {
+                    WakeDiag.emit(Event.COMMAND_EXPIRED)
                     transition(Mode.HELD)
                     nextDeadline = now + TURN_MS
                     RobotLockWakeBridge.emit("commandExpired")
                 } else {
-                    requestStop(true)
+                    requestStop(true, when (mode) {
+                        Mode.STARTING -> Reason.START_TIMEOUT
+                        Mode.CUE -> Reason.CUE_TIMEOUT
+                        Mode.HELD -> Reason.TURN_TIMEOUT
+                        else -> Reason.WATCHDOG_TIMEOUT
+                    })
                     return
                 }
             }
-            captureEligible = allowedContext()
+            val eligible = allowedContext()
+            if (eligible != captureEligible) {
+                WakeDiag.emit(if (eligible) Event.CONTEXT_ALLOWED else Event.CONTEXT_SUSPENDED)
+            }
+            captureEligible = eligible
             if (captureEligible) {
                 outsideContextSince = 0L
             } else {
@@ -158,7 +196,7 @@ class RobotLockWakeService : Service() {
                 if (outsideContextSince == 0L) outsideContextSince = now
                 if ((mode != Mode.ARMED && mode != Mode.STARTING) ||
                     now - outsideContextSince >= 1500L) {
-                    requestStop(false)
+                    requestStop(false, Reason.INVALID_CONTEXT)
                     return
                 }
             }
@@ -169,23 +207,35 @@ class RobotLockWakeService : Service() {
     private fun allowedContext(): Boolean =
         RobotLockWakeBridge.activityVisible || !power.isInteractive || keyguard.isKeyguardLocked
 
+    private fun contextDenial(): Reason? =
+        if (!allowedContext()) Reason.INVALID_CONTEXT else armDenial(this)
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
-            requestStop(false)
+            requestStop(false, Reason.NOTIFICATION_STOP)
             return START_NOT_STICKY
         }
         if (worker != null) return START_NOT_STICKY
-        if (intent?.action != START || !RobotLockWakeBridge.requested ||
-            !RobotLockWakeBridge.activityVisible || RobotLockWakeBridge.owner != null ||
-            !canArm(this)) {
+        val denial = when {
+            intent?.action != START || !RobotLockWakeBridge.requested -> Reason.INVALID_START
+            !RobotLockWakeBridge.activityVisible -> Reason.INVALID_CONTEXT
+            RobotLockWakeBridge.owner != null -> Reason.ALREADY_ACTIVE
+            else -> armDenial(this)
+        }
+        if (denial != null) {
+            if (RobotLockWakeBridge.owner == null) {
+                WakeDiag.emit(Event.STOP_REQUESTED, denial)
+                WakeDiag.finish(Reason.NO_ACTIVE_RECORDER)
+            }
             RobotLockWakeBridge.requested = false
             RobotLockWakeBridge.emit("state", "error")
             stopSelf()
             return START_NOT_STICKY
         }
         RobotLockWakeBridge.owner = this
+        WakeDiag.emit(Event.SERVICE_START)
         try {
             foreground(false)
             wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RobotAI:HeyRobot").apply {
@@ -198,7 +248,7 @@ class RobotLockWakeService : Service() {
             worker = Thread({ capture() }, "RobotAI-HeyRobot").also { it.start() }
             main.post(watchdog)
         } catch (_: RuntimeException) {
-            requestStop(true)
+            requestStop(true, Reason.FOREGROUND_FAILED)
         }
         return START_NOT_STICKY
     }
@@ -236,6 +286,7 @@ class RobotLockWakeService : Service() {
     }
 
     private fun transition(next: Mode) {
+        if (mode == Mode.COMMAND && next != Mode.COMMAND) WakeDiag.commandEnded()
         generation++
         mode = next
         RobotLockWakeBridge.emit("state", next.label)
@@ -248,9 +299,15 @@ class RobotLockWakeService : Service() {
         var route: AudioRouting.OnRoutingChangedListener? = null
         var recordCallback: AudioManager.AudioRecordingCallback? = null
         val samples = ShortArray(FRAME)
+        var failureReason = Reason.MODEL_FAILED
         try {
             detector = RobotKeywordDetector(this)
-            if (mode == Mode.STOPPING || !canArm(this)) return
+            failureReason = Reason.RECORDER_FAILED
+            if (mode == Mode.STOPPING) return
+            armDenial(this)?.let {
+                failureReason = it
+                return
+            }
             val minimum = AudioRecord.getMinBufferSize(RATE,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             check(minimum > 0)
@@ -262,14 +319,18 @@ class RobotLockWakeService : Service() {
             val localRecord = record
             recorder = localRecord
             check(localRecord.state == AudioRecord.STATE_INITIALIZED)
-            if (mode == Mode.STOPPING || !canArm(this)) return
+            if (mode == Mode.STOPPING) return
+            armDenial(this)?.let {
+                failureReason = it
+                return
+            }
             localRecord.startRecording()
             check(localRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             var routeId = localRecord.routedDevice?.id
             route = AudioRouting.OnRoutingChangedListener {
                 val id = localRecord.routedDevice?.id
                 if (routeId != null && routeId != id && mode != Mode.STOPPING) {
-                    requestStop(false)
+                    requestStop(false, Reason.ROUTE_CHANGED)
                 }
                 routeId = id
             }
@@ -278,7 +339,7 @@ class RobotLockWakeService : Service() {
                 recordCallback = object : AudioManager.AudioRecordingCallback() {
                     override fun onRecordingConfigChanged(configs: MutableList<android.media.AudioRecordingConfiguration>) {
                         if (configs.any { it.isClientSilenced } && mode != Mode.STOPPING) {
-                            requestStop(true)
+                            requestStop(true, Reason.MIC_SILENCED)
                         }
                     }
                 }
@@ -286,6 +347,7 @@ class RobotLockWakeService : Service() {
             }
             main.post {
                 if (mode == Mode.STARTING) {
+                    WakeDiag.emit(Event.RECORDER_READY)
                     transition(Mode.ARMED)
                     nextDeadline = Long.MAX_VALUE
                 }
@@ -297,6 +359,7 @@ class RobotLockWakeService : Service() {
                 val at = generation
                 val phase = mode
                 val eligible = captureEligible
+                failureReason = Reason.RECORDER_FAILED
                 val count = localRecord.read(samples, 0, FRAME, AudioRecord.READ_BLOCKING)
                 if (mode == Mode.STOPPING) break
                 check(count > 0)
@@ -306,6 +369,7 @@ class RobotLockWakeService : Service() {
                     continue
                 }
                 if (phase == Mode.ARMED) {
+                    failureReason = Reason.MODEL_FAILED
                     if (priorGeneration != at || !priorEligible) {
                         detector.reset()
                         priorGeneration = at
@@ -320,6 +384,7 @@ class RobotLockWakeService : Service() {
                 } else if (phase == Mode.COMMAND) {
                     if (queued.incrementAndGet() > MAX_PENDING) {
                         queued.decrementAndGet()
+                        failureReason = Reason.BRIDGE_FAILED
                         throw IllegalStateException("PCM bridge stalled")
                     }
                     val pcm = ByteArray(count * 2)
@@ -333,9 +398,11 @@ class RobotLockWakeService : Service() {
                 samples.fill(0)
             }
         } catch (_: Exception) {
-            main.post { if (mode != Mode.STOPPING) requestStop(true) }
+            val reason = failureReason
+            main.post { if (mode != Mode.STOPPING) requestStop(true, reason) }
         } catch (_: LinkageError) {
-            main.post { if (mode != Mode.STOPPING) requestStop(true) }
+            val reason = failureReason
+            main.post { if (mode != Mode.STOPPING) requestStop(true, reason) }
         } finally {
             samples.fill(0)
             try {
@@ -344,15 +411,22 @@ class RobotLockWakeService : Service() {
                     record.unregisterAudioRecordingCallback(recordCallback)
                 }
             } catch (_: RuntimeException) {}
+            val hadRecorder = record != null
             val released = try { record?.release(); true } catch (_: RuntimeException) { false }
             recorder = null
             try { detector?.close() } catch (_: Exception) {}
             main.post {
-                workerStopped = true
                 releaseVerified = released
+                recorderOpenedForDiagnostics = hadRecorder
                 if (!released) RobotLockWakeBridge.unsafeCapture = true
                 failed = failed || !released
-                if (mode != Mode.STOPPING) requestStop(true)
+                WakeDiag.emit(Event.RECORDER_RELEASE, when {
+                    !hadRecorder -> Reason.NOT_OPENED
+                    released -> Reason.RELEASED
+                    else -> Reason.RELEASE_FAILED
+                })
+                workerStopped = true
+                if (mode != Mode.STOPPING) requestStop(true, failureReason)
                 else finishIfStopped()
             }
         }
@@ -370,27 +444,31 @@ class RobotLockWakeService : Service() {
                 override fun success(result: Any?) { queued.decrementAndGet() }
                 override fun error(code: String, message: String?, details: Any?) {
                     queued.decrementAndGet()
-                    requestStop(true)
+                    requestStop(true, Reason.BRIDGE_FAILED)
                 }
                 override fun notImplemented() {
                     queued.decrementAndGet()
-                    requestStop(true)
+                    requestStop(true, Reason.BRIDGE_FAILED)
                 }
             })
+            WakeDiag.submitted(pcm.size)
         } catch (_: RuntimeException) {
             queued.decrementAndGet()
-            requestStop(true)
+            requestStop(true, Reason.BRIDGE_FAILED)
         } finally {
             pcm.fill(0) // codec copied synchronously; app does not retain original bytes.
         }
     }
 
     private fun keywordDetected() {
-        if (!allowedContext() || !canArm(this)) return requestStop(false)
+        contextDenial()?.let { return requestStop(false, it) }
+        WakeDiag.emit(Event.KEYWORD_ACCEPTED)
         transition(Mode.CUE)
         nextDeadline = SystemClock.elapsedRealtime() + 2000L
+        var failureReason = Reason.FOREGROUND_FAILED
         try {
             foreground(true)
+            failureReason = Reason.FOCUS_DENIED
             val gained = if (Build.VERSION.SDK_INT >= 26) {
                 val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(AudioAttributes.Builder()
@@ -404,57 +482,62 @@ class RobotLockWakeService : Service() {
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             }
             check(gained == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            failureReason = Reason.CUE_FAILED
             tone = ToneGenerator(AudioManager.STREAM_MUSIC, 55).also {
                 check(it.startTone(ToneGenerator.TONE_PROP_BEEP, 120))
             }
+            WakeDiag.emit(Event.CUE_REQUESTED)
             main.postDelayed({
                 if (mode != Mode.CUE) return@postDelayed
                 releaseCue()
-                if (!allowedContext() || !canArm(this)) return@postDelayed requestStop(false)
+                contextDenial()?.let { return@postDelayed requestStop(false, it) }
                 try {
                     foreground(false)
                     transition(Mode.COMMAND)
+                    WakeDiag.commandStarted()
                     nextDeadline = SystemClock.elapsedRealtime() + COMMAND_MS
                     RobotLockWakeBridge.emit("keyword")
                 } catch (_: RuntimeException) {
-                    requestStop(true)
+                    requestStop(true, Reason.FOREGROUND_FAILED)
                 }
             }, CUE_MS)
         } catch (_: RuntimeException) {
-            requestStop(true)
+            requestStop(true, failureReason)
         }
     }
 
     internal fun hold(): Boolean {
         if (mode != Mode.COMMAND && mode != Mode.HELD) return false
-        if (!allowedContext() || !canArm(this)) {
-            requestStop(false)
+        contextDenial()?.let {
+            requestStop(false, it)
             return false
         }
         transition(Mode.HELD)
         nextDeadline = SystemClock.elapsedRealtime() + TURN_MS
         return try {
             foreground(true)
+            WakeDiag.emit(Event.HELD)
             true
         } catch (_: RuntimeException) {
-            requestStop(true)
+            requestStop(true, Reason.FOREGROUND_FAILED)
             false
         }
     }
 
     internal fun rearm(): Boolean {
         if (mode != Mode.COMMAND && mode != Mode.HELD) return false
-        if (!allowedContext() || !canArm(this)) {
-            requestStop(false)
+        contextDenial()?.let {
+            requestStop(false, it)
             return false
         }
         return try {
             foreground(false)
             nextDeadline = Long.MAX_VALUE
             transition(Mode.ARMED)
+            WakeDiag.emit(Event.REARMED)
             true
         } catch (_: RuntimeException) {
-            requestStop(true)
+            requestStop(true, Reason.FOREGROUND_FAILED)
             false
         }
     }
@@ -472,7 +555,7 @@ class RobotLockWakeService : Service() {
         cueFocus = null
     }
 
-    internal fun requestStop(error: Boolean, result: MethodChannel.Result? = null) {
+    internal fun requestStop(error: Boolean, reason: Reason, result: MethodChannel.Result? = null) {
         if (finished) {
             result?.success(releaseVerified)
             return
@@ -481,6 +564,7 @@ class RobotLockWakeService : Service() {
         failed = failed || error
         RobotLockWakeBridge.requested = false
         if (mode == Mode.STOPPING) return
+        WakeDiag.emit(Event.STOP_REQUESTED, reason)
         transition(Mode.STOPPING)
         main.removeCallbacks(watchdog)
         releaseCue()
@@ -505,6 +589,11 @@ class RobotLockWakeService : Service() {
         wakeLock = null
         if (RobotLockWakeBridge.owner === this) RobotLockWakeBridge.owner = null
         stopForeground(STOP_FOREGROUND_REMOVE)
+        WakeDiag.finish(when {
+            !releaseVerified -> Reason.RELEASE_FAILED
+            !recorderOpenedForDiagnostics -> Reason.NO_ACTIVE_RECORDER
+            else -> Reason.RELEASED
+        })
         RobotLockWakeBridge.emit("state", if (failed) "error" else "off")
         stopWaiters.forEach { it.success(releaseVerified) }
         stopWaiters.clear()
@@ -512,13 +601,13 @@ class RobotLockWakeService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        requestStop(false)
+        requestStop(false, Reason.TASK_REMOVED)
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         serviceDestroyed = true
-        requestStop(false)
+        requestStop(false, Reason.SERVICE_DESTROYED)
         super.onDestroy()
     }
 }

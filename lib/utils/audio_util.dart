@@ -384,6 +384,7 @@ class AudioUtil {
   static Future<void> playOpusData(
     Uint8List opusData, {
     VoiceDiagnostics? diagnostics,
+    void Function(int)? onPlayerFeed,
   }) {
     final epoch = _playEpoch;
     final play = _playback.then((_) async {
@@ -423,6 +424,9 @@ class AudioUtil {
         diagnostics?.count(VoiceMetric.playerFeedError);
         rethrow;
       }
+      // Report only a current plugin feed acceptance and only the decoded
+      // byte count. The wake adapters supply this hook in debug builds.
+      if (epoch == _playEpoch) onPlayerFeed?.call(bytes.length);
     });
     _playback = play.catchError((Object _) {});
     return play;

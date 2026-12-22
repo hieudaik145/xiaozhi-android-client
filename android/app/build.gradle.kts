@@ -38,6 +38,7 @@ androidComponents {
 }
 
 android {
+    buildFeatures { buildConfig = true }
     namespace = "com.lhht.ai_assistant"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = "27.0.12077973"

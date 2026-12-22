@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../models/xiaozhi_config.dart';
+import 'voice_wake_diagnostics.dart';
 import 'xiaozhi_service.dart';
 
 enum VoiceHomePhase {
@@ -56,12 +57,16 @@ class VoiceHomeController extends ChangeNotifier {
     required Future<PermissionStatus> Function() requestMicPermission,
     required Future<void> Function(bool) persistAutoListen,
     void Function(XiaozhiConfig, XiaozhiServiceEvent)? onAcceptedEvent,
+    VoiceWakeDiagnostics? wakeDiagnostics,
   }) : _createPort = createPort,
        _createWakePort = createWakePort,
        _micPermissionStatus = micPermissionStatus,
        _requestMicPermission = requestMicPermission,
        _persistAutoListen = persistAutoListen,
-       _onAcceptedEvent = onAcceptedEvent;
+       _onAcceptedEvent = onAcceptedEvent,
+       _wakeDiag =
+           wakeDiagnostics ??
+           VoiceWakeDiagnostics(VoiceWakeDiagScope.foregroundEntry);
 
   final HomeVoicePort Function(XiaozhiConfig) _createPort;
   final HomeWakePort Function(XiaozhiConfig)? _createWakePort;
@@ -69,6 +74,7 @@ class VoiceHomeController extends ChangeNotifier {
   final Future<PermissionStatus> Function() _requestMicPermission;
   final Future<void> Function(bool) _persistAutoListen;
   final void Function(XiaozhiConfig, XiaozhiServiceEvent)? _onAcceptedEvent;
+  final VoiceWakeDiagnostics _wakeDiag;
 
   VoiceHomePhase _phase = VoiceHomePhase.loading;
   XiaozhiConfig? _profile;
@@ -129,7 +135,7 @@ class VoiceHomeController extends ChangeNotifier {
     _profile = profile;
     _permission = null;
     try {
-      await pauseAndHide();
+      await pauseAndHide(reason: VoiceWakeDiagReason.profileChanged);
     } on StateError {
       return;
     }
@@ -216,14 +222,23 @@ class VoiceHomeController extends ChangeNotifier {
   }
 
   /// When this completes successfully it is safe to move to another screen.
-  Future<void> pauseAndHide() => _pause(hideTray: true);
+  Future<void> pauseAndHide({
+    VoiceWakeDiagReason reason = VoiceWakeDiagReason.userStopped,
+  }) => _pause(hideTray: true, reason: reason);
 
   Future<void> setForeground(bool value) async {
     if (_disposed || _foreground == value) return;
     _foreground = value;
+    _wakeDiag.mark(
+      VoiceWakeDiagEvent.lifecycle,
+      reason:
+          value
+              ? VoiceWakeDiagReason.foreground
+              : VoiceWakeDiagReason.background,
+    );
     if (!value) {
       try {
-        await pauseAndHide();
+        await pauseAndHide(reason: VoiceWakeDiagReason.lifecycle);
       } on StateError {
         // This is a lifecycle callback, not an authorization to ignore failure
         // and start another recorder.
@@ -319,6 +334,10 @@ class VoiceHomeController extends ChangeNotifier {
     final profile = _profile!;
     final epoch = ++_generation;
     _wakeError = false;
+    if (wake) {
+      _wakeDiag.begin();
+      _wakeDiag.mark(VoiceWakeDiagEvent.armRequested);
+    }
     _setPhase(wake ? VoiceHomePhase.wakeStarting : VoiceHomePhase.connecting);
     try {
       await _shutdown();
@@ -327,6 +346,13 @@ class VoiceHomeController extends ChangeNotifier {
       if (!_isCurrent(epoch)) return;
       _permission = status;
       if (!status.isGranted) {
+        if (wake) {
+          _wakeDiag.mark(
+            VoiceWakeDiagEvent.armBlocked,
+            reason: VoiceWakeDiagReason.permissionDenied,
+          );
+          _wakeDiag.end(VoiceWakeDiagReason.permissionDenied);
+        }
         _setPhase(VoiceHomePhase.permissionRequired);
         return;
       }
@@ -346,6 +372,9 @@ class VoiceHomeController extends ChangeNotifier {
           }
           _setPhase(phase);
         });
+        if (_isCurrent(epoch) && identical(_live, live)) {
+          _wakeDiag.mark(VoiceWakeDiagEvent.armAccepted);
+        }
         return;
       }
       await live.port.connect();
@@ -358,7 +387,7 @@ class VoiceHomeController extends ChangeNotifier {
       }
     } catch (_) {
       if (!_isCurrent(epoch)) return;
-      await _failCurrent();
+      await _failCurrent(reason: VoiceWakeDiagReason.startFailed);
     }
   }
 
@@ -405,18 +434,29 @@ class VoiceHomeController extends ChangeNotifier {
     }
   }
 
-  Future<void> _failCurrent() async {
+  Future<void> _failCurrent({
+    VoiceWakeDiagReason reason = VoiceWakeDiagReason.wireFailure,
+  }) async {
     try {
       _wakeError = wakeActive || _phase == VoiceHomePhase.wakeStarting;
-      await _pause(hideTray: false, result: VoiceHomePhase.error);
+      await _pause(
+        hideTray: false,
+        result: VoiceHomePhase.error,
+        reason: reason,
+      );
     } on StateError {
       // Already in error; the failed port remains blocked until safe cleanup.
     }
   }
 
-  Future<void> _pause({required bool hideTray, VoiceHomePhase? result}) async {
+  Future<void> _pause({
+    required bool hideTray,
+    VoiceHomePhase? result,
+    VoiceWakeDiagReason reason = VoiceWakeDiagReason.userStopped,
+  }) async {
     if (_disposed) return;
     final epoch = ++_generation;
+    _wakeDiag.mark(VoiceWakeDiagEvent.stopRequested, reason: reason);
     _caption = null;
     if (result != VoiceHomePhase.error) _wakeError = false;
     if (hideTray) _trayVisible = false;
@@ -427,11 +467,19 @@ class VoiceHomeController extends ChangeNotifier {
       try {
         await shutdown;
       } catch (_) {
-        if (!_disposed && epoch == _generation) _setPhase(VoiceHomePhase.error);
+        if (!_disposed && epoch == _generation) {
+          _wakeDiag.mark(
+            VoiceWakeDiagEvent.failed,
+            reason: VoiceWakeDiagReason.cleanupFailed,
+          );
+          _setPhase(VoiceHomePhase.error);
+        }
         throw StateError('Chưa xác nhận đã dừng thu âm.');
       }
     }
     if (!_disposed && epoch == _generation) {
+      _wakeDiag.mark(VoiceWakeDiagEvent.stopConfirmed, reason: reason);
+      _wakeDiag.end(reason);
       _setPhase(result ?? (_initialized ? _idlePhase : VoiceHomePhase.loading));
     }
   }
@@ -474,6 +522,7 @@ class VoiceHomeController extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _wakeDiag.end(VoiceWakeDiagReason.disposed);
     _generation++;
     _caption = null;
     unawaited(_shutdown().catchError((Object _) {}));

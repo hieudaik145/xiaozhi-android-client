@@ -9,6 +9,7 @@ import '../models/xiaozhi_config.dart';
 import '../utils/audio_util.dart';
 import 'android_voice_wake_port.dart';
 import 'voice_home_controller.dart';
+import 'voice_wake_diagnostics.dart';
 import 'xiaozhi_service.dart';
 
 typedef LockWakeMessage = void Function(String event, Object? data);
@@ -62,15 +63,18 @@ class AndroidLockWakeController extends ChangeNotifier {
     LockWakeBridge? bridge,
     LockWakeTurnFactory? createTurn,
     VoiceWakePlayback? output,
+    VoiceWakeDiagnostics? diagnostics,
   }) : _bridge = bridge ?? AndroidLockWakeBridge(),
        _createTurn = createTurn ?? _androidTurn,
-       _testOutput = output {
+       _testOutput = output,
+       _diag = diagnostics ?? VoiceWakeDiagnostics(VoiceWakeDiagScope.lock) {
     _bridge.attach(_receive);
   }
 
   final LockWakeBridge _bridge;
   final LockWakeTurnFactory _createTurn;
   final VoiceWakePlayback? _testOutput;
+  final VoiceWakeDiagnostics _diag;
   var _generation = 0;
   var _enabled = false;
   var _disposed = false;
@@ -99,6 +103,7 @@ class AndroidLockWakeController extends ChangeNotifier {
     capture: capture,
     playback: playback,
     isForeground: current,
+    diagnostics: VoiceWakeDiagnostics(VoiceWakeDiagScope.lockTurn),
   );
 
   void _changed(String value) {
@@ -125,13 +130,21 @@ class AndroidLockWakeController extends ChangeNotifier {
     _mayAcceptKeyword = false;
     _profile = profile;
     _caption = null;
+    _diag.begin();
+    _diag.mark(VoiceWakeDiagEvent.armRequested);
     _changed('Đang bật Hey Robot…');
     try {
       await _bridge.call('start');
+      if (_current(generation)) _diag.mark(VoiceWakeDiagEvent.armAccepted);
     } catch (_) {
-      if (generation == _generation) await stop();
+      if (generation == _generation)
+        await stop(reason: VoiceWakeDiagReason.startFailed);
       throw StateError('Không bật được Hey Robot.');
     }
+  }
+
+  void noteLifecycle(VoiceWakeDiagReason reason) {
+    _diag.mark(VoiceWakeDiagEvent.lifecycle, reason: reason);
   }
 
   bool _current(int generation) =>
@@ -145,34 +158,58 @@ class AndroidLockWakeController extends ChangeNotifier {
           case 'armed':
             if (_turn == null && !_finishingTurn) {
               _mayAcceptKeyword = true;
+              _diag.mark(VoiceWakeDiagEvent.rearmed);
               _changed('Đang chờ Hey Robot · tối đa 10 phút');
             }
           case 'cue':
+            _diag.mark(VoiceWakeDiagEvent.cueStarted);
             _changed('Sắp đến lượt bạn…');
           case 'command':
+            _diag.mark(VoiceWakeDiagEvent.commandOpened);
             _changed('Nói câu hỏi sau tiếng báo');
           case 'stopping':
           case 'off':
           case 'error':
             _mayAcceptKeyword = false;
-            unawaited(stop().catchError((Object _) {}));
+            unawaited(
+              stop(
+                reason:
+                    data == 'error'
+                        ? VoiceWakeDiagReason.nativeFailure
+                        : VoiceWakeDiagReason.nativeStopping,
+              ).catchError((Object _) {}),
+            );
         }
       case 'keyword':
         if (!_mayAcceptKeyword || _turn != null || _finishingTurn) return;
         _mayAcceptKeyword = false;
+        _diag.mark(VoiceWakeDiagEvent.keywordAccepted);
         _openTurn();
       case 'pcm':
         final turn = _turn;
         if (turn != null && data is Uint8List && _current(turn.generation)) {
           if (!turn.capture.add(data)) {
-            unawaited(stop().catchError((Object _) {}));
+            unawaited(
+              stop(
+                reason: VoiceWakeDiagReason.queueLimit,
+              ).catchError((Object _) {}),
+            );
           }
         }
       case 'commandExpired':
+        _diag.mark(
+          VoiceWakeDiagEvent.commandExpired,
+          reason: VoiceWakeDiagReason.commandWindow,
+        );
         final turn = _turn;
         if (turn == null) {
           // A cue arrived but there was no accepted command owner.
-          if (!_finishingTurn) unawaited(stop().catchError((Object _) {}));
+          if (!_finishingTurn)
+            unawaited(
+              stop(
+                reason: VoiceWakeDiagReason.commandWindow,
+              ).catchError((Object _) {}),
+            );
         } else if (turn.phase != VoiceHomePhase.wakeProcessing &&
             turn.phase != VoiceHomePhase.replying &&
             turn.phase != VoiceHomePhase.wakeReturning) {
@@ -185,7 +222,7 @@ class AndroidLockWakeController extends ChangeNotifier {
     final generation = _generation;
     final profile = _profile;
     if (profile == null || !_current(generation)) return;
-    final capture = _PostCueCapture();
+    final capture = _PostCueCapture(_diag);
     late final _LockTurn turn;
     bool current() =>
         _current(generation) && identical(_turn, turn) && !_finishingTurn;
@@ -193,12 +230,19 @@ class AndroidLockWakeController extends ChangeNotifier {
       bridge: _bridge,
       delegate:
           _testOutput ??
-          _LockWakeOutput(() {
-            if (current()) unawaited(stop().catchError((Object _) {}));
+          _LockWakeOutput(_diag, (reason) {
+            if (current())
+              unawaited(stop(reason: reason).catchError((Object _) {}));
           }),
       isCurrent: current,
+      onHold: () => _diag.mark(VoiceWakeDiagEvent.holdConfirmed),
       unavailable: () {
-        if (current()) unawaited(stop().catchError((Object _) {}));
+        if (current())
+          unawaited(
+            stop(
+              reason: VoiceWakeDiagReason.playbackUnavailable,
+            ).catchError((Object _) {}),
+          );
       },
     );
     try {
@@ -224,7 +268,9 @@ class AndroidLockWakeController extends ChangeNotifier {
       unawaited(_armTurn(turn));
     } catch (_) {
       capture.invalidate();
-      unawaited(stop().catchError((Object _) {}));
+      unawaited(
+        stop(reason: VoiceWakeDiagReason.startFailed).catchError((Object _) {}),
+      );
     }
   }
 
@@ -279,27 +325,34 @@ class AndroidLockWakeController extends ChangeNotifier {
               _retiring = null;
               _closingTurn = null;
               _finishingTurn = false;
+              _diag.mark(VoiceWakeDiagEvent.commandRetired);
               if (!_current(turn.generation)) return;
               try {
                 // The wire has been retired before native KWS resumes. The native
                 // callback "armed", not the preceding command or hold, enables a hit.
                 await _bridge.call('rearm');
               } catch (_) {
-                if (_current(turn.generation)) await stop();
+                if (_current(turn.generation))
+                  await stop(reason: VoiceWakeDiagReason.startFailed);
               }
             },
             onError: (Object _) async {
               if (_current(turn.generation))
-                await stop().catchError((Object _) {});
+                await stop(
+                  reason: VoiceWakeDiagReason.cleanupFailed,
+                ).catchError((Object _) {});
             },
           )
           .catchError((Object _) {}),
     );
   }
 
-  Future<void> stop() {
+  Future<void> stop({
+    VoiceWakeDiagReason reason = VoiceWakeDiagReason.userStopped,
+  }) {
     if (_stopping case final pending?) return pending;
     if (!active) return Future.value();
+    _diag.mark(VoiceWakeDiagEvent.stopRequested, reason: reason);
     ++_generation;
     _enabled = false;
     _mayAcceptKeyword = false;
@@ -317,12 +370,17 @@ class AndroidLockWakeController extends ChangeNotifier {
         _stopping = _settleStop(
           settling == null ? _closingTurn : null,
           settling,
+          reason,
         );
     _changed('Đang tắt mic Hey Robot…');
     return stop;
   }
 
-  Future<void> _settleStop(_LockTurn? turn, Future<void>? settling) async {
+  Future<void> _settleStop(
+    _LockTurn? turn,
+    Future<void>? settling,
+    VoiceWakeDiagReason reason,
+  ) async {
     try {
       await Future.wait<void>([
         Future<void>.sync(() => _bridge.call('stop')),
@@ -331,8 +389,14 @@ class AndroidLockWakeController extends ChangeNotifier {
       ]);
       _closingTurn = null;
       _uncertain = false;
+      _diag.mark(VoiceWakeDiagEvent.stopConfirmed, reason: reason);
+      _diag.end(reason);
     } catch (_) {
       _uncertain = true;
+      _diag.mark(
+        VoiceWakeDiagEvent.failed,
+        reason: VoiceWakeDiagReason.cleanupFailed,
+      );
       throw StateError('Chưa xác nhận đã tắt mic Hey Robot.');
     } finally {
       _finishingTurn = false;
@@ -345,7 +409,7 @@ class AndroidLockWakeController extends ChangeNotifier {
   @override
   void dispose() {
     if (_disposed) return;
-    final closing = stop();
+    final closing = stop(reason: VoiceWakeDiagReason.disposed);
     _disposed = true;
     _bridge.detach();
     unawaited(closing.catchError((Object _) {}));
@@ -363,6 +427,10 @@ class _LockTurn {
 }
 
 class _PostCueCapture implements VoiceWakeCapture {
+  _PostCueCapture(this._diag);
+  final VoiceWakeDiagnostics _diag;
+  int _frames = 0;
+  int _bytes = 0;
   static const _limit = 8;
   final _buffer = ListQueue<Uint8List>();
   void Function(Uint8List)? _pcm;
@@ -389,6 +457,10 @@ class _PostCueCapture implements VoiceWakeCapture {
       if (_buffer.length >= _limit) return false;
       _buffer.addLast(Uint8List.fromList(bytes));
     }
+    if (kDebugMode) {
+      _frames++;
+      _bytes += bytes.length;
+    }
     return true;
   }
 
@@ -406,6 +478,12 @@ class _PostCueCapture implements VoiceWakeCapture {
   }
 
   void invalidate() {
+    if (_valid)
+      _diag.mark(
+        VoiceWakeDiagEvent.postCueSummary,
+        frames: _frames,
+        bytes: _bytes,
+      );
     _valid = false;
     _pcm = null;
     while (_buffer.isNotEmpty) {
@@ -425,15 +503,18 @@ class _HeldWakePlayback implements VoiceWakePlayback {
     required LockWakeBridge bridge,
     required VoiceWakePlayback delegate,
     required bool Function() isCurrent,
+    required VoidCallback onHold,
     required VoidCallback unavailable,
   }) : _bridge = bridge,
        _delegate = delegate,
        _isCurrent = isCurrent,
+       _onHold = onHold,
        _unavailable = unavailable;
 
   final LockWakeBridge _bridge;
   final VoiceWakePlayback _delegate;
   final bool Function() _isCurrent;
+  final VoidCallback _onHold;
   final VoidCallback _unavailable;
   bool _stopped = false;
   bool _focus = false;
@@ -447,6 +528,7 @@ class _HeldWakePlayback implements VoiceWakePlayback {
     if (!_current) return;
     await _bridge.call('hold');
     if (!_current) return;
+    _onHold();
     _focus = await _delegate.acquire();
     if (_current && !_focus) throw StateError('Không mở được âm thanh.');
   }
@@ -488,8 +570,10 @@ class _HeldWakePlayback implements VoiceWakePlayback {
 }
 
 class _LockWakeOutput implements VoiceWakePlayback {
-  _LockWakeOutput(this._interrupt);
-  final VoidCallback _interrupt;
+  _LockWakeOutput(VoiceWakeDiagnostics diagnostics, this._interrupt)
+    : _queue = VoiceWakePlayerQueueDiagnostics(diagnostics);
+  final VoiceWakePlayerQueueDiagnostics _queue;
+  final void Function(VoiceWakeDiagReason) _interrupt;
   StreamSubscription<AudioInterruptionEvent>? _interruptions;
   StreamSubscription<void>? _noisy;
 
@@ -497,9 +581,11 @@ class _LockWakeOutput implements VoiceWakePlayback {
   Future<bool> acquire() async {
     final session = await AudioSession.instance;
     _interruptions = session.interruptionEventStream.listen((event) {
-      if (event.begin) _interrupt();
+      if (event.begin) _interrupt(VoiceWakeDiagReason.focusLost);
     });
-    _noisy = session.becomingNoisyEventStream.listen((_) => _interrupt());
+    _noisy = session.becomingNoisyEventStream.listen(
+      (_) => _interrupt(VoiceWakeDiagReason.routeChanged),
+    );
     await session.configure(const AudioSessionConfiguration.speech());
     return session.setActive(true);
   }
@@ -511,14 +597,21 @@ class _LockWakeOutput implements VoiceWakePlayback {
   }
 
   @override
-  Future<void> play(Uint8List packet) => AudioUtil.playOpusData(packet);
+  Future<void> play(Uint8List packet) => AudioUtil.playOpusData(
+    packet,
+    onPlayerFeed: kDebugMode ? _queue.accepted : null,
+  );
   @override
   Future<void> stop() async {
     await _interruptions?.cancel();
     await _noisy?.cancel();
     _interruptions = null;
     _noisy = null;
-    await AudioUtil.stopPlaying();
+    try {
+      await AudioUtil.stopPlaying();
+    } finally {
+      _queue.finish();
+    }
   }
 
   @override

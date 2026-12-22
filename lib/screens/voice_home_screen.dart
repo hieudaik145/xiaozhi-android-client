@@ -16,6 +16,7 @@ import '../services/android_lock_wake_controller.dart';
 import '../services/android_voice_wake_port.dart';
 import '../services/voice_home_controller.dart';
 import '../services/voice_home_history.dart';
+import '../services/voice_wake_diagnostics.dart';
 import '../services/xiaozhi_ota_service.dart';
 import '../services/xiaozhi_service.dart';
 import '../services/xiaozhi_websocket_manager.dart';
@@ -51,6 +52,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
   VoiceHomeController? _controller;
   AndroidLockWakeController? _lockWake;
   bool _askingLockWake = false;
+  final _lockEntryDiag = VoiceWakeDiagnostics(VoiceWakeDiagScope.lockEntry);
   SharedPreferences? _prefs;
   ConfigProvider? _profiles;
   VoiceHomeHistory? _history;
@@ -199,7 +201,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         !ConfigProvider.hasSameVoiceTrust(controller.profile, next);
     final replacing = controller.replaceProfile(next);
     try {
-      await _lockWake?.stop();
+      await _lockWake?.stop(reason: VoiceWakeDiagReason.profileChanged);
       if (trustChanged && controller.autoListen) {
         await controller.setAutoListen(false);
       }
@@ -226,11 +228,13 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     _history!.accept(profile, event);
   }
 
-  Future<void> _pause() async {
+  Future<void> _pause({
+    VoiceWakeDiagReason reason = VoiceWakeDiagReason.userStopped,
+  }) async {
     _history?.resetSession();
     await Future.wait<void>([
-      if (_controller != null) _controller!.pauseAndHide(),
-      if (_lockWake != null) _lockWake!.stop(),
+      if (_controller != null) _controller!.pauseAndHide(reason: reason),
+      if (_lockWake != null) _lockWake!.stop(reason: reason),
     ]);
   }
 
@@ -245,6 +249,13 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) _history?.resetSession();
+    _lockWake?.noteLifecycle(switch (state) {
+      AppLifecycleState.resumed => VoiceWakeDiagReason.foreground,
+      AppLifecycleState.inactive => VoiceWakeDiagReason.inactive,
+      AppLifecycleState.hidden => VoiceWakeDiagReason.hidden,
+      AppLifecycleState.paused => VoiceWakeDiagReason.paused,
+      AppLifecycleState.detached => VoiceWakeDiagReason.detached,
+    });
     if (_controller case final controller?) {
       _run(controller.setForeground(state == AppLifecycleState.resumed));
     }
@@ -278,7 +289,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     try {
       // Do not navigate on ambiguous cleanup. Closing the Home WebSocket and
       // confirming the recorder is stopped precede any Settings/chat action.
-      await _pause();
+      await _pause(reason: VoiceWakeDiagReason.navigation);
       if (!mounted) return;
       if (_controller?.foreground == false) return;
       await Navigator.of(
@@ -311,6 +322,9 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
       return;
     }
     _askingLockWake = true;
+    _lockEntryDiag.begin();
+    _lockEntryDiag.mark(VoiceWakeDiagEvent.armRequested);
+    var outcome = VoiceWakeDiagReason.startFailed;
     bool visible() =>
         mounted &&
         !_opening &&
@@ -320,15 +334,20 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     try {
       if (Uri.tryParse(profile.websocketUrl)?.scheme != 'wss') {
+        outcome = VoiceWakeDiagReason.invalidProfile;
         _lockWakeNotice(
           'Hey Robot khi khóa màn cần hồ sơ WebSocket bảo mật (WSS).',
         );
         return;
       }
       // Never hand a live/closing ordinary recorder to the native service.
-      await controller.pauseAndHide();
-      if (!visible()) return;
+      await controller.pauseAndHide(reason: VoiceWakeDiagReason.handoff);
+      if (!visible()) {
+        outcome = VoiceWakeDiagReason.lifecycle;
+        return;
+      }
       if (!(await Permission.microphone.status).isGranted) {
+        outcome = VoiceWakeDiagReason.permissionDenied;
         _lockWakeNotice('Cấp quyền mic trước khi bật Hey Robot.');
         return;
       }
@@ -340,11 +359,13 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         notification = await Permission.notification.request();
       }
       if (!notification.isGranted) {
+        outcome = VoiceWakeDiagReason.notificationDenied;
         if (mounted)
           _lockWakeNotice('Bật thông báo Android để có nút Tắt mic.');
         return;
       }
       if (!visible()) {
+        outcome = VoiceWakeDiagReason.lifecycle;
         if (mounted && !_opening && identical(controller.profile, profile)) {
           _lockWakeNotice('Quay lại màn robot rồi bật Hey Robot.');
         }
@@ -352,6 +373,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
       }
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       await lockWake.start(profile);
+      outcome = VoiceWakeDiagReason.completed;
     } catch (_) {
       if (mounted) {
         _lockWakeNotice(
@@ -359,6 +381,13 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         );
       }
     } finally {
+      _lockEntryDiag.mark(
+        outcome == VoiceWakeDiagReason.completed
+            ? VoiceWakeDiagEvent.armAccepted
+            : VoiceWakeDiagEvent.armBlocked,
+        reason: outcome,
+      );
+      _lockEntryDiag.end(outcome);
       _askingLockWake = false;
     }
   }

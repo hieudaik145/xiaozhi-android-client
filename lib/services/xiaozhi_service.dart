@@ -1,10 +1,33 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show kDebugMode;
+
 import '../utils/audio_util.dart';
 import '../utils/voice_diagnostics.dart';
+import 'voice_wake_diagnostics.dart';
 import 'xiaozhi_connection_check.dart';
 import 'xiaozhi_websocket_manager.dart';
+
+VoiceWakeDiagReason voiceWakeConnectionReason(
+  XiaozhiConnectionFailure failure,
+) => switch (failure) {
+  XiaozhiConnectionFailure.invalidEndpoint =>
+    VoiceWakeDiagReason.invalidEndpoint,
+  XiaozhiConnectionFailure.unauthorized => VoiceWakeDiagReason.unauthorized,
+  XiaozhiConnectionFailure.timedOut => VoiceWakeDiagReason.timedOut,
+  XiaozhiConnectionFailure.unavailable => VoiceWakeDiagReason.unavailable,
+  XiaozhiConnectionFailure.cancelled => VoiceWakeDiagReason.cancelled,
+  XiaozhiConnectionFailure.protocol => VoiceWakeDiagReason.protocol,
+  XiaozhiConnectionFailure.httpRejected => VoiceWakeDiagReason.httpRejected,
+  XiaozhiConnectionFailure.closedBeforeHello =>
+    VoiceWakeDiagReason.closedBeforeHello,
+  XiaozhiConnectionFailure.tls => VoiceWakeDiagReason.tls,
+  XiaozhiConnectionFailure.helloMissing => VoiceWakeDiagReason.helloMissing,
+  XiaozhiConnectionFailure.checkInProgress =>
+    VoiceWakeDiagReason.checkInProgress,
+};
 
 enum XiaozhiServiceEventType {
   connected,
@@ -129,6 +152,7 @@ class XiaozhiService {
     XiaozhiAudio? audio,
     XiaozhiNetworkActivity? networkActivity,
     bool voiceDiagnosticsEnabled = true,
+    VoiceWakeDiagnostics? wakeDiagnostics,
     this.requestMicInAudio = true,
     this.onAutoReplyDrained,
     Duration connectionTimeout = const Duration(seconds: 10),
@@ -144,6 +168,7 @@ class XiaozhiService {
   }) : _networkActivity = networkActivity ?? XiaozhiNetworkActivity.shared,
        _audio = audio ?? const _DeviceAudio(),
        _voiceDiagnosticsEnabled = voiceDiagnosticsEnabled,
+       _wakeDiagnostics = wakeDiagnostics,
        _firstTextTimeout = firstTextTimeout,
        _textStopTimeout = textStopTimeout,
        _legacyTextQuietPeriod = legacyTextQuietPeriod,
@@ -174,6 +199,9 @@ class XiaozhiService {
   bool _homeRecorderAttempted = false;
   final bool _voiceDiagnosticsEnabled;
   VoiceDiagnostics? _voiceDiagnostics;
+  final VoiceWakeDiagnostics? _wakeDiagnostics;
+  int _wakeUplinkFrames = 0;
+  int _wakeUplinkBytes = 0;
   late final XiaozhiWebSocketManager _socket;
   final Set<XiaozhiServiceListener> _listeners = {};
   final Duration _firstTextTimeout;
@@ -234,6 +262,9 @@ class XiaozhiService {
     XiaozhiConnectionState state,
     XiaozhiConnectionException? error,
   ) {
+    if (state == XiaozhiConnectionState.awaitingHello && !_disposed) {
+      _wakeDiagnostics?.mark(VoiceWakeDiagEvent.socketOpened);
+    }
     if (state == XiaozhiConnectionState.ready) {
       _voiceReplyUncertain = false;
       _discardLateAutoReply = false;
@@ -249,6 +280,15 @@ class XiaozhiService {
               const XiaozhiConnectionException(
                 XiaozhiConnectionFailure.cancelled,
               ),
+        );
+      }
+      if (!_disposed) {
+        _wakeDiagnostics?.mark(
+          VoiceWakeDiagEvent.connectionFailed,
+          reason:
+              error == null
+                  ? VoiceWakeDiagReason.disconnected
+                  : voiceWakeConnectionReason(error.failure),
         );
       }
       _emit(const XiaozhiServiceEvent(XiaozhiServiceEventType.disconnected));
@@ -368,10 +408,12 @@ class XiaozhiService {
     if (start) call.terminal = false;
     if (!call.terminal && !call.warned) {
       call.watchdog?.cancel();
-      call.watchdog = Timer(
-        _autoVoiceTerminalTimeout,
-        () => _warnAutoVoice(call),
-      );
+      call.watchdog = Timer(_autoVoiceTerminalTimeout, () {
+        if (_isCurrentAuto(call) && !call.terminal) {
+          _wakeDiagnostics?.mark(VoiceWakeDiagEvent.replyTerminalTimeout);
+        }
+        _warnAutoVoice(call);
+      });
     }
   }
 
@@ -428,6 +470,7 @@ class XiaozhiService {
           retire();
         }
       } else {
+        _wakeDiagnostics?.mark(VoiceWakeDiagEvent.playbackDrainFailed);
         _warnAutoVoice(call);
       }
     } finally {
@@ -526,6 +569,8 @@ class XiaozhiService {
         diagnostics?.count(VoiceMetric.sttEvents);
         if (text is String && text.isNotEmpty) {
           diagnostics?.count(VoiceMetric.sttNonempty);
+          if (auto != null)
+            _wakeDiagnostics?.mark(VoiceWakeDiagEvent.sttAccepted);
           _emit(XiaozhiServiceEvent(XiaozhiServiceEventType.userMessage, text));
           _emitVoiceCaption(auto, XiaozhiCaptionSpeaker.user, text);
         }
@@ -533,6 +578,7 @@ class XiaozhiService {
         final state = packet['state'];
         if (state == 'stop') {
           diagnostics?.observeTtsStop();
+          if (auto != null) _wakeDiagnostics?.mark(VoiceWakeDiagEvent.ttsStop);
           if (auto != null) _observeAutoStop(auto);
           if (turn == null) {
             if (!_capturing && !_startingCapture) _voiceReplyUncertain = false;
@@ -548,7 +594,14 @@ class XiaozhiService {
             );
           }
         } else if (state == 'start' || state == 'sentence_start') {
-          if (auto != null) _observeAutoOutput(auto, start: state == 'start');
+          if (auto != null) {
+            _observeAutoOutput(auto, start: state == 'start');
+            _wakeDiagnostics?.mark(
+              state == 'start'
+                  ? VoiceWakeDiagEvent.ttsStart
+                  : VoiceWakeDiagEvent.ttsSentence,
+            );
+          }
           diagnostics?.count(
             state == 'start' ? VoiceMetric.ttsStart : VoiceMetric.ttsSentence,
           );
@@ -687,8 +740,16 @@ class XiaozhiService {
     try {
       _json(message);
       diagnostics?.count(success);
+      // Socket acceptance is not delivery or acknowledgment by the server.
+      if (success == VoiceMetric.listenStartQueued ||
+          success == VoiceMetric.autoRearmQueued) {
+        _wakeDiagnostics?.mark(VoiceWakeDiagEvent.listenStartQueued);
+      } else if (success == VoiceMetric.listenStopQueued) {
+        _wakeDiagnostics?.mark(VoiceWakeDiagEvent.listenStopQueued);
+      }
     } catch (_) {
       diagnostics?.count(VoiceMetric.socketWriteErrors);
+      _wakeDiagnostics?.mark(VoiceWakeDiagEvent.socketWriteFailed);
       rethrow;
     }
   }
@@ -806,12 +867,20 @@ class XiaozhiService {
             }
             try {
               _socket.send(bytes);
+              if (kDebugMode && _wakeDiagnostics != null) {
+                if (_wakeUplinkFrames < 100000) _wakeUplinkFrames++;
+                _wakeUplinkBytes =
+                    (_wakeUplinkBytes + bytes.length)
+                        .clamp(0, 100000000)
+                        .toInt();
+              }
               if (mode == 'manual') _manualQueuedAudio = true;
               // A synchronous channel acceptance, not server receipt.
               diagnostics?.count(VoiceMetric.uplinkQueuedFrames);
               diagnostics?.count(VoiceMetric.uplinkQueuedBytes, bytes.length);
             } catch (_) {
               diagnostics?.count(VoiceMetric.socketWriteErrors);
+              _wakeDiagnostics?.mark(VoiceWakeDiagEvent.socketWriteFailed);
               unawaited(_endCapture(flush: false).catchError((Object _) {}));
             }
           },
@@ -893,6 +962,13 @@ class XiaozhiService {
           stopQueued = !abort;
         }
       } finally {
+        _wakeDiagnostics?.mark(
+          VoiceWakeDiagEvent.uplinkSummary,
+          frames: _wakeUplinkFrames,
+          bytes: _wakeUplinkBytes,
+        );
+        _wakeUplinkFrames = 0;
+        _wakeUplinkBytes = 0;
         if (mode == 'manual' && flush && stopQueued) {
           // The manual diagnostic attempt outlives mic release; TTS follows stop.
           diagnostics?.waitForManualReply();

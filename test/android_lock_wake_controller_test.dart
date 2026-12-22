@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:ai_assistant/models/xiaozhi_config.dart';
 import 'package:ai_assistant/services/android_lock_wake_controller.dart';
 import 'package:ai_assistant/services/android_voice_wake_port.dart';
+import 'package:ai_assistant/services/voice_wake_diagnostics.dart';
 import 'package:ai_assistant/services/xiaozhi_connection_check.dart';
 import 'package:ai_assistant/services/xiaozhi_websocket_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -124,12 +125,17 @@ class _Fixture {
     controller = AndroidLockWakeController(
       bridge: bridge,
       output: output,
+      diagnostics: VoiceWakeDiagnostics(VoiceWakeDiagScope.lock, markers.add),
       createTurn: (profile, capture, playback, current) {
         turns++;
         final result = AndroidVoiceWakePort(
           profile,
           capture: capture,
           playback: playback,
+          diagnostics: VoiceWakeDiagnostics(
+            VoiceWakeDiagScope.lockTurn,
+            markers.add,
+          ),
           isForeground: current,
           detector: _Vad.new,
           openSocket: open,
@@ -148,6 +154,7 @@ class _Fixture {
   }
 
   final _Peer peer;
+  final markers = <VoiceWakeDiagRecord>[];
   final bridge = _Bridge();
   final output = _Output();
   late final AndroidLockWakeController controller;
@@ -203,6 +210,10 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 40));
       expect(peer.sockets, isEmpty);
       expect(f.turns, 1);
+      expect(
+        f.markers.where((m) => m.event == VoiceWakeDiagEvent.dialStart),
+        isEmpty,
+      );
       for (final i in [0, 7, 8, 9, 10, 11]) {
         f.bridge.pcm(i);
       }
@@ -240,6 +251,34 @@ void main() {
       expect(f.controller.status, contains('chờ Hey Robot'));
       expect(f.controller.caption, isNull);
       expect(peer.controls.where((m) => m['state'] == 'start').length, 1);
+      expect(
+        f.markers.map((m) => m.event),
+        containsAllInOrder([
+          VoiceWakeDiagEvent.cueStarted,
+          VoiceWakeDiagEvent.commandOpened,
+          VoiceWakeDiagEvent.keywordAccepted,
+          VoiceWakeDiagEvent.vadAccepted,
+          VoiceWakeDiagEvent.dialStart,
+          VoiceWakeDiagEvent.socketOpened,
+          VoiceWakeDiagEvent.helloAccepted,
+          VoiceWakeDiagEvent.listenStartQueued,
+          VoiceWakeDiagEvent.ttsStart,
+          VoiceWakeDiagEvent.holdConfirmed,
+          VoiceWakeDiagEvent.ttsStop,
+          VoiceWakeDiagEvent.replyDrained,
+          VoiceWakeDiagEvent.commandRetired,
+          VoiceWakeDiagEvent.rearmed,
+        ]),
+      );
+      final lines = f.markers.map((m) => m.toLogLine()).join('\n');
+      for (final privateFixture in [
+        'synthetic-lock',
+        peer.url,
+        'lock-wake-test',
+        'Phản hồi giả',
+      ]) {
+        expect(lines, isNot(contains(privateFixture)));
+      }
     },
   );
 
@@ -260,6 +299,7 @@ void main() {
       f.command();
       await until(() => dialing);
       final stopped = f.bridge.stopped = Completer<void>();
+      f.controller.noteLifecycle(VoiceWakeDiagReason.paused);
       f.bridge.emit('state', 'stopping');
       expect(f.controller.active, true);
       expect(f.controller.status, contains('tắt mic'));
@@ -267,8 +307,24 @@ void main() {
       await until(() => peer.closed == 1);
       expect(peer.messages, isEmpty);
       expect(f.controller.active, true);
+      expect(
+        f.markers.where((m) => m.event == VoiceWakeDiagEvent.stopConfirmed),
+        isEmpty,
+      );
       stopped.complete();
       await until(() => !f.controller.active);
+      expect(
+        f.markers
+            .firstWhere((m) => m.event == VoiceWakeDiagEvent.lifecycle)
+            .reason,
+        VoiceWakeDiagReason.paused,
+      );
+      expect(
+        f.markers
+            .firstWhere((m) => m.event == VoiceWakeDiagEvent.stopConfirmed)
+            .reason,
+        VoiceWakeDiagReason.nativeStopping,
+      );
       f.bridge.emit('state', 'armed');
       f.bridge.emit('keyword');
       f.bridge.pcm(255);
@@ -293,6 +349,15 @@ void main() {
     expect(peer.sockets, isEmpty);
     expect(f.controller.active, true);
     expect(f.controller.status, contains('chờ Hey Robot'));
+    final summary = f.markers.singleWhere(
+      (m) => m.event == VoiceWakeDiagEvent.postCueSummary,
+    );
+    expect(summary.frames, 15);
+    expect(summary.bytes, 9600);
+    expect(
+      f.markers.where((m) => m.event == VoiceWakeDiagEvent.dialStart),
+      isEmpty,
+    );
   });
 
   test('ambiguous native stop prevents rearm or a new consent start', () async {

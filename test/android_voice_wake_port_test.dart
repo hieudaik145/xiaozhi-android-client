@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:ai_assistant/models/xiaozhi_config.dart';
 import 'package:ai_assistant/services/android_voice_wake_port.dart';
 import 'package:ai_assistant/services/voice_home_controller.dart';
+import 'package:ai_assistant/services/voice_wake_diagnostics.dart';
 import 'package:ai_assistant/services/xiaozhi_connection_check.dart';
 import 'package:ai_assistant/services/xiaozhi_service.dart';
 import 'package:ai_assistant/services/xiaozhi_websocket_manager.dart';
@@ -142,11 +143,19 @@ class _Fixture {
   }) {
     controller = VoiceHomeController(
       createPort: (_) => throw StateError('Legacy port is not expected.'),
+      wakeDiagnostics: VoiceWakeDiagnostics(
+        VoiceWakeDiagScope.foregroundEntry,
+        markers.add,
+      ),
       createWakePort:
           (profile) => AndroidVoiceWakePort(
             profile,
             capture: capture,
             playback: playback,
+            diagnostics: VoiceWakeDiagnostics(
+              VoiceWakeDiagScope.foreground,
+              markers.add,
+            ),
             detector: () => detector,
             activity: XiaozhiNetworkActivity(),
             openSocket: opener,
@@ -177,6 +186,7 @@ class _Fixture {
   final playback = _Playback();
   final detector = _Detector();
   final saved = <XiaozhiServiceEvent>[];
+  final markers = <VoiceWakeDiagRecord>[];
   int encoded = 0;
   late final VoiceHomeController controller;
 
@@ -265,6 +275,32 @@ void main() {
       expect(f.capture.active, true);
       expect(f.playback.releases, 1);
       expect(f.detector.resets, 1);
+      expect(
+        f.markers.map((r) => r.event),
+        containsAllInOrder([
+          VoiceWakeDiagEvent.armRequested,
+          VoiceWakeDiagEvent.recorderReady,
+          VoiceWakeDiagEvent.vadAccepted,
+          VoiceWakeDiagEvent.dialStart,
+          VoiceWakeDiagEvent.socketOpened,
+          VoiceWakeDiagEvent.helloAccepted,
+          VoiceWakeDiagEvent.listenStartQueued,
+          VoiceWakeDiagEvent.sttAccepted,
+          VoiceWakeDiagEvent.ttsStart,
+          VoiceWakeDiagEvent.ttsStop,
+          VoiceWakeDiagEvent.replyDrained,
+          VoiceWakeDiagEvent.rearmed,
+        ]),
+      );
+      final logs = f.markers.map((r) => r.toLogLine()).join('\n');
+      for (final secretFixture in [
+        peer.url,
+        'local-fixture',
+        'wake-fixture',
+        'Câu thử',
+      ]) {
+        expect(logs, isNot(contains(secretFixture)));
+      }
       expect(peer.json.where((m) => m['state'] == 'start').length, 1);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(peer.sockets.length, 1); // No speech after drain, no redial.
@@ -296,6 +332,24 @@ void main() {
       expect(f.capture.active, false);
       expect(f.capture.opens, 1);
       expect(peer.sockets, isEmpty);
+      expect(
+        f.markers
+            .where((r) => r.event == VoiceWakeDiagEvent.lifecycle)
+            .single
+            .reason,
+        VoiceWakeDiagReason.background,
+      );
+      expect(
+        f.markers
+            .where((r) => r.event == VoiceWakeDiagEvent.stopConfirmed)
+            .single
+            .reason,
+        VoiceWakeDiagReason.lifecycle,
+      );
+      expect(
+        f.markers.where((r) => r.event == VoiceWakeDiagEvent.dialStart),
+        isEmpty,
+      );
       expect(f.encoded, 0);
       expect(f.controller.phase, VoiceHomePhase.standby);
     },
