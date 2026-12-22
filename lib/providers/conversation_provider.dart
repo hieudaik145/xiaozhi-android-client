@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -242,8 +243,10 @@ class ConversationProvider extends ChangeNotifier {
 
   List<Message> getMessages(String conversationId) {
     final messages = _messages[conversationId] ?? const <Message>[];
+    // Message lists are replaced, never mutated in place. Keep archive reads
+    // immutable without copying the full list for each search or context view.
     return _archivedMetadata.containsKey(conversationId)
-        ? List.unmodifiable(messages)
+        ? UnmodifiableListView(messages)
         : messages;
   }
 

@@ -74,7 +74,7 @@ class XiaozhiOtaEnrollment {
 
 /// Owns a single attempt. Never follows redirects or logs response material.
 class XiaozhiOtaSession {
-  static const _appVersion = '2.0.9';
+  static const _appVersion = '2.0.10';
 
   XiaozhiOtaSession({
     http.Client Function()? clientFactory,

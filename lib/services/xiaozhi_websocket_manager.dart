@@ -19,6 +19,11 @@ enum XiaozhiConnectionFailure {
   unavailable,
   cancelled,
   protocol,
+  httpRejected,
+  closedBeforeHello,
+  tls,
+  helloMissing,
+  checkInProgress,
 }
 
 class XiaozhiConnectionException implements Exception {
@@ -37,6 +42,16 @@ class XiaozhiConnectionException implements Exception {
     XiaozhiConnectionFailure.cancelled => 'Đã hủy kết nối Xiaozhi.',
     XiaozhiConnectionFailure.protocol =>
       'Phản hồi phiên Xiaozhi không tương thích.',
+    XiaozhiConnectionFailure.httpRejected =>
+      'Máy chủ từ chối mở kết nối WebSocket.',
+    XiaozhiConnectionFailure.closedBeforeHello =>
+      'Máy chủ đóng WebSocket trước khi gửi gói chào Xiaozhi.',
+    XiaozhiConnectionFailure.tls =>
+      'Không thể xác minh kết nối TLS của Xiaozhi.',
+    XiaozhiConnectionFailure.helloMissing =>
+      'Máy chủ mở WebSocket nhưng chưa gửi hello.',
+    XiaozhiConnectionFailure.checkInProgress =>
+      'Đang kiểm tra kết nối Xiaozhi. Hãy dừng hoặc chờ kiểm tra xong.',
   };
 }
 
@@ -71,13 +86,14 @@ class XiaozhiWebSocketManager {
     required this.onState,
     required this.onMessage,
     XiaozhiSocketOpener? openSocket,
+    this.checkOnly = false,
     this.timeout = const Duration(seconds: 10),
     this.retryDelays = const [
       Duration(seconds: 1),
       Duration(seconds: 2),
       Duration(seconds: 5),
     ],
-  }) : _openSocket = openSocket ?? _openNative;
+  }) : _customOpener = openSocket;
 
   final String deviceId;
   final String? clientId;
@@ -86,7 +102,10 @@ class XiaozhiWebSocketManager {
   final void Function(Object?) onMessage;
   final Duration timeout;
   final List<Duration> retryDelays;
-  final XiaozhiSocketOpener _openSocket;
+  final bool checkOnly;
+  final XiaozhiSocketOpener? _customOpener;
+  _NoRedirectWebSocketClient? _dialClient;
+  final _pending = <Future<void>>{};
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _sub;
   Completer<String>? _hello;
@@ -97,11 +116,11 @@ class XiaozhiWebSocketManager {
   String? sessionId;
   XiaozhiConnectionState state = XiaozhiConnectionState.disconnected;
 
-  static Future<WebSocketChannel> _openNative(
+  Future<WebSocketChannel> _openNative(
     Uri endpoint,
     Map<String, String> headers,
   ) async {
-    final client = _NoRedirectWebSocketClient();
+    final client = _dialClient = _NoRedirectWebSocketClient();
     try {
       final socket = await WebSocket.connect(
         endpoint.toString(),
@@ -110,7 +129,36 @@ class XiaozhiWebSocketManager {
       );
       return IOWebSocketChannel(socket);
     } finally {
+      if (identical(_dialClient, client)) _dialClient = null;
       client.close();
+    }
+  }
+
+  void _cancelDial() {
+    final client = _dialClient;
+    _dialClient = null;
+    client?.close(force: true);
+  }
+
+  void _track(Future<void> work) {
+    final settled = work.catchError((Object _) {});
+    _pending.add(settled);
+    unawaited(settled.then((_) => _pending.remove(settled)));
+  }
+
+  // Call after disconnect. A late opener must close its channel before a
+  // replacement with the same device identity may leave the activity gate.
+  void releaseWhenQuiescent(void Function() release) {
+    if (_pending.isEmpty) {
+      release();
+    } else {
+      unawaited(_waitForQuiescence().then((_) => release()));
+    }
+  }
+
+  Future<void> _waitForQuiescence() async {
+    while (_pending.isNotEmpty) {
+      await Future.wait(List.of(_pending));
     }
   }
 
@@ -149,7 +197,7 @@ class XiaozhiWebSocketManager {
     final ready = Completer<void>();
     _connection = ready;
     final epoch = ++_generation;
-    unawaited(_attempt(url, token, epoch, ready));
+    _track(_attempt(url, token, epoch, ready));
     return ready.future;
   }
 
@@ -162,24 +210,24 @@ class XiaozhiWebSocketManager {
     try {
       final uri = endpointFor(url, token);
       _set(XiaozhiConnectionState.connecting);
-      final socket = await _openSocket(uri, {
-            'device-id': deviceId,
-            'client-id': clientId ?? deviceId,
-            'protocol-version': '1',
-            if (token.isNotEmpty) 'Authorization': 'Bearer $token',
-          })
-          .then((socket) {
-            // A dial may complete after user cancellation/timeout. It cannot
-            // install listeners or emit frames for the replacement profile.
-            if (epoch != _generation) {
-              unawaited(_closeSocket(socket));
-              throw const XiaozhiConnectionException(
-                XiaozhiConnectionFailure.cancelled,
-              );
-            }
-            return socket;
-          })
-          .timeout(timeout);
+      if (epoch != _generation) return;
+      final opener = _customOpener ?? _openNative;
+      final dial = opener(uri, {
+        'device-id': deviceId,
+        'client-id': clientId ?? deviceId,
+        'protocol-version': '1',
+        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+      }).then((socket) async {
+        if (epoch != _generation) {
+          await _closeSocket(socket);
+          throw const XiaozhiConnectionException(
+            XiaozhiConnectionFailure.cancelled,
+          );
+        }
+        return socket;
+      });
+      _track(dial.then<void>((_) {}));
+      final socket = await dial.timeout(timeout);
       if (epoch != _generation) {
         await _closeSocket(socket);
         return;
@@ -187,7 +235,16 @@ class XiaozhiWebSocketManager {
       _channel = socket;
       final hello = Completer<String>();
       _hello = hello;
-      final verified = hello.future.timeout(timeout);
+      final verified = hello.future.timeout(
+        timeout,
+        onTimeout:
+            () =>
+                throw XiaozhiConnectionException(
+                  checkOnly
+                      ? XiaozhiConnectionFailure.helloMissing
+                      : XiaozhiConnectionFailure.timedOut,
+                ),
+      );
       _set(XiaozhiConnectionState.awaitingHello);
       _sub = socket.stream.listen(
         (packet) => _receive(epoch, packet),
@@ -221,10 +278,15 @@ class XiaozhiWebSocketManager {
     } catch (error) {
       if (epoch != _generation) return;
       ++_generation;
+      _cancelDial();
       final kind = switch (error) {
         XiaozhiConnectionException(:final failure) => failure,
         WebSocketException(httpStatusCode: 401 || 403) =>
           XiaozhiConnectionFailure.unauthorized,
+        WebSocketException(:final httpStatusCode)
+            when checkOnly && httpStatusCode != null =>
+          XiaozhiConnectionFailure.httpRejected,
+        TlsException() when checkOnly => XiaozhiConnectionFailure.tls,
         TimeoutException() => XiaozhiConnectionFailure.timedOut,
         _ => XiaozhiConnectionFailure.unavailable,
       };
@@ -256,7 +318,7 @@ class XiaozhiWebSocketManager {
         final id = decoded['session_id'];
         if (decoded['type'] == 'hello' &&
             id is String &&
-            id.isNotEmpty &&
+            id.trim().isNotEmpty &&
             (decoded['transport'] == null ||
                 decoded['transport'] == 'websocket')) {
           final hello = _hello;
@@ -266,12 +328,13 @@ class XiaozhiWebSocketManager {
         }
         return;
       }
-      if (isReady &&
+      if (!checkOnly &&
+          isReady &&
           (decoded['session_id'] == null ||
               decoded['session_id'] == sessionId)) {
         onMessage(decoded);
       }
-    } else if (isReady && packet is List<int>) {
+    } else if (!checkOnly && isReady && packet is List<int>) {
       onMessage(packet);
     }
   }
@@ -289,13 +352,17 @@ class XiaozhiWebSocketManager {
     if (!isReady) {
       _rejectHello(
         unauthorized
-            ? XiaozhiConnectionFailure.unauthorized
+            ? (checkOnly
+                ? XiaozhiConnectionFailure.closedBeforeHello
+                : XiaozhiConnectionFailure.unauthorized)
+            : checkOnly
+            ? XiaozhiConnectionFailure.helloMissing
             : XiaozhiConnectionFailure.unavailable,
       );
       return;
     }
     ++_generation;
-    unawaited(_teardown());
+    _track(_teardown());
     final failure =
         unauthorized
             ? XiaozhiConnectionFailure.unauthorized
@@ -342,15 +409,19 @@ class XiaozhiWebSocketManager {
     _channel = null;
     _hello = null;
     sessionId = null;
+    final close = socket == null ? null : _closeSocket(socket);
     try {
-      await sub?.cancel();
+      await sub?.cancel().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // Closing the socket is still required if stream cancellation stalls.
     } finally {
-      if (socket != null) await _closeSocket(socket);
+      await close;
     }
   }
 
   Future<void> disconnect() async {
     ++_generation;
+    _cancelDial();
     _retry?.cancel();
     _retry = null;
     _retries = 0;

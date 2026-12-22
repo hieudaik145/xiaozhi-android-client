@@ -9,6 +9,8 @@ import 'package:ai_assistant/screens/xiaozhi_config_selector_screen.dart';
 import 'package:ai_assistant/widgets/conversation_tile.dart';
 import 'package:ai_assistant/widgets/slidable_delete_tile.dart';
 import 'package:flutter/rendering.dart';
+import 'package:ai_assistant/utils/offline_history_search.dart';
+import 'package:ai_assistant/screens/offline_history_search_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -22,35 +24,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
 
-  // Keep this local to Vietnamese search. Cover precomposed vowels as well
-  // as keyboard input using decomposed tone/shape marks.
-  static const _vowels = {
-    'a': 'àáạảãâầấậẩẫăằắặẳẵ',
-    'e': 'èéẹẻẽêềếệểễ',
-    'i': 'ìíịỉĩ',
-    'o': 'òóọỏõôồốộổỗơờớợởỡ',
-    'u': 'ùúụủũưừứựửữ',
-    'y': 'ỳýỵỷỹ',
-    'd': 'đ',
-  };
-  static final _accented = {
-    for (final group in _vowels.entries)
-      for (final code in group.value.runes) code: group.key,
-  };
-  static final _marks = RegExp(r'[\u0300-\u0303\u0306\u0309\u031b\u0323]');
-  static final _spaces = RegExp(r'\s+');
-
-  static String _searchKey(String value) {
-    final raw = value.toLowerCase().replaceAll(_marks, '');
-    return raw.runes
-        .map((code) => _accented[code] ?? String.fromCharCode(code))
-        .join()
-        .trim()
-        .replaceAll(_spaces, ' ');
-  }
-
   void _updateSearch(String value) {
-    setState(() => _query = _searchKey(value));
+    setState(() => _query = normalizeVietnameseSearch(value));
   }
 
   List<Conversation> _matching(List<Conversation> source) =>
@@ -59,8 +34,12 @@ class _HomeScreenState extends State<HomeScreen> {
           : source
               .where(
                 (conversation) =>
-                    _searchKey(conversation.title).contains(_query) ||
-                    _searchKey(conversation.lastMessage).contains(_query),
+                    normalizeVietnameseSearch(
+                      conversation.title,
+                    ).contains(_query) ||
+                    normalizeVietnameseSearch(
+                      conversation.lastMessage,
+                    ).contains(_query),
               )
               .toList();
 
@@ -139,7 +118,21 @@ class _HomeScreenState extends State<HomeScreen> {
           top: false,
           bottom: false,
           child: Column(
-            children: [_buildSearchBar(), Expanded(child: _buildBody())],
+            children: [
+              _buildSearchBar(),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 20),
+                  child: TextButton(
+                    key: const ValueKey('home-history-search'),
+                    onPressed: _openHistorySearch,
+                    child: const Text('Tìm trong tin nhắn'),
+                  ),
+                ),
+              ),
+              Expanded(child: _buildBody()),
+            ],
           ),
         ),
         floatingActionButton: Container(
@@ -180,9 +173,19 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _openHistorySearch() {
+    final query = _searchController.text;
+    _searchFocusNode.unfocus();
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => OfflineHistorySearchScreen(initialQuery: query),
+      ),
+    );
+  }
+
   Widget _buildSearchBar() {
     return Container(
-      margin: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+      margin: const EdgeInsets.fromLTRB(20, 16, 20, 0),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
