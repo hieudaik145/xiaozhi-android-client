@@ -560,6 +560,9 @@ class XiaozhiService {
     if (_discardLateAutoReply || auto?.interrupting == true) return;
     if (packet is List<int>) {
       if (auto != null) {
+        if (_isCurrentAuto(auto)) {
+          _wakeDiagnostics?.noteReplyPacket(packet.length);
+        }
         _observeAutoOutput(auto);
       }
       diagnostics?.count(VoiceMetric.downlinkFrames);

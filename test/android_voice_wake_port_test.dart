@@ -113,6 +113,7 @@ class _Playback implements VoiceWakePlayback {
   int acquisitions = 0;
   int releases = 0;
   int played = 0;
+  void Function(int)? onFakePcmAccepted;
   var drain = Completer<bool>();
   Completer<bool>? focus;
   @override
@@ -124,7 +125,12 @@ class _Playback implements VoiceWakePlayback {
   @override
   Future<void> release() async => releases++;
   @override
-  Future<void> play(Uint8List packet) async => played++;
+  Future<void> play(Uint8List packet) async {
+    played++;
+    // Synthetic PCM acceptance only; no speaker/decoder involved.
+    onFakePcmAccepted?.call(640);
+  }
+
   @override
   Future<void> stop() async {}
   @override
@@ -180,6 +186,12 @@ class _Fixture {
     this.beforeFollowup,
     this.followupHandshakeLimit = const Duration(seconds: 2),
   }) {
+    final timings = VoiceWakeDiagnostics(
+      VoiceWakeDiagScope.foreground,
+      markers.add,
+    );
+    playback.onFakePcmAccepted =
+        VoiceWakePlayerQueueDiagnostics(timings).accepted;
     controller = VoiceHomeController(
       createPort: (_) => throw StateError('Legacy port is not expected.'),
       wakeDiagnostics: VoiceWakeDiagnostics(
@@ -191,10 +203,7 @@ class _Fixture {
             profile,
             capture: capture,
             playback: playback,
-            diagnostics: VoiceWakeDiagnostics(
-              VoiceWakeDiagScope.foreground,
-              markers.add,
-            ),
+            diagnostics: timings,
             detector: () => detector,
             activity: XiaozhiNetworkActivity(),
             openSocket: opener,
@@ -303,10 +312,15 @@ void main() {
       f.capture.wake();
       await until(() => peer.audio.isNotEmpty);
       for (var turn = 0; turn < 3; turn++) {
-        peer.tts('start');
-        await until(() => f.controller.phase == VoiceHomePhase.replying);
+        f.capture.feed(20);
+        peer.sockets.single.add('{"type":"stt","text":"Fixture"}');
+        if (turn != 1) peer.tts('start');
         peer.sockets.single.add(<int>[123]);
-        await until(() => f.playback.played == turn + 1);
+        await until(() => f.controller.phase == VoiceHomePhase.replying);
+        if (turn == 1)
+          peer.tts('start'); // Binary reply can precede TTS control.
+        peer.sockets.single.add(<int>[124]);
+        await until(() => f.playback.played == (turn + 1) * 2);
         peer.tts('stop');
         await Future<void>.delayed(const Duration(milliseconds: 400));
         // Follow-up clock cannot expire before the actual player drain.
@@ -339,6 +353,20 @@ void main() {
       await until(() => peer.closed == 1);
       expect(f.controller.phase, VoiceHomePhase.wakeStandby);
       expect(f.capture.opens, 1);
+      final packets =
+          f.markers
+              .where((r) => r.event == VoiceWakeDiagEvent.firstReplyPacket)
+              .toList();
+      final pcm =
+          f.markers
+              .where((r) => r.event == VoiceWakeDiagEvent.firstPcmAccepted)
+              .toList();
+      expect(packets.map((r) => r.turn), [1, 2, 3]);
+      expect(pcm.map((r) => r.turn), [1, 2, 3]);
+      for (var i = 0; i < 3; i++) {
+        expect(pcm[i].scope, packets[i].scope);
+        expect(pcm[i].elapsedMs, greaterThanOrEqualTo(packets[i].elapsedMs));
+      }
     },
   );
   test(

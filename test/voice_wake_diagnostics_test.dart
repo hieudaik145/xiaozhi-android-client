@@ -58,6 +58,67 @@ void main() {
     expect(entries.last.bytes, 1560);
   });
 
+  test('same-clock first reply packet and PCM once per measured user turn', () {
+    final records = <VoiceWakeDiagRecord>[];
+    final d = VoiceWakeDiagnostics(VoiceWakeDiagScope.lockTurn, records.add)
+      ..begin();
+    final queue = VoiceWakePlayerQueueDiagnostics(d);
+    d.noteReplyPacket(9); // No accepted user turn.
+    for (var turn = 1; turn <= 3; turn++) {
+      d.beginVoiceTurn();
+      d.noteDirectSpeech();
+      d.mark(VoiceWakeDiagEvent.sttAccepted);
+      d.noteReplyPacket(0);
+      d.noteReplyPacket(8);
+      d.noteReplyPacket(7);
+      queue.accepted(640);
+      queue.accepted(640);
+      d.mark(VoiceWakeDiagEvent.replyDrained);
+      d.endVoiceTurn();
+      d.noteReplyPacket(9); // A delayed packet cannot open a new turn.
+      queue.accepted(640);
+      final measured = records.where((r) => r.turn == turn).toList();
+      expect(
+        measured.map((r) => r.event),
+        containsAllInOrder([
+          VoiceWakeDiagEvent.sttAccepted,
+          VoiceWakeDiagEvent.firstReplyPacket,
+          VoiceWakeDiagEvent.firstPcmAccepted,
+          VoiceWakeDiagEvent.replyDrained,
+        ]),
+      );
+      final stt = measured.singleWhere(
+        (r) => r.event == VoiceWakeDiagEvent.sttAccepted,
+      );
+      expect(stt.lastDirectSpeechMs, isNotNull);
+      expect(stt.lastDirectSpeechMs!, lessThanOrEqualTo(stt.elapsedMs));
+      final packet = measured.singleWhere(
+        (r) => r.event == VoiceWakeDiagEvent.firstReplyPacket,
+      );
+      final pcm = measured.singleWhere(
+        (r) => r.event == VoiceWakeDiagEvent.firstPcmAccepted,
+      );
+      expect(pcm.elapsedMs, greaterThanOrEqualTo(packet.elapsedMs));
+      expect(pcm.scope, packet.scope);
+      expect(pcm.toLogLine(), contains('turn=$turn'));
+    }
+    expect(
+      records.where((r) => r.event == VoiceWakeDiagEvent.firstReplyPacket),
+      hasLength(3),
+    );
+    expect(
+      records.where((r) => r.event == VoiceWakeDiagEvent.firstPcmAccepted),
+      hasLength(3),
+    );
+    queue.finish();
+    d.end(VoiceWakeDiagReason.completed);
+    d.noteReplyPacket(8);
+    expect(
+      records.where((r) => r.event == VoiceWakeDiagEvent.firstReplyPacket),
+      hasLength(3),
+    );
+  });
+
   test('classified connection errors remain distinct and exclude detail', () {
     final values = XiaozhiConnectionFailure.values;
     expect(

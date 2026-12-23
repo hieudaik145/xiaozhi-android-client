@@ -298,10 +298,12 @@ class AndroidVoiceWakePort implements HomeWakePort {
           // Continue VAD during upload to bound extra background audio while
           // waiting for a reply. Keep a short silence tail for server VAD;
           // never rewind/replay if a server needs different end timing.
+          final decision = _vad!.classify(view);
+          if (decision == VoiceWakeDecision.speech) {
+            _diagnostics.noteDirectSpeech();
+          }
           wire.quietFrames =
-              _vad!.classify(view) == VoiceWakeDecision.quiet
-                  ? wire.quietFrames + 1
-                  : 0;
+              decision == VoiceWakeDecision.quiet ? wire.quietFrames + 1 : 0;
           if (!wire.audio.enqueue(Uint8List.fromList(view), _maxQueue)) {
             _fail(VoiceWakeDiagReason.queueLimit);
           }
@@ -310,6 +312,10 @@ class AndroidVoiceWakePort implements HomeWakePort {
             wire.sealed = true;
             _diagnostics.mark(
               VoiceWakeDiagEvent.inputSealed,
+              reason:
+                  wire.quietFrames >= 75
+                      ? VoiceWakeDiagReason.silenceTail
+                      : VoiceWakeDiagReason.inputLimit,
               frames: wire.inputFrames,
               bytes: wire.inputFrames * 640,
             );
@@ -357,6 +363,9 @@ class AndroidVoiceWakePort implements HomeWakePort {
                 _vadWindow.where((v) => v == VoiceWakeDecision.speech).length >=
                     _requiredDirectSpeechFrames)) {
           _wake();
+          if (vote == VoiceWakeDecision.speech) {
+            _diagnostics.noteDirectSpeech();
+          }
         }
       }
     } catch (_) {
@@ -407,6 +416,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
       onAutoReplyDrained: () {
         if (_owns(wire)) {
           _diagnostics.mark(VoiceWakeDiagEvent.replyDrained);
+          _diagnostics.endVoiceTurn();
           if (continuous) {
             unawaited(_beginFollowup(wire));
           } else {
@@ -426,6 +436,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
     while (_ring.length > preFrames) {
       _wipe(_ring.removeFirst());
     }
+    _diagnostics.beginVoiceTurn();
     _diagnostics.mark(
       VoiceWakeDiagEvent.vadAccepted,
       frames: _ring.length,
@@ -487,6 +498,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
       throw StateError('Phiên âm thanh hiện không khả dụng.');
     }
     _focus = true;
+    _diagnostics.mark(VoiceWakeDiagEvent.playbackFocusReady);
   }
 
   void _onWire(_WakeWire wire, XiaozhiServiceEvent event) {
@@ -566,6 +578,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
     wire.quietFrames = 0;
     wire.inputFrames = 0;
     wire.audio.resetInput();
+    _diagnostics.beginVoiceTurn();
     if (!wire.engine.resumeAutoVoiceAfterDrain()) {
       _fail(VoiceWakeDiagReason.wireFailure);
       return;
@@ -623,6 +636,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
     if (_closed || _faulted) return;
     _failure = reason;
     _diagnostics.mark(VoiceWakeDiagEvent.failed, reason: reason);
+    _diagnostics.endVoiceTurn();
     _faulted = true;
     _armed = false;
     _deadline?.cancel();
@@ -666,6 +680,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
     if (!_closed) {
       _diagnostics.mark(VoiceWakeDiagEvent.stopRequested, reason: _failure);
     }
+    _diagnostics.endVoiceTurn();
     _closed = true;
     _armed = false;
     _deadline?.cancel();

@@ -226,6 +226,7 @@ class AndroidLockWakeController extends ChangeNotifier {
     final profile = _profile;
     if (profile == null || !_current(generation)) return;
     final capture = _PostCueCapture(_diag);
+    final turnDiagnostics = VoiceWakeDiagnostics(VoiceWakeDiagScope.lockTurn);
     late final _LockTurn turn;
     bool current() =>
         _current(generation) && identical(_turn, turn) && !_finishingTurn;
@@ -233,7 +234,7 @@ class AndroidLockWakeController extends ChangeNotifier {
       bridge: _bridge,
       delegate:
           _testOutput ??
-          _LockWakeOutput(_diag, (reason) {
+          _LockWakeOutput(turnDiagnostics, (reason) {
             if (current())
               unawaited(stop(reason: reason).catchError((Object _) {}));
           }),
@@ -264,7 +265,7 @@ class AndroidLockWakeController extends ChangeNotifier {
               if (!current()) throw StateError('Lượt nói đã kết thúc.');
               await _bridge.call('followup${followupWindow.inSeconds}');
             },
-            diagnostics: VoiceWakeDiagnostics(VoiceWakeDiagScope.lockTurn),
+            diagnostics: turnDiagnostics,
           );
       turn = _LockTurn(generation, port, capture);
       _turn = turn;

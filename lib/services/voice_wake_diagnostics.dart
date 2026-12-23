@@ -40,6 +40,9 @@ enum VoiceWakeDiagEvent {
   socketWriteFailed,
   replyTerminalTimeout,
   audioQueued,
+  firstReplyPacket,
+  firstPcmAccepted,
+  playbackFocusReady,
   playerFeedSummary,
   playbackDrainFailed,
   replyDrained,
@@ -103,6 +106,8 @@ enum VoiceWakeDiagReason {
   helloMissing,
   checkInProgress,
   completed,
+  silenceTail,
+  inputLimit,
 }
 
 final class VoiceWakeDiagRecord {
@@ -113,6 +118,8 @@ final class VoiceWakeDiagRecord {
     this.reason,
     this.frames,
     this.bytes,
+    this.turn,
+    this.lastDirectSpeechMs,
   );
 
   final VoiceWakeDiagScope scope;
@@ -121,6 +128,8 @@ final class VoiceWakeDiagRecord {
   final VoiceWakeDiagReason? reason;
   final int? frames;
   final int? bytes;
+  final int? turn;
+  final int? lastDirectSpeechMs;
 
   static final _upper = RegExp('[A-Z]');
   static String _label(Enum value) =>
@@ -136,6 +145,9 @@ final class VoiceWakeDiagRecord {
       if (why != null) 'reason=${_label(why)}',
       if (frames != null) 'frames=$frames',
       if (bytes != null) 'bytes=$bytes',
+      if (turn != null) 'turn=$turn',
+      if (lastDirectSpeechMs != null)
+        'last_direct_speech_ms=$lastDirectSpeechMs',
     ].join(' ');
   }
 }
@@ -151,9 +163,51 @@ final class VoiceWakeDiagnostics {
   final VoiceWakeDiagScope scope;
   final void Function(VoiceWakeDiagRecord)? _sink;
   Stopwatch? _clock;
+  int _turnOrdinal = 0;
+  bool _turnActive = false;
+  bool _firstPacket = false;
+  bool _firstPcm = false;
+  int? _lastDirectSpeechMs;
+
+  /// A local, nonpersistent ordinal. Only fresh local speech opens a measured
+  /// turn; late packets after a verified drain do not open another one.
+  void beginVoiceTurn() {
+    if (!kDebugMode || _clock == null) return;
+    _turnOrdinal = _bounded(_turnOrdinal + 1)!;
+    _turnActive = true;
+    _firstPacket = false;
+    _firstPcm = false;
+    _lastDirectSpeechMs = null;
+  }
+
+  void endVoiceTurn() {
+    _turnActive = false;
+    _lastDirectSpeechMs = null;
+  }
+
+  /// The last direct local VAD classification is an approximate input marker,
+  /// not an acoustic endpoint or the backend's end-of-speech decision.
+  void noteDirectSpeech() {
+    if (!kDebugMode || !_turnActive || _clock == null) return;
+    _lastDirectSpeechMs = _bounded(_clock!.elapsedMilliseconds);
+  }
+
+  void noteReplyPacket(int bytes) {
+    if (!kDebugMode || !_turnActive || _firstPacket || bytes <= 0) return;
+    _firstPacket = true;
+    mark(VoiceWakeDiagEvent.firstReplyPacket);
+  }
+
+  void notePcmAccepted() {
+    if (!kDebugMode || !_turnActive || !_firstPacket || _firstPcm) return;
+    _firstPcm = true;
+    mark(VoiceWakeDiagEvent.firstPcmAccepted);
+  }
 
   void begin() {
     if (!kDebugMode || _clock != null) return;
+    _turnOrdinal = 0;
+    endVoiceTurn();
     _clock = Stopwatch()..start();
     mark(VoiceWakeDiagEvent.attemptStarted);
   }
@@ -172,6 +226,12 @@ final class VoiceWakeDiagnostics {
       reason,
       _bounded(frames),
       _bounded(bytes),
+      _turnActive ? _turnOrdinal : null,
+      _turnActive &&
+              (event == VoiceWakeDiagEvent.sttAccepted ||
+                  event == VoiceWakeDiagEvent.inputSealed)
+          ? _lastDirectSpeechMs
+          : null,
     );
     final sink = _sink;
     try {
@@ -193,6 +253,7 @@ final class VoiceWakeDiagnostics {
       frames: frames,
       bytes: bytes,
     );
+    endVoiceTurn();
     _clock = null;
   }
 
@@ -213,6 +274,7 @@ final class VoiceWakePlayerQueueDiagnostics {
 
   void accepted(int bytes) {
     if (!kDebugMode || bytes <= 0) return;
+    _diag.notePcmAccepted();
     if (_frames == 0) _diag.mark(VoiceWakeDiagEvent.audioQueued);
     _frames = VoiceWakeDiagnostics._bounded(_frames + 1)!;
     _bytes = VoiceWakeDiagnostics._bounded(_bytes + bytes)!;
