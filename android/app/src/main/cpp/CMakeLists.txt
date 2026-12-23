@@ -4,7 +4,7 @@ set(web third_party/webrtc)
 set(spl ${web}/common_audio/signal_processing)
 set(vad ${web}/common_audio/vad)
 
-add_library(robotai_vad SHARED
+set(robotai_vad_sources
     robotai_vad.c
     ${vad}/vad_core.c
     ${vad}/vad_filterbank.c
@@ -24,6 +24,27 @@ add_library(robotai_vad SHARED
     ${spl}/vector_scaling_operations.c
     ${web}/rtc_base/checks.cc)
 
+# Opt-in test of the exact Android wrapper and vendored source list on a host.
+option(ROBOTAI_VAD_HOST_SMOKE "Build the synthetic native VAD parity test" OFF)
+if(ROBOTAI_VAD_HOST_SMOKE)
+    if(ANDROID)
+        message(FATAL_ERROR "ROBOTAI_VAD_HOST_SMOKE needs a host compiler")
+    endif()
+    enable_testing()
+    add_executable(robotai_vad_host_smoke
+        tests/robotai_vad_host_smoke.c ${robotai_vad_sources})
+    target_include_directories(robotai_vad_host_smoke PRIVATE third_party)
+    target_compile_features(robotai_vad_host_smoke PRIVATE c_std_11 cxx_std_14)
+    if(WIN32)
+        target_compile_definitions(robotai_vad_host_smoke PRIVATE WEBRTC_WIN)
+    else()
+        target_compile_definitions(robotai_vad_host_smoke PRIVATE WEBRTC_POSIX)
+    endif()
+    add_test(NAME robotai_vad_host_smoke COMMAND robotai_vad_host_smoke)
+    return()
+endif()
+
+add_library(robotai_vad SHARED ${robotai_vad_sources})
 target_include_directories(robotai_vad PRIVATE third_party)
 target_compile_definitions(robotai_vad PRIVATE WEBRTC_POSIX)
 target_compile_features(robotai_vad PRIVATE c_std_11 cxx_std_14)

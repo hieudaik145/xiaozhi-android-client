@@ -18,6 +18,18 @@
 - Trong TTS, cấm uplink và bỏ mẫu khỏi đường thu; cuối TTS đợi con trỏ playback native và acoustic tail. Không gửi lại `listen.start` sau khi drain trọn lượt; đóng wire, xóa queue và đặt lại VAD, giữ recorder duy nhất để chờ câu tiếp. Không thấy kết thúc phản hồi trong 60 giây hoặc không xác nhận được drain sẽ thoát; không coi đó là im lặng. Màn khóa, lifecycle, ngừng stream, profile và lỗi focus có đường hủy.
 - Cài đặt NDK 27.0.12077973 và CMake 3.22.1 để build. Kiểm APK thử b22: cả bốn ABI của VAD có ELF load segment 16 KB và APK qua kiểm tra ZIP alignment; **libopus hiện có vẫn có ELF load segment 4 KB**. Vì vậy không coi cả APK là hỗ trợ máy 16 KB.
 
+## Kiểm tra native VAD trên máy phát triển
+
+Chạy từ gốc repo với CMake 3.22.1+, Ninja và GCC/Clang host (Windows: MinGW-w64 GCC trên PATH):
+
+```sh
+cmake -S android/app/src/main/cpp -B build/vad-host -G Ninja -DROBOTAI_VAD_HOST_SMOKE=ON
+cmake --build build/vad-host
+ctest --test-dir build/vad-host --output-on-failure
+```
+
+Test dùng cùng mã C và danh sách nguồn WebRTC như bản Android, so sánh với API công khai trên một VAD độc lập, kiểm tra reset và tái hiện nhiễu ngắn bằng PCM tổng hợp. Không cần mic, mạng hoặc tệp ghi âm.
+
 ## Nghiệm thu trên máy thật còn thiếu
 
 1. **Câu đầu và phiên mạng:** dùng chính hồ sơ muốn thử, người dùng kiểm soát mic. Mỗi điều kiện Wi‑Fi tốt/yếu thử ít nhất 20 câu tiếng Việt ngắn và 10 câu dài, có âm đầu nhỏ và ngắt quãng. Ghi tỉ lệ bỏ sót/cụt âm đầu, trigger → hello → lượt gửi → âm đầu trả lời (p50/p95 nếu mẫu đủ), timeout, ngữ cảnh sau phiên mới. Kiểm thêm mất mạng sau trigger rồi phục hồi không phát lại câu cũ.
