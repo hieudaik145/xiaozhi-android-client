@@ -23,6 +23,37 @@ class AudioUtil {
   static bool _releasingRecorder = false;
   static bool _wakeAttemptedNative = false;
   static Object? _wakeOwner;
+  static Object? _externalMicOwner;
+
+  /// Reserve synchronously before probing the legacy native recorder. A failed
+  /// platform stop can leave it active after the Dart flags have been cleared.
+  /// An asynchronous cancellation may release this lease; never adopt or clear
+  /// a newer owner's reservation when the stale probe returns.
+  static Future<void> reserveExternalCapture(Object owner) async {
+    if (_externalMicOwner != null ||
+        _wakeOwner != null ||
+        _isRecording ||
+        _openingRecorder ||
+        _legacyStop != null ||
+        _releasingRecorder) {
+      throw StateError('Mic đang được sử dụng.');
+    }
+    _externalMicOwner = owner;
+    try {
+      final nativeActive = await _recorder.isRecording();
+      if (!identical(_externalMicOwner, owner) || nativeActive) {
+        throw StateError('Mic chưa sẵn sàng.');
+      }
+    } catch (_) {
+      releaseExternalCapture(owner);
+      rethrow;
+    }
+  }
+
+  static void releaseExternalCapture(Object owner) {
+    if (identical(owner, _externalMicOwner)) _externalMicOwner = null;
+  }
+
   static Future<void>? _wakeOpening;
   static bool _muted = false;
   static int _playEpoch = 0;
@@ -119,7 +150,8 @@ class AudioUtil {
     bool requestPermission = true,
     bool Function()? mayStart,
   }) async {
-    if (_wakeOwner != null ||
+    if (_externalMicOwner != null ||
+        _wakeOwner != null ||
         _openingRecorder ||
         _legacyStop != null ||
         _releasingRecorder) {
@@ -150,7 +182,8 @@ class AudioUtil {
     required void Function(Uint8List) onPcm,
     required void Function() onInputLost,
   }) {
-    if (_wakeOwner != null ||
+    if (_externalMicOwner != null ||
+        _wakeOwner != null ||
         _openingRecorder ||
         _isRecording ||
         _legacyStop != null ||
@@ -356,7 +389,8 @@ class AudioUtil {
   /// work settles. Confirm native state rather than trusting the Dart flag on
   /// a failed plugin stop, then release the audio session.
   static Future<void> releaseHomeRecorder() async {
-    if (_wakeOwner != null ||
+    if (_externalMicOwner != null ||
+        _wakeOwner != null ||
         _openingRecorder ||
         _legacyStop != null ||
         _releasingRecorder) {
