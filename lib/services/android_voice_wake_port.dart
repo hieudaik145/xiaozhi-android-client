@@ -127,6 +127,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
     this.followupHandshakeLimit = const Duration(seconds: 2),
     this.coldLimit = const Duration(seconds: 4),
     this.turnLimit = const Duration(seconds: 60),
+    this.recognitionLimit = const Duration(seconds: 10),
   }) : _capture = capture ?? _DeviceWakeCapture(),
        _createDetector = detector ?? _DeviceWakeDetector.new,
        _isForeground =
@@ -164,6 +165,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
   final Duration followupHandshakeLimit;
   final Duration coldLimit;
   final Duration turnLimit;
+  final Duration recognitionLimit;
   final _listeners = <XiaozhiServiceListener>{};
   final _framer = PcmFrameBuffer(bytesPerFrame: 640);
   final _ring = ListQueue<Uint8List>();
@@ -171,7 +173,13 @@ class AndroidVoiceWakePort implements HomeWakePort {
   // Retention ceilings, not behavior promises. 20ms PCM frames at 16kHz.
   static const _maxRing = 15;
   static const _preFrames = 13;
-  static const _postKeywordPreFrames = 8;
+  // A short transient can receive several direct VAD votes. A post-keyword
+  // utterance requires 200 ms direct speech within 360 ms. Keep 400 ms of
+  // pre-roll so waiting for those votes does not clip the onset.
+  static const _postKeywordMaxRing = 22;
+  static const _postKeywordPreFrames = 20;
+  static const _postKeywordVoteWindowFrames = 18;
+  static const _postKeywordRequiredDirectFrames = 10;
   static const _maxQueue = 250;
   // 400 ms of actual PCM, independent of callback pacing or chunk size.
   static const _settlingFrames = 20;
@@ -295,9 +303,9 @@ class AndroidVoiceWakePort implements HomeWakePort {
         final wire = _wire;
         if (wire != null && !wire.awaitingFollowup) {
           if (wire.audio.muted || wire.sealed) continue;
-          // Continue VAD during upload to bound extra background audio while
-          // waiting for a reply. Keep a short silence tail for server VAD;
-          // never rewind/replay if a server needs different end timing.
+          // Continue local VAD during upload. Retain a bounded silence tail
+          // and send an explicit endpoint after the final complete Opus frame.
+          // The server need not infer utterance end from the client's silence.
           final decision = _vad!.classify(view);
           if (decision == VoiceWakeDecision.speech) {
             _diagnostics.noteDirectSpeech();
@@ -322,7 +330,11 @@ class AndroidVoiceWakePort implements HomeWakePort {
             wire.audio.seal(() {
               if (_owns(wire) && !wire.replying) {
                 _diagnostics.mark(VoiceWakeDiagEvent.inputDrained);
-                _phase?.call(VoiceHomePhase.wakeProcessing);
+                if (!wire.engine.finishEndpointedAutoInput()) {
+                  _fail(VoiceWakeDiagReason.wireFailure);
+                  return;
+                }
+                _awaitRecognition(wire);
               }
             });
           }
@@ -344,24 +356,33 @@ class AndroidVoiceWakePort implements HomeWakePort {
         }
         final decision = _vad!.classify(view);
         final vote =
-            decision == VoiceWakeDecision.quiet ||
-                    (!_postKeyword && !_hasUsableSignal(view))
+            decision == VoiceWakeDecision.quiet || !_hasUsableSignal(view)
                 ? VoiceWakeDecision.quiet
                 : decision;
         _ring.addLast(Uint8List.fromList(view));
-        if (_ring.length > _maxRing) _wipe(_ring.removeFirst());
+        if (_ring.length > (_postKeyword ? _postKeywordMaxRing : _maxRing)) {
+          _wipe(_ring.removeFirst());
+        }
         _vadWindow.addLast(vote);
-        final windowFrames = _postKeyword ? 4 : _voteWindowFrames;
-        final requiredFrames = _postKeyword ? 3 : _requiredSpeechFrames;
+        final windowFrames =
+            _postKeyword ? _postKeywordVoteWindowFrames : _voteWindowFrames;
         if (_vadWindow.length > windowFrames) _vadWindow.removeFirst();
-        // Hangover may bridge a gap, but a click followed by room noise
-        // cannot get all its qualifying votes from the classifier's tail.
-        if (vote != VoiceWakeDecision.quiet &&
-            _vadWindow.where((v) => v != VoiceWakeDecision.quiet).length >=
-                requiredFrames &&
-            (_postKeyword ||
-                _vadWindow.where((v) => v == VoiceWakeDecision.speech).length >=
-                    _requiredDirectSpeechFrames)) {
+        final direct =
+            _vadWindow.where((v) => v == VoiceWakeDecision.speech).length;
+        // Post-cue/manual bypass is not evidence of a question: require fresh
+        // direct speech with AC signal, not hangover or the beep's tail.
+        // Ordinary foreground wake retains its existing direct + total gate.
+        final qualified =
+            _postKeyword
+                ? vote == VoiceWakeDecision.speech &&
+                    direct >= _postKeywordRequiredDirectFrames
+                : vote != VoiceWakeDecision.quiet &&
+                    direct >= _requiredDirectSpeechFrames &&
+                    _vadWindow
+                            .where((v) => v != VoiceWakeDecision.quiet)
+                            .length >=
+                        _requiredSpeechFrames;
+        if (qualified) {
           _wake();
           if (vote == VoiceWakeDecision.speech) {
             _diagnostics.noteDirectSpeech();
@@ -413,6 +434,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
       openSocket: _openSocket,
       networkActivity: _activity,
       requestMicInAudio: false,
+      clientEndpointedAutoVoice: true,
       onAutoReplyDrained: () {
         if (_owns(wire)) {
           _diagnostics.mark(VoiceWakeDiagEvent.replyDrained);
@@ -482,7 +504,9 @@ class AndroidVoiceWakePort implements HomeWakePort {
       if (!wire.replying) {
         _phase?.call(
           wire.audio.inputDrained
-              ? VoiceHomePhase.wakeProcessing
+              ? wire.recognized
+                  ? VoiceHomePhase.wakeProcessing
+                  : VoiceHomePhase.wakeRecognizing
               : VoiceHomePhase.listening,
         );
       }
@@ -501,6 +525,23 @@ class AndroidVoiceWakePort implements HomeWakePort {
     _diagnostics.mark(VoiceWakeDiagEvent.playbackFocusReady);
   }
 
+  void _awaitRecognition(_WakeWire wire) {
+    if (!_owns(wire) || wire.replying) return;
+    if (wire.recognized) {
+      _phase?.call(VoiceHomePhase.wakeProcessing);
+      return;
+    }
+    _phase?.call(VoiceHomePhase.wakeRecognizing);
+    wire.recognitionDeadline?.cancel();
+    wire.recognitionDeadline = Timer(recognitionLimit, () {
+      if (_owns(wire) && !wire.recognized && !wire.replying) {
+        _diagnostics.mark(VoiceWakeDiagEvent.recognitionTimeout);
+        _diagnostics.endVoiceTurn();
+        _retire(wire);
+      }
+    });
+  }
+
   void _onWire(_WakeWire wire, XiaozhiServiceEvent event) {
     if (!_owns(wire)) return;
     if (event.type == XiaozhiServiceEventType.disconnected ||
@@ -512,9 +553,19 @@ class AndroidVoiceWakePort implements HomeWakePort {
       );
       return;
     }
+    if (event.type == XiaozhiServiceEventType.userMessage &&
+        event.data is String &&
+        (event.data as String).trim().isNotEmpty &&
+        !wire.awaitingFollowup &&
+        !wire.replying) {
+      wire.recognized = true;
+      wire.recognitionDeadline?.cancel();
+      if (wire.audio.inputDrained) _phase?.call(VoiceHomePhase.wakeProcessing);
+    }
     if (event.type == XiaozhiServiceEventType.autoVoicePhase) {
       switch (event.data) {
         case XiaozhiAutoVoicePhase.playing:
+          wire.recognitionDeadline?.cancel();
           wire.replying = true;
           wire.awaitingFollowup = false;
           wire.followupRevision++;
@@ -575,6 +626,9 @@ class AndroidVoiceWakePort implements HomeWakePort {
     _deadline?.cancel();
     wire.awaitingFollowup = false;
     wire.sealed = false;
+    wire.recognized = false;
+    wire.recognitionDeadline?.cancel();
+    wire.recognitionDeadline = null;
     wire.quietFrames = 0;
     wire.inputFrames = 0;
     wire.audio.resetInput();
@@ -583,7 +637,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
       _fail(VoiceWakeDiagReason.wireFailure);
       return;
     }
-    while (_ring.length > _preFrames) {
+    while (_ring.length > (_postKeyword ? _postKeywordPreFrames : _preFrames)) {
       _wipe(_ring.removeFirst());
     }
     while (_ring.isNotEmpty) {
@@ -599,6 +653,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
 
   void _retire(_WakeWire wire) {
     _deadline?.cancel();
+    wire.recognitionDeadline?.cancel();
     _armed = false;
     wire.audio.invalidate();
     _wire = null;
@@ -640,6 +695,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
     _faulted = true;
     _armed = false;
     _deadline?.cancel();
+    _wire?.recognitionDeadline?.cancel();
     _wire?.audio.invalidate();
     _clearLocalBuffers();
     _emit(
@@ -687,6 +743,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
     _phase = null;
     _clearLocalBuffers();
     final wire = _wire;
+    wire?.recognitionDeadline?.cancel();
     wire?.audio.invalidate();
     // Start both stops without waiting for a late hello to release mic.
     final stopCapture = _stopCapture();
@@ -735,6 +792,8 @@ class _WakeWire {
   int followupRevision = 0;
   bool replying = false;
   bool sealed = false;
+  bool recognized = false;
+  Timer? recognitionDeadline;
   int quietFrames = 0;
   int inputFrames = 0;
 }

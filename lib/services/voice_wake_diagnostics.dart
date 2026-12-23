@@ -26,6 +26,7 @@ enum VoiceWakeDiagEvent {
   inputSummary,
   inputSealed,
   inputDrained,
+  recognitionTimeout,
   dialStart,
   socketOpened,
   helloAccepted,

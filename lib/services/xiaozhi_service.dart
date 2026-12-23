@@ -103,6 +103,9 @@ class _AutoVoiceTurn {
   _AutoVoiceTurn(this.sessionId);
   final String? sessionId;
   bool gated = false;
+  // Only client-endpointed Home turns use these per-turn flags.
+  bool inputEnded = false;
+  bool hasUplink = false;
   bool terminal = false;
   bool draining = false;
   bool interrupting = false;
@@ -156,6 +159,7 @@ class XiaozhiService {
     VoiceWakeDiagnostics? wakeDiagnostics,
     this.requestMicInAudio = true,
     this.onAutoReplyDrained,
+    this.clientEndpointedAutoVoice = false,
     Duration connectionTimeout = const Duration(seconds: 10),
     Duration firstTextTimeout = const Duration(seconds: 15),
     Duration textStopTimeout = const Duration(seconds: 30),
@@ -197,6 +201,9 @@ class XiaozhiService {
   // A single-turn foreground wake can retire its wire before a rearm rather
   // than sending a second listen.start to the server while returning to VAD.
   final void Function()? onAutoReplyDrained;
+  // Home already owns local VAD/end-of-utterance; use the wire's manual
+  // endpoint protocol while retaining the local auto playback/follow-up state.
+  final bool clientEndpointedAutoVoice;
   bool _homeRecorderAttempted = false;
   final bool _voiceDiagnosticsEnabled;
   VoiceDiagnostics? _voiceDiagnostics;
@@ -511,7 +518,7 @@ class XiaozhiService {
         {
           'type': 'listen',
           'state': 'start',
-          'mode': 'auto',
+          'mode': clientEndpointedAutoVoice ? 'manual' : 'auto',
           'session_id': call.sessionId,
         },
         diagnostics,
@@ -525,6 +532,8 @@ class XiaozhiService {
     call.terminal = false;
     call.verifiedDrainRevision = null;
     call.gated = false;
+    call.inputEnded = false;
+    call.hasUplink = false;
     call.warned = false;
     _audio.setMuted(_muted);
     _autoPhase(XiaozhiAutoVoicePhase.listening);
@@ -861,7 +870,8 @@ class XiaozhiService {
           {
             'type': 'listen',
             'state': 'start',
-            'mode': mode,
+            'mode':
+                mode == 'auto' && clientEndpointedAutoVoice ? 'manual' : mode,
             'session_id': sessionId,
           },
           diagnostics,
@@ -885,7 +895,10 @@ class XiaozhiService {
               );
               return;
             }
-            if (mode == 'auto' && (_autoVoice == null || _autoVoice!.gated)) {
+            if (mode == 'auto' &&
+                (_autoVoice == null ||
+                    _autoVoice!.gated ||
+                    _autoVoice!.inputEnded)) {
               diagnostics?.count(VoiceMetric.autoUplinkDropped);
               return;
             }
@@ -894,6 +907,11 @@ class XiaozhiService {
             }
             try {
               _socket.send(bytes);
+              if (mode == 'auto' &&
+                  clientEndpointedAutoVoice &&
+                  bytes.isNotEmpty) {
+                _autoVoice?.hasUplink = true;
+              }
               if (kDebugMode && _wakeDiagnostics != null) {
                 if (_wakeUplinkFrames < 100000) _wakeUplinkFrames++;
                 _wakeUplinkBytes =
@@ -947,6 +965,40 @@ class XiaozhiService {
 
   Future<void> startListeningCall() => startListening(mode: 'auto');
 
+  /// Called only after the Home VAD-owned PCM queue has synchronously
+  /// emitted its final complete packet. End the upstream utterance without
+  /// cancelling the local auto turn, its TTS receiver or its same-wire followup.
+  bool finishEndpointedAutoInput() {
+    final call = _autoVoice;
+    if (!clientEndpointedAutoVoice ||
+        call == null ||
+        !_isCurrentAuto(call) ||
+        _mode != 'auto' ||
+        call.interrupting ||
+        call.gated ||
+        _muted ||
+        !call.hasUplink)
+      return false;
+    if (call.inputEnded) return true;
+    call.inputEnded =
+        true; // deny subsequent frames, including on write failure.
+    try {
+      _writeVoiceControl(
+        {
+          'type': 'listen',
+          'state': 'stop',
+          'mode': 'manual',
+          'session_id': call.sessionId,
+        },
+        _activeVoiceDiagnostics,
+        VoiceMetric.listenStopQueued,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> _stopCapture({
     required bool flush,
     bool abort = false,
@@ -954,6 +1006,9 @@ class XiaozhiService {
   }) async {
     if (!_capturing) return false;
     final mode = _mode;
+    // An explicit cancellation is not another successful utterance endpoint.
+    // Normal Chat/Call modes retain their existing stop semantics.
+    final sendAbort = abort || (mode == 'auto' && clientEndpointedAutoVoice);
     if (_autoVoice != null) _cancelAutoVoice();
     final diagnostics = _activeVoiceDiagnostics;
     bool stopQueued = false;
@@ -975,7 +1030,7 @@ class XiaozhiService {
             (expectedSessionId == null ||
                 _socket.sessionId == expectedSessionId)) {
           _writeVoiceControl(
-            abort
+            sendAbort
                 ? {'type': 'abort', 'session_id': _socket.sessionId}
                 : {
                   'type': 'listen',
@@ -984,9 +1039,9 @@ class XiaozhiService {
                   'session_id': _socket.sessionId,
                 },
             diagnostics,
-            abort ? VoiceMetric.abortQueued : VoiceMetric.listenStopQueued,
+            sendAbort ? VoiceMetric.abortQueued : VoiceMetric.listenStopQueued,
           );
-          stopQueued = !abort;
+          stopQueued = !sendAbort;
         }
       } finally {
         _wakeDiagnostics?.mark(
@@ -1001,7 +1056,7 @@ class XiaozhiService {
           diagnostics?.waitForManualReply();
         } else {
           diagnostics?.finish(
-            abort
+            sendAbort
                 ? VoiceDiagnosticEnd.aborted
                 : isConnected
                 ? VoiceDiagnosticEnd.stopped

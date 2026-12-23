@@ -277,7 +277,8 @@ class AndroidLockWakeController extends ChangeNotifier {
                 reason: VoiceWakeDiagReason.commandWindow,
               ).catchError((Object _) {}),
             );
-        } else if (turn.phase != VoiceHomePhase.wakeProcessing &&
+        } else if (turn.phase != VoiceHomePhase.wakeRecognizing &&
+            turn.phase != VoiceHomePhase.wakeProcessing &&
             turn.phase != VoiceHomePhase.replying &&
             turn.phase != VoiceHomePhase.wakeReturning) {
           _finishTurn(turn);
@@ -386,6 +387,8 @@ class AndroidLockWakeController extends ChangeNotifier {
           case VoiceHomePhase.listening:
             unawaited(_extendSpeech(turn));
             _changed('Đang gửi câu hỏi…');
+          case VoiceHomePhase.wakeRecognizing:
+            _changed('Đang nhận diện câu hỏi…');
           case VoiceHomePhase.wakeProcessing:
             _changed('Đang đợi phản hồi…');
           case VoiceHomePhase.wakeReturning:

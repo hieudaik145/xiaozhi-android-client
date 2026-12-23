@@ -73,6 +73,7 @@ class VoiceHomeView extends StatelessWidget {
         VoiceHomePhase.connecting,
         VoiceHomePhase.listening,
         VoiceHomePhase.replying,
+        VoiceHomePhase.wakeRecognizing,
         VoiceHomePhase.wakeProcessing,
         VoiceHomePhase.awaitingFollowup,
         VoiceHomePhase.stopping,
@@ -98,12 +99,28 @@ class VoiceHomeView extends StatelessWidget {
           mic: 'Mic tạm ngừng',
           mood: SignalFaceMood.speaking,
         );
-      if (lock.contains('gửi') ||
-          lock.contains('phản hồi') ||
-          lock.contains('kết nối'))
+      if (lock.contains('nhận diện'))
+        return (
+          title: 'Đang nhận diện',
+          mic: 'Chờ chuyển giọng nói thành chữ',
+          mood: SignalFaceMood.connecting,
+        );
+      if (lock.contains('kết nối'))
+        return (
+          title: 'Đang kết nối',
+          mic: 'Chuẩn bị gửi câu hỏi',
+          mood: SignalFaceMood.connecting,
+        );
+      if (lock.contains('gửi'))
+        return (
+          title: 'Mình đang nghe',
+          mic: 'Đang gửi giọng nói',
+          mood: SignalFaceMood.listening,
+        );
+      if (lock.contains('phản hồi'))
         return (
           title: 'Đang nghĩ',
-          mic: 'Đang xử lý câu hỏi',
+          mic: 'Đã nhận diện câu hỏi',
           mood: SignalFaceMood.connecting,
         );
       if (lock.contains('câu hỏi'))
@@ -160,9 +177,19 @@ class VoiceHomeView extends StatelessWidget {
         mic: 'Mic tạm ngừng',
         mood: SignalFaceMood.speaking,
       ),
-      VoiceHomePhase.wakeProcessing || VoiceHomePhase.connecting => (
+      VoiceHomePhase.wakeRecognizing => (
+        title: 'Đang nhận diện',
+        mic: 'Chờ chuyển giọng nói thành chữ',
+        mood: SignalFaceMood.connecting,
+      ),
+      VoiceHomePhase.connecting => (
+        title: 'Đang kết nối',
+        mic: 'Chuẩn bị gửi câu hỏi',
+        mood: SignalFaceMood.connecting,
+      ),
+      VoiceHomePhase.wakeProcessing => (
         title: 'Đang nghĩ',
-        mic: 'Đang xử lý câu hỏi',
+        mic: 'Đã nhận diện câu hỏi',
         mood: SignalFaceMood.connecting,
       ),
       VoiceHomePhase.error => (

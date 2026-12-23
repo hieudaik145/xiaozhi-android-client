@@ -160,6 +160,7 @@ const _variants = <String, List<String>>{
     'off',
     'keyword',
     'listening',
+    'recognizing',
     'thinking',
     'speaking',
     'follow',
@@ -336,6 +337,7 @@ Future<void> _render(
       final homeVariant = variant.replaceAll('-controls', '');
       final phase = switch (homeVariant) {
         'listening' => VoiceHomePhase.listening,
+        'recognizing' => VoiceHomePhase.wakeRecognizing,
         'thinking' => VoiceHomePhase.wakeProcessing,
         'speaking' => VoiceHomePhase.replying,
         'follow' => VoiceHomePhase.awaitingFollowup,

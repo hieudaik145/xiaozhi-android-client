@@ -39,8 +39,18 @@ class _Bridge implements LockWakeBridge {
   void detach() => _receiver = null;
 
   void emit(String event, [Object? data]) => _receiver?.call(event, data);
-  void pcm(int value) {
-    emit('pcm', Uint8List(640)..fillRange(0, 640, value));
+  void pcm(int value, {bool dcOnly = false}) {
+    final frame = Uint8List(640);
+    if (dcOnly) {
+      frame.fillRange(0, 640, value);
+    } else if (value != 0) {
+      final samples = ByteData.sublistView(frame);
+      samples.setInt16(0, value, Endian.little);
+      for (var i = 1; i < 320; i++) {
+        samples.setInt16(i * 2, i.isOdd ? 512 : -512, Endian.little);
+      }
+    }
+    emit('pcm', frame);
   }
 
   @override
@@ -69,7 +79,11 @@ class _Bridge implements LockWakeBridge {
 class _Vad implements VoiceWakeDetector {
   @override
   VoiceWakeDecision classify(Uint8List pcm) =>
-      pcm.first >= 7 ? VoiceWakeDecision.hangover : VoiceWakeDecision.quiet;
+      pcm.first == 79
+          ? VoiceWakeDecision.hangover
+          : pcm.first >= 7
+          ? VoiceWakeDecision.speech
+          : VoiceWakeDecision.quiet;
   @override
   void close() {}
   @override
@@ -195,10 +209,90 @@ class _Fixture {
     bridge.pcm(9);
     bridge.pcm(10);
     bridge.pcm(11);
+    // Initial bridge buffer is bounded; subsequent frames arrive only once
+    // the asynchronous post-cue port has had a chance to attach.
+    unawaited(
+      Future<void>.delayed(const Duration(milliseconds: 15), () {
+        for (var n = 12; n <= 18; n++) {
+          bridge.pcm(n);
+        }
+      }),
+    );
   }
 }
 
 void main() {
+  test(
+    'post-cue hangover and DC never open a wire; fresh speech still does',
+    () async {
+      final peer = await _Peer.bind();
+      final f = _Fixture(peer);
+      await f.arm();
+      f.bridge.emit('state', 'command');
+      f.bridge.emit('keyword');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      for (var i = 0; i < 12; i++) {
+        f.bridge.pcm(79); // AC present but only VAD hangover.
+      }
+      for (var i = 0; i < 12; i++) {
+        f.bridge.pcm(9, dcOnly: true); // Direct vote with no usable AC signal.
+      }
+      // b34 false wake was a brief direct-voiced transient (~80 ms).
+      for (var i = 0; i < 4; i++) {
+        f.bridge.pcm(10);
+      }
+      for (var i = 0; i < 20; i++) {
+        f.bridge.pcm(0);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(peer.sockets, isEmpty);
+      expect(
+        f.markers.where((m) => m.event == VoiceWakeDiagEvent.dialStart),
+        isEmpty,
+      );
+      // No sentence: native command timeout returns to keyword standby.
+      f.bridge.emit('commandExpired');
+      await until(() => f.bridge.actions.contains('rearm'));
+      expect(peer.sockets, isEmpty);
+      f.command();
+      await until(() => peer.audio.isNotEmpty);
+      expect(peer.sockets, hasLength(1));
+      expect(
+        f.markers.where((m) => m.event == VoiceWakeDiagEvent.vadAccepted),
+        hasLength(1),
+      );
+    },
+  );
+  test(
+    'post-keyword command drains then signals one upstream endpoint',
+    () async {
+      final peer = await _Peer.bind();
+      final f = _Fixture(peer);
+      await f.arm();
+      f.command();
+      await until(() => peer.audio.isNotEmpty);
+      for (var i = 0; i < 80; i++) {
+        f.bridge.pcm(0);
+      }
+      await until(() => peer.controls.any((m) => m['state'] == 'stop'));
+      final listen = peer.controls.where((m) => m['type'] == 'listen').toList();
+      expect(listen.map((m) => m['state']), ['start', 'stop']);
+      expect(listen.every((m) => m['mode'] == 'manual'), true);
+      expect(jsonDecode(peer.messages.last as String)['state'], 'stop');
+      peer.send({'type': 'stt', 'text': 'Fixture'});
+      peer.send({'type': 'tts', 'state': 'start'});
+      peer.sockets.single.add(<int>[111]);
+      await until(() => f.output.played == 1);
+      peer.send({'type': 'tts', 'state': 'stop'});
+      f.output.drain.complete(true);
+      await until(() => peer.closed == 1 && f.bridge.actions.contains('rearm'));
+      expect(peer.controls.where((m) => m['state'] == 'stop'), hasLength(1));
+      expect(
+        f.markers.where((m) => m.event == VoiceWakeDiagEvent.listenStopQueued),
+        hasLength(1),
+      );
+    },
+  );
   test(
     'missing manual ownership event times out closed and rejects late event',
     () async {
@@ -240,7 +334,7 @@ void main() {
       }
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(peer.sockets, isEmpty);
-      for (final n in [7, 8, 9, 10, 11]) {
+      for (var n = 7; n <= 18; n++) {
         f.bridge.pcm(n);
       }
       await until(() => peer.audio.isNotEmpty);
@@ -394,15 +488,18 @@ void main() {
         f.markers.where((m) => m.event == VoiceWakeDiagEvent.dialStart),
         isEmpty,
       );
-      for (final i in [0, 7, 8, 9, 10, 11]) {
+      f.bridge.pcm(0);
+      for (var i = 7; i <= 18; i++) {
         f.bridge.pcm(i);
       }
-      await until(() => peer.audio.length == 2);
+      await until(() => peer.audio.length == 4);
       expect(peer.controls.map((m) => m['type']), ['hello', 'listen']);
       expect(peer.controls.last['state'], 'start');
       expect(peer.audio, [
         [0, 7, 8],
         [9, 10, 11],
+        [12, 13, 14],
+        [15, 16, 17],
       ]);
       final hold = f.bridge.held = Completer<void>();
       peer.send({'type': 'tts', 'state': 'start'});
@@ -423,7 +520,7 @@ void main() {
       }
       peer.send({'type': 'tts', 'state': 'stop'});
       await Future<void>.delayed(const Duration(milliseconds: 35));
-      expect(peer.audio.length, 2);
+      expect(peer.audio.length, 4);
       expect(f.bridge.actions.where((s) => s == 'rearm'), isEmpty);
       f.output.drain.complete(true);
       await until(() => peer.closed == 1 && f.bridge.actions.contains('rearm'));

@@ -82,7 +82,7 @@ function face(phase='keyword'){
 }
 const ROUTES=[
  {id:'boot',group:'Khởi động & Home',title:'Khởi động',src:'widgets/robotai_boot_view.dart',variants:['loading'],note:'Splash tĩnh cùng logo · không bật mic khi mở app.'},
- {id:'home',group:'Khởi động & Home',title:'Màn robot',src:'screens/voice_home_screen.dart · widgets/voice_home_view.dart',variants:['off','keyword','listening','thinking','speaking','follow','error','no-profile','mic-permission','off-controls','keyword-controls','speaking-controls'],note:'Voice-first. Một lần gọi, nhiều lượt (đã có mã và test offline; chờ kiểm chứng thiết bị). Khay Tin nhắn/Cài đặt/Dừng mic ẩn mặc định; chỉ báo mic luôn rõ.'},
+ {id:'home',group:'Khởi động & Home',title:'Màn robot',src:'screens/voice_home_screen.dart · widgets/voice_home_view.dart',variants:['off','keyword','listening','recognizing','thinking','speaking','follow','error','no-profile','mic-permission','off-controls','keyword-controls','speaking-controls'],note:'Voice-first. Một lần gọi, nhiều lượt (đã có mã và test offline; chờ kiểm chứng thiết bị). Khay Tin nhắn/Cài đặt/Dừng mic ẩn mặc định; chỉ báo mic luôn rõ.'},
  {id:'permissions',group:'Khởi động & Home',title:'Quyền microphone',src:'voice_home_screen.dart · chat_screen.dart',variants:['request','denied','permanent'],note:'Giải thích cục bộ, không tự bật mic, mở Cài đặt Android khi từ chối vĩnh viễn.'},
  {id:'lock',group:'Khởi động & Home',title:'Màn hình khóa (OS)',src:'RobotLockWakeService.kt',variants:['keyword','speaking','follow','off'],note:'Mô phỏng thông báo hệ thống, dừng mic, không lộ phụ đề. 10 phút bản thử nghiệm.'},
  {id:'inbox',group:'Tin nhắn',title:'Danh sách hội thoại',src:'screens/home_screen.dart',variants:['normal','empty','deleted'],note:'Danh sách phụ, tìm hội thoại, tìm tin nhắn offline, tạo mới, ghim/xóa/hoàn tác.'},
@@ -114,8 +114,8 @@ const sample=[
  {title:'Lịch sử trợ lý cũ',snippet:'Bản lưu trên thiết bị',date:'18/12',archived:true}
 ];
 const fake=[['Lịch làm việc hôm nay thế nào?','Bạn có cuộc họp lúc 9 giờ và thời gian tập trung buổi chiều.'],['Còn ngày mai thì sao?','Ngày mai có thêm một cuộc hẹn lúc 10 giờ.'],['Cảm ơn nhé!','Không có gì. Mình luôn sẵn sàng.']];
-const facephase={off:'off',keyword:'keyword',listening:'listening',thinking:'thinking',speaking:'speaking',follow:'follow',error:'error','no-profile':'off','mic-permission':'off',muted:'off'};
-const phaseText={off:['Đang nghỉ','Mic đã tắt.'],keyword:['Chờ “Robot ơi”','Nghe từ khóa tại máy'],listening:['Mời bạn nói','Chờ câu hỏi tại máy'],thinking:['Đang nghĩ','Đang gửi câu hỏi'],speaking:['Đang trả lời','Mic tạm ngừng'],follow:['Mời bạn nói tiếp','Chờ câu tiếp tại máy'],error:['Mất kết nối','Mic đã tắt.'], 'no-profile':['Chọn trợ lý','Mic đã tắt.'], 'mic-permission':['Cần quyền microphone','Mic đã tắt.'],muted:['Đã tắt mic','Không gửi giọng nói']};
+const facephase={off:'off',keyword:'keyword',listening:'listening',recognizing:'thinking',thinking:'thinking',speaking:'speaking',follow:'follow',error:'error','no-profile':'off','mic-permission':'off',muted:'off'};
+const phaseText={off:['Đang nghỉ','Mic đã tắt.'],keyword:['Chờ “Robot ơi”','Nghe từ khóa tại máy'],listening:['Mời bạn nói','Chờ câu hỏi tại máy'],recognizing:['Đang nhận diện','Chờ chuyển giọng nói thành chữ'],thinking:['Đang nghĩ','Đã nhận diện câu hỏi'],speaking:['Đang trả lời','Mic tạm ngừng'],follow:['Mời bạn nói tiếp','Chờ câu tiếp tại máy'],error:['Mất kết nối','Mic đã tắt.'], 'no-profile':['Chọn trợ lý','Mic đã tắt.'], 'mic-permission':['Cần quyền microphone','Mic đã tắt.'],muted:['Đã tắt mic','Không gửi giọng nói']};
 function trayButton(label,icon,act,cls='',disabled=false){return '<button type="button" data-act="'+act+'" class="'+cls+'"'+(disabled?' disabled aria-disabled="true"':'')+'><span class="iconbox">'+ic(icon)+'</span>'+esc(label)+'</button>'}
 function home(v,st){
  if(v.endsWith('-controls')){st={...st,tray:true};v=v.replace('-controls','')}
@@ -256,7 +256,7 @@ function endSession(){wipeTimers();S.variant=S.armed?'keyword':'off';render()}
 function arm(){if(!S.keywordEnabled)return;if(!S.profile){nav('home','no-profile');return}S.turn=0;wipeTimers();S.armed=true;S.variant='keyword';S.route='home';S.tray=false;render()}
 function manual(){if(!S.profile){nav('home','no-profile');return}if(S.route!=='home'||!['off','error','keyword'].includes(S.variant))return;S.turn=0;startIdle('listening')}
 function wake(){if(S.route==='home'&&S.variant==='keyword')startIdle('listening')}
-function speech(){if(S.route==='home'&&['listening','follow'].includes(S.variant)){wipeTimers();S.turn++;S.variant='thinking';render();processing=setTimeout(()=>{if(S.route==='home'&&S.variant==='thinking'){S.variant='speaking';render()}},900)}}
+function speech(){if(S.route==='home'&&['listening','follow'].includes(S.variant)){wipeTimers();S.turn++;S.variant='recognizing';render();processing=setTimeout(()=>{if(S.route==='home'&&S.variant==='recognizing'){S.variant='thinking';render();processing=setTimeout(()=>{if(S.route==='home'&&S.variant==='thinking'){S.variant='speaking';render()}},600)}},400)}}
 function drain(){if(S.route==='home'&&S.variant==='speaking'){if(S.mode==='continuous')startIdle('follow');else endSession()}}
 function stop(){wipeTimers();S.armed=false;S.route='home';S.variant='off';S.tray=false;render()}
 function onAct(action){

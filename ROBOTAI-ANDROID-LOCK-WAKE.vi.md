@@ -80,3 +80,20 @@ Bắt đầu lọc log rồi bật chế độ. Thử câu gọi, sau đó chọ
 - `dial_start → hello_accepted` đo kết nối lạnh; `playback_focus_ready` xác nhận lấy focus ban đầu. `stt_accepted → first_reply_packet` gồm các khâu backend/mạng đến gói audio đầu tiên, không phải riêng LLM. `first_reply_packet → first_pcm_accepted` đo đến PCM được plugin nhận, không chứng minh âm thanh đã phát ra loa. So sánh trong cùng scope và số lượt; nếu thiếu marker, ghi chưa đo.
 - `input_sealed` có lý do `silence_tail` hoặc `input_limit`. Giữ nguyên ngưỡng đuôi im lặng 75 khung và giới hạn 750 khung, không xem đóng đầu vào cục bộ là `listen.stop` hoặc thời điểm server hoàn tất STT.
 - Gói trễ sau mốc drain không được mở lượt đo mới. Do giao thức không có ID riêng mỗi lượt, chưa thể phân biệt gói trễ đến sau khi đã chấp nhận câu hỏi mới. Cần thời gian server tương ứng để phân rã STT, LLM và TTS.
+
+## Kết thúc câu hỏi do client quyết định (b33)
+
+- Home wake, chạm để nói trên Home và lượt nói tiếp dùng VAD cục bộ. Khi bắt đầu lượt, wire gửi `listen.start` với `mode=manual` (cùng giao thức kết thúc chủ động như giữ để nói trong Chat); state machine nội bộ vẫn là auto để giữ phụ đề, đóng uplink khi TTS, đợi drain và nghe câu tiếp trên cùng phiên.
+- Sau 75 khung yên lặng hoặc giới hạn 750 khung, khoá đầu vào; gửi hết khung Opus hoàn chỉnh theo thứ tự rồi gửi đúng một `listen.stop` của cùng phiên. Không tự gửi lại khi đã huỷ hoặc chưa có dữ liệu. Lượt mới chỉ mở sau VAD mới và playback drain đã xác nhận. Không chỉnh ngưỡng VAD, không thay model từ khoá.
+- Log `input_sealed -> input_drained -> listen_stop_queued -> stt_accepted -> first_reply_packet` tách quyết định đầu cuối ở client và phản hồi server. Queued không chứng minh server đã nhận. Đo trên máy chủ thật vẫn cần kiểm thử.
+- Chat giữ để nói và Call auto thông thường không đổi mode. Test loopback thử server chỉ trả lời sau stop, hai lượt liên tiếp cùng socket, hủy trước endpoint, và đường post-keyword native giả.
+
+### B34: cổng hậu âm báo yêu cầu giọng nói trực tiếp
+
+Cổng nhận câu lệnh sau âm báo hoặc chạm khi đang chờ dùng mic đã chạy. Từ b34, cần 4 khung giọng nói trực tiếp trong 6 khung gần nhất, khung hiện tại cũng là tiếng nói trực tiếp có AC RMS tối thiểu 24/32768; hangover hoặc DC không được tính. Pre-roll tăng lên 13 khung (260 ms) để giữ đầu câu. Chỉ gọi từ khóa mà chưa nói câu hỏi thì không mở socket; hết cửa sổ câu lệnh quay lại chờ.
+
+### B35: loại câu ảo ngắn và trạng thái chờ ASR
+
+- B34 vẫn có đoạn nhiễu được VAD nhận trực tiếp ngay cả khi người dùng cho biết chưa nói. B35 yêu cầu 10 khung trực tiếp có tín hiệu AC trong 18 khung gần nhất (200 ms / 360 ms, khung hiện tại trực tiếp), áp dụng post-keyword, chạm khi đang armed và câu tiếp. Pre-roll 20 khung (400 ms), ring tối đa 22 khung để giữ đầu câu; foreground VAD cũ không đổi.
+- Khi queue đã drain và gửi endpoint, UI hiện Đang nhận diện, chưa phải Đang nghĩ. Khi nhận STT không rỗng mới hiện Đang nghĩ; nếu TTS đến trước thì chuyển Đang trả lời. Sau 10 giây không STT hoặc TTS, hủy wire và trở lại trạng thái chờ, ghi recognition_timeout. Không khẳng định ASR đã nhận hay server đã xử lý chỉ vì listen.stop được xếp thành công.
+- Đây là tuning và giới hạn UX có test fixture, chưa phải bằng chứng thiết bị thật hoặc tỷ lệ kích nhầm đã đạt. Đo lại câu ngắn, tiếng nói ngay sau cue, gọi lại, tap khi armed và tiếng nền trước khi merge.

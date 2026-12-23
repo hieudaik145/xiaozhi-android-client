@@ -185,6 +185,7 @@ class _Fixture {
     this.firstSpeechLimit,
     this.beforeFollowup,
     this.followupHandshakeLimit = const Duration(seconds: 2),
+    this.recognitionLimit = const Duration(seconds: 10),
   }) {
     final timings = VoiceWakeDiagnostics(
       VoiceWakeDiagScope.foreground,
@@ -210,6 +211,7 @@ class _Fixture {
             isForeground: () => true,
             coldLimit: coldLimit,
             turnLimit: turnLimit,
+            recognitionLimit: recognitionLimit,
             beforeFollowup: beforeFollowup,
             followupHandshakeLimit: followupHandshakeLimit,
             continuous: continuous,
@@ -240,6 +242,7 @@ class _Fixture {
   final Duration? firstSpeechLimit;
   final Duration coldLimit;
   final Duration turnLimit;
+  final Duration recognitionLimit;
   final XiaozhiSocketOpener? opener;
   final capture = _Capture();
   final playback = _Playback();
@@ -262,6 +265,128 @@ class _Fixture {
 }
 
 void main() {
+  test(
+    'sealed input without STT returns to waiting without holding a socket',
+    () async {
+      final peer = await _Peer.start(automaticHello: true);
+      final f = _Fixture(
+        peer,
+        recognitionLimit: const Duration(milliseconds: 400),
+      );
+      await f.initialize();
+      await f.controller.armWake();
+      f.capture.settle();
+      f.capture.wake();
+      await until(() => peer.audio.isNotEmpty);
+      for (var i = 0; i < 80; i++) {
+        f.capture.feed(0);
+      }
+      await until(() => f.controller.phase == VoiceHomePhase.wakeRecognizing);
+      await until(
+        () => peer.json.where((m) => m['state'] == 'stop').length == 1,
+      );
+      await until(
+        () =>
+            peer.closed == 1 &&
+            f.controller.phase == VoiceHomePhase.wakeStandby,
+      );
+      expect(
+        f.markers.where(
+          (m) => m.event == VoiceWakeDiagEvent.recognitionTimeout,
+        ),
+        hasLength(1),
+      );
+      expect(f.capture.opens, 1);
+      expect(f.capture.active, true);
+      // A new real command can still use the same local recorder.
+      f.capture.wake();
+      await until(() => peer.sockets.length == 2);
+    },
+  );
+  test(
+    'local endpoint sends one manual listen.stop after audio and reuses wire for followup',
+    () async {
+      final peer = await _Peer.start(automaticHello: true);
+      final f = _Fixture(peer, continuous: true);
+      await f.initialize();
+      await f.controller.armWake();
+      f.capture.settle();
+      f.capture.wake();
+      await until(() => peer.audio.isNotEmpty);
+      for (var turn = 1; turn <= 2; turn++) {
+        // Model a PTT-like server that cannot reply before an explicit stop.
+        for (var i = 0; i < 80; i++) {
+          f.capture.feed(0);
+        }
+        await until(
+          () =>
+              peer.json
+                  .where((m) => m['type'] == 'listen' && m['state'] == 'stop')
+                  .length ==
+              turn,
+        );
+        final controls = peer.json.where((m) => m['type'] == 'listen').toList();
+        expect(controls.map((m) => m['state']), [
+          for (var i = 0; i < turn; i++) ...['start', 'stop'],
+        ]);
+        expect(
+          controls.every(
+            (m) => m['mode'] == 'manual' && m['session_id'] == 'wake-fixture',
+          ),
+          true,
+        );
+        expect(jsonDecode(peer.messages.last as String)['state'], 'stop');
+        expect(peer.sockets, hasLength(1));
+        final sent = peer.audio.length;
+        f.capture.feed(39);
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(peer.audio.length, sent);
+        expect(f.controller.phase, VoiceHomePhase.wakeRecognizing);
+        peer.sockets.single.add('{"type":"stt","text":"Fixture"}');
+        await until(() => f.controller.phase == VoiceHomePhase.wakeProcessing);
+        peer.tts('start');
+        peer.sockets.single.add(<int>[123]);
+        await until(() => f.playback.played == turn);
+        peer.tts('stop');
+        f.playback.drain.complete(true);
+        await until(
+          () => f.controller.phase == VoiceHomePhase.awaitingFollowup,
+        );
+        for (var i = 0; i < 40; i++) {
+          f.capture.feed(0);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(peer.audio.length, sent);
+        if (turn == 1) {
+          f.playback.drain = Completer<bool>();
+          f.capture.wake();
+          await until(() => peer.audio.length > sent);
+        }
+      }
+      expect(
+        f.markers
+            .where((m) => m.event == VoiceWakeDiagEvent.listenStopQueued)
+            .map((m) => m.turn),
+        [1, 2],
+      );
+      await f.controller.pauseAndHide();
+      await until(() => peer.closed == 1);
+      expect(peer.json.where((m) => m['state'] == 'stop'), hasLength(2));
+    },
+  );
+
+  test('cancel before endpoint cannot submit a partial sentence', () async {
+    final peer = await _Peer.start(automaticHello: true);
+    final f = _Fixture(peer);
+    await f.initialize();
+    await f.controller.armWake();
+    f.capture.settle();
+    f.capture.wake();
+    await until(() => peer.audio.isNotEmpty);
+    await f.controller.pauseAndHide();
+    await until(() => peer.closed == 1);
+    expect(peer.json.where((m) => m['state'] == 'stop'), isEmpty);
+  });
   for (final lateAck in [false, true]) {
     test(
       'follow-up handshake times out closed; late ack=$lateAck cannot revive capture',
@@ -887,7 +1012,7 @@ void main() {
       for (var i = 0; i < 80; i++) {
         f.capture.feed(0);
       }
-      await until(() => f.controller.phase == VoiceHomePhase.wakeProcessing);
+      await until(() => f.controller.phase == VoiceHomePhase.wakeRecognizing);
       for (var i = 0; i < 20; i++) {
         f.capture.feed(39);
       }
@@ -896,7 +1021,7 @@ void main() {
       // frames are eligible. Later loud speech is not sent as the same turn.
       await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(peer.audio.expand((frame) => frame), isNot(contains(39)));
-      expect(f.controller.phase, VoiceHomePhase.wakeProcessing);
+      expect(f.controller.phase, VoiceHomePhase.wakeRecognizing);
     },
   );
 

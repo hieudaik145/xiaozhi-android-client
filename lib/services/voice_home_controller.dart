@@ -16,6 +16,7 @@ enum VoiceHomePhase {
   wakeStandby,
   wakeReturning,
   awaitingFollowup,
+  wakeRecognizing,
   wakeProcessing,
   connecting,
   listening,
@@ -173,6 +174,7 @@ class VoiceHomeController extends ChangeNotifier {
       case VoiceHomePhase.wakeStarting:
       case VoiceHomePhase.wakeStandby:
       case VoiceHomePhase.wakeReturning:
+      case VoiceHomePhase.wakeRecognizing:
       case VoiceHomePhase.wakeProcessing:
       case VoiceHomePhase.awaitingFollowup:
       case VoiceHomePhase.listening:

@@ -312,6 +312,7 @@ void main() {
         VoiceHomePhase.wakeStandby,
         VoiceHomePhase.connecting,
         VoiceHomePhase.listening,
+        VoiceHomePhase.wakeRecognizing,
         VoiceHomePhase.wakeProcessing,
         VoiceHomePhase.replying,
         VoiceHomePhase.awaitingFollowup,
@@ -331,7 +332,7 @@ void main() {
         await _primary(tester);
         expect(tester.takeException(), isNull);
       }
-      expect(stops, 8);
+      expect(stops, 9);
     },
   );
   testWidgets('unsupported host has no automatic microphone action', (

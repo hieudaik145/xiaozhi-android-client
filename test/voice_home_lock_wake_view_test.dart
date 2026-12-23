@@ -77,6 +77,16 @@ Future<void> _loadFont(String family, String path) async {
 }
 
 void main() {
+  testWidgets('recognizing does not claim LLM thinking before STT', (
+    tester,
+  ) async {
+    _size(tester, const Size(390, 844));
+    await tester.pumpWidget(_harness(status: 'Đang nhận diện câu hỏi…'));
+    expect(find.text('Đang nhận diện'), findsOneWidget);
+    expect(find.text('Đang nghĩ'), findsNothing);
+    await tester.pumpWidget(_harness(status: 'Đang đợi phản hồi…'));
+    expect(find.text('Đang nghĩ'), findsOneWidget);
+  });
   testWidgets('keyword capture stays off until explicit primary action', (
     tester,
   ) async {
@@ -101,6 +111,7 @@ void main() {
         'Đang bật Hey Robot…',
         'Đang chờ “Hey Robot”',
         'Nói câu hỏi sau tiếng báo',
+        'Đang nhận diện câu hỏi…',
         'Đang đợi phản hồi…',
         'Robot đang trả lời',
         'Mời bạn nói tiếp',
@@ -114,7 +125,7 @@ void main() {
         await _tap(tester, const Key('voice-home-stop'));
         expect(tester.takeException(), isNull);
       }
-      expect(stops, 7);
+      expect(stops, 8);
       expect(
         tester.widget<SignalFace>(find.byType(SignalFace)).mood,
         SignalFaceMood.error,
