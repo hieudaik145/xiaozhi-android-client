@@ -225,13 +225,18 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
       ],
     ),
   );
-  Widget toggle(String title, String sub, bool value, String key) =>
-      SwitchListTile(
-        title: Text(title),
-        subtitle: Text(sub),
-        value: value,
-        onChanged: busy ? null : (v) => change(key, v),
-      );
+  Widget toggle(
+    String title,
+    String sub,
+    bool value,
+    String key, {
+    bool enabled = true,
+  }) => SwitchListTile(
+    title: Text(title),
+    subtitle: Text(sub),
+    value: value,
+    onChanged: busy || !enabled ? null : (v) => change(key, v),
+  );
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.preferences,
@@ -245,15 +250,17 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
           const RobotSection('Bắt đầu'),
           RobotGroup(
             children: [
-              choices(
-                'Cách bắt đầu',
-                'Chạm để nói hoặc gọi tên robot.',
-                [
-                  (VoiceStartMode.touch, 'Chạm để nói'),
-                  (VoiceStartMode.keyword, 'Gọi “$robotWakePhrase”'),
-                ],
-                p.start,
-                'start',
+              const RobotNav(
+                title: 'Chạm để nói',
+                subtitle:
+                    'Luôn có trên khay Home; dùng cả khi đang chờ từ khóa.',
+                icon: Icons.touch_app_outlined,
+              ),
+              toggle(
+                'Cho phép gọi “$robotWakePhrase”',
+                'Bật lựa chọn chờ từ khóa. Vẫn cần bấm Bật chờ gọi trên Home.',
+                p.keywordEnabled,
+                'keywordEnabled',
               ),
             ],
           ),
@@ -282,11 +289,14 @@ class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
             children: [
               toggle(
                 'Cho phép gọi khi khóa màn',
-                'Nghe từ khóa tại máy; có thông báo Dừng mic.',
-                p.lockScreen,
+                p.keywordEnabled
+                    ? 'Nghe từ khóa tại máy; có thông báo Dừng mic.'
+                    : 'Không hoạt động khi gọi bằng từ khóa đang tắt.',
+                p.effectiveLockScreen,
                 'lock',
+                enabled: p.keywordEnabled,
               ),
-              if (p.lockScreen)
+              if (p.effectiveLockScreen)
                 const RobotNav(
                   title: 'Thời hạn phiên chờ',
                   subtitle: 'Bản thử nghiệm · đo pin trước khi mở rộng',

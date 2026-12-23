@@ -2,7 +2,7 @@
 
 ## Phạm vi và nguồn thiết kế
 
-Nguồn thiết kế đã duyệt có SHA-256 `4e21208bff4353ae43ef703f4d20aa284502251dd6fe029a814991367e9c345b`. Bản công khai [`robotai-ui-master-prototype.vi.html`](robotai-ui-master-prototype.vi.html) giữ layout, route ID và logic của v1.1; chỉ đổi tên hồ sơ fixture thành tên chung và cập nhật trạng thái triển khai. SHA-256 bản công khai: `48b193b685fe94175bef3c66608de272d3761abf9bae01ef7959c75da62bc570`. Tài liệu này mô tả mã triển khai, không coi prototype mô phỏng là ảnh ứng dụng. Nhánh triển khai dựa trên đầu PR #8 `068afeb6a73652a48336d5f5aa30cdfc22a759e8`.
+Nguồn thiết kế đã duyệt có SHA-256 `4e21208bff4353ae43ef703f4d20aa284502251dd6fe029a814991367e9c345b`. Bản công khai [`robotai-ui-master-prototype.vi.html`](robotai-ui-master-prototype.vi.html) giữ layout, route ID và logic của v1.1; đổi tên hồ sơ fixture thành tên chung, cập nhật trạng thái triển khai và bổ sung hợp đồng hai cách kích hoạt độc lập (b31). SHA-256 bản công khai: `ca7a8199358f8758eb52ed8685176dd70ee0c82ccb6747f95401ffcdb26e3565`. Tài liệu này mô tả mã triển khai, không coi prototype mô phỏng là ảnh ứng dụng. Nhánh triển khai dựa trên đầu PR #8 `068afeb6a73652a48336d5f5aa30cdfc22a759e8`.
 
 - Home ưu tiên giọng nói, khuôn mặt Signal Face và phụ đề thật từ STT/TTS. Chạm màn hình chỉ hiện/ẩn điều khiển, **không tự bật mic**.
 - Tin nhắn, Cài đặt, hồ sơ, OTA, sửa/xóa và kiểm tra kết nối đều điều hướng toàn màn hình. Không dùng hộp thoại để điều hướng.
@@ -14,10 +14,11 @@ Nguồn thiết kế đã duyệt có SHA-256 `4e21208bff4353ae43ef703f4d20aa284
 
 | Cài đặt | Mặc định / giới hạn | Ý nghĩa |
 |---|---|---|
-| Bắt đầu | Gọi tên robot; có thể chọn Chạm để nói | Tùy mô hình được đóng gói. Không phải công cụ sửa từ khóa tùy ý. |
+| Chạm để nói | Luôn có trên khay Home | Độc lập với từ khóa; chạm khuôn mặt chỉ mở khay, không mở mic. |
+| Cho phép gọi bằng từ khóa | Bật lựa chọn; chưa bật mic | Cần bấm **Bật chờ gọi** trên Home. Migrate `start=touch` thành tắt; `start=keyword` thành bật. Không phải công cụ sửa từ khóa tùy ý. |
 | Sau khi trả lời | Nghe câu tiếp | Có thể đổi thành Chờ gọi lại (một lượt). |
 | Chờ câu tiếp | 15 giây; chọn 5/10/15/30 | Chỉ bắt đầu sau khi bộ phát xác nhận **âm thanh đã phát hết**, không tính từ riêng `tts.stop`. |
-| Gọi khi khóa màn | Tắt | Bật rõ ràng trước khi dùng microphone foreground service khi khóa màn. |
+| Gọi khi khóa màn | Tắt | Chỉ hiệu lực khi tùy chọn từ khóa bật và người dùng đã bật phiên chờ. Khi từ khóa tắt, hiển thị không hoạt động; không mất lựa chọn khóa màn đã lưu. |
 | Âm báo sẵn sàng | Bật | Âm báo sau khi nhận từ khóa; tắt không thay đổi cửa sổ nhận lệnh. |
 | Phụ đề | Bật | Chỉ nội dung STT/TTS được chấp nhận trong phiên hiện tại. Không đưa phụ đề vào thông báo khóa màn. |
 | Giảm chuyển động | Tắt (vẫn theo hệ thống) | Có thể ép giảm chuyển động. Chờ từ khóa dùng biểu cảm tĩnh, khác trạng thái nghỉ tắt mic. |
@@ -45,7 +46,7 @@ Nếu chọn một lượt hoặc cửa sổ nói tiếp hết hạn: đóng k�
 | Route Flutter | Biến thể |
 |---|---|
 | Boot | loading |
-| Home | off, keyword, listening, thinking, speaking, follow, error, no-profile, mic-permission |
+| Home | off, keyword, listening, thinking, speaking, follow, error, no-profile, mic-permission, off-controls, keyword-controls, speaking-controls |
 | Quyền | request, denied, permanent |
 | Tin nhắn | normal, empty, deleted |
 | Quản lý hội thoại | normal |
@@ -55,7 +56,7 @@ Nếu chọn một lượt hoặc cửa sổ nói tiếp hết hạn: đóng k�
 | Ngữ cảnh tin nhắn | normal |
 | Lịch sử cũ | normal, empty |
 | Cài đặt | normal |
-| Giọng nói | continuous, single, lock-enabled |
+| Giọng nói | continuous, single, lock-enabled, keyword-disabled |
 | Giao diện | dark, light |
 | Hồ sơ | normal, empty |
 | Chi tiết hồ sơ | selected, unselected |
@@ -65,7 +66,7 @@ Nếu chọn một lượt hoặc cửa sổ nói tiếp hết hạn: đóng k�
 | Kiểm tra kết nối | running, hello, http-error, closed, timeout |
 | Xác nhận xóa | profile, conversation, failed |
 
-Tổng 20 route Flutter / 64 biến thể + 9 biến thể stress (sáng, 320dp, chữ 200%) + 2 ảnh hồ sơ/chi tiết hồ sơ sáng 390dp. **Route thứ 21 là thông báo/màn khóa của Android**: ảnh Flutter không chứng minh được giao diện OS này. Không gọi 75 PNG là kiểm chứng 21 route trên điện thoại.
+Tổng 20 route Flutter / 68 biến thể + 11 biến thể stress (sáng, 320dp, chữ 200%) + 2 ảnh hồ sơ/chi tiết hồ sơ sáng 390dp. **Route thứ 21 là thông báo/màn khóa của Android**: ảnh Flutter không chứng minh được giao diện OS này. Không gọi 81 PNG là kiểm chứng 21 route trên điện thoại.
 
 ## Cách chạy kiểm chứng
 
@@ -109,3 +110,12 @@ Mã nguồn chức năng `48f3061` (patch 16) đã được chạy bằng Flutte
 Bật toàn bộ bộ ảnh bằng các `--dart-define` thư mục riêng: `ROBOTAI_MASTER_EVIDENCE_DIR`, `ROBOTAI_HOME_EVIDENCE_DIR`, `ROBOTAI_CALL_EVIDENCE_DIR`, `ROBOTAI_PTT_EVIDENCE_DIR`, `ROBOTAI_SETTINGS_EVIDENCE_DIR`, `ROBOTAI_DATE_EVIDENCE_DIR`. Dùng font tiếng Việt và font biểu tượng cho `ROBOTAI_HOME_EVIDENCE_FONT`, `ROBOTAI_HOME_EVIDENCE_ICONS`, `ROBOTAI_CALL_EVIDENCE_FONT`, `ROBOTAI_CALL_EVIDENCE_ICONS`. Không đặt `ROBOTAI_XIAOZHI_OTA_URL` trong lần kiểm tra offline.
 
 Mốc này không thay thế nghiệm thu trên điện thoại: notification Android, microphone/loa thật, khóa màn, ngữ cảnh nhiều lượt trên server, pin, TalkBack và 16KB vẫn phải ghi riêng kết quả hoặc trạng thái chưa kiểm chứng.
+
+## Hai cách kích hoạt độc lập (b31)
+
+- **Chạm để nói** luôn xuất hiện trong khay ẩn của Home. Chạm khuôn mặt chỉ hiện/ẩn khay. **Bật chờ gọi** là nút riêng, chỉ hiện khi tùy chọn từ khóa bật và mic đang tắt. Khi mic hoạt động, có nút **Dừng mic** riêng. Trong lúc đang xử lý/phát/chuyển trạng thái, nút nói vẫn hiện nhưng vô hiệu hóa để tránh hai lượt chồng nhau.
+- Từ nghỉ: chạm mở recorder foreground hiện có; dùng cùng cài đặt nghe tiếp 5/10/15/30s, nhưng kết thúc về mic tắt. Tùy chọn từ khóa bật không tự chuyển phiên thủ công thành always-listening.
+- Từ chờ từ khóa: chạm gửi `manualCommand` có request ID đến service đang sở hữu mic. Native chỉ chấp nhận khi ARMED, Activity có focus/visible, màn bật và chưa khóa, quyền/context/recorder còn hợp lệ. Chuyển thẳng COMMAND; không mở recorder thứ hai, không chờ tiếng báo 340ms. Một frame 20ms đang đọc tại biên chuyển trạng thái bị loại vì generation cũ, không tải đệm âm thanh trước thao tác.
+- Chỉ báo **Mời bạn nói** xuất hiện sau khi sự kiện sở hữu đúng request đến và pipeline đã sẵn sàng. ACK và event được chờ tối đa 2s, có thể đến khác thứ tự. Stop, lifecycle mất foreground trong lúc bàn giao, callback cũ hoặc sự kiện trùng không mở lượt mới. Nếu từ khóa thắng cuộc đua trước, giữ đúng một lượt từ khóa hợp lệ.
+- Cả hai cách đi qua VAD, handshake, buffer giới hạn, cổng upload và continuous-follow-up đã có; không đổi threshold, model, timing markers hay backend. Chờ im lặng vẫn không mở socket/gửi PCM. Thủ công trong phiên native kết thúc sẽ quay về phiên chờ từ khóa đã được bật trước đó.
+- Test JVM `android/host-tests/RobotManualCommandGuardSmoke.kt` chạy predicate sản phẩm, không phải Android OS/AudioRecord thật. Test Flutter gồm migration, mounted Home, permission pending, native token/duplicate/race/lifecycle và loopback. Bộ master bổ sung 4 trạng thái + 2 ảnh Home 320dp/200% (81 ảnh tổng khi bật đầy đủ); cần xem ảnh thực tế trước khi nghiệm thu.

@@ -54,8 +54,11 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
   VoiceHomeController? _controller;
   AndroidLockWakeController? _lockWake;
   bool _askingLockWake = false;
+  bool _manualStarting = false;
+  int _keywordIntent = 0;
   final _faceFocus = FocusNode(debugLabel: 'Robot controls');
-  final _primaryFocus = FocusNode(debugLabel: 'Microphone control');
+  final _primaryFocus = FocusNode(debugLabel: 'Manual microphone control');
+  final _stopFocus = FocusNode(debugLabel: 'Stop microphone');
   final _lockEntryDiag = VoiceWakeDiagnostics(VoiceWakeDiagScope.lockEntry);
   SharedPreferences? _prefs;
   ConfigProvider? _profiles;
@@ -242,6 +245,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
   Future<void> _pause({
     VoiceWakeDiagReason reason = VoiceWakeDiagReason.userStopped,
   }) async {
+    ++_keywordIntent; // navigation/stop permanently cancels a pending arm request.
     _history?.resetSession();
     await Future.wait<void>([
       if (_controller != null) _controller!.pauseAndHide(reason: reason),
@@ -250,7 +254,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
   }
 
   Future<void> _stopFromControls() async {
-    final restoreFocus = _primaryFocus.hasFocus;
+    final restoreFocus = _primaryFocus.hasFocus || _stopFocus.hasFocus;
     await _pause();
     if (mounted && restoreFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -287,6 +291,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
   void dispose() {
     _faceFocus.dispose();
     _primaryFocus.dispose();
+    _stopFocus.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _voicePreferences.removeListener(_changed);
     _voicePreferences.dispose();
@@ -338,21 +343,34 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     final controller = _controller;
     final profile = controller?.profile;
     if (_askingLockWake ||
+        _manualStarting ||
         _opening ||
         lockWake == null ||
+        !_voicePreferences.keywordEnabled ||
         lockWake.active ||
         controller == null ||
+        controller.wakeActive ||
+        controller.cleanupUncertain ||
+        {
+          VoiceHomePhase.connecting,
+          VoiceHomePhase.listening,
+          VoiceHomePhase.replying,
+          VoiceHomePhase.stopping,
+        }.contains(controller.phase) ||
         profile == null ||
         ModalRoute.isCurrentOf(context) != true ||
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
       return;
     }
     _askingLockWake = true;
+    final intent = ++_keywordIntent;
     _lockEntryDiag.begin();
     _lockEntryDiag.mark(VoiceWakeDiagEvent.armRequested);
     var outcome = VoiceWakeDiagReason.startFailed;
     bool visible() =>
         mounted &&
+        intent == _keywordIntent &&
+        _voicePreferences.keywordEnabled &&
         !_opening &&
         controller.foreground &&
         identical(controller.profile, profile) &&
@@ -402,7 +420,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
       lockWake.followupWindow = Duration(
         seconds: _voicePreferences.followupSeconds,
       );
-      lockWake.allowLocked = _voicePreferences.lockScreen;
+      lockWake.allowLocked = _voicePreferences.effectiveLockScreen;
       lockWake.cueEnabled = _voicePreferences.cue;
       await lockWake.start(profile);
       outcome = VoiceWakeDiagReason.completed;
@@ -420,7 +438,11 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         reason: outcome,
       );
       _lockEntryDiag.end(outcome);
-      _askingLockWake = false;
+      if (mounted) {
+        setState(() => _askingLockWake = false);
+      } else {
+        _askingLockWake = false;
+      }
     }
   }
 
@@ -436,6 +458,35 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         content: Text(message),
       ),
     );
+  }
+
+  Future<void> _startManual() async {
+    final controller = _controller;
+    if (_opening ||
+        _askingLockWake ||
+        _manualStarting ||
+        !_ready ||
+        controller == null ||
+        !controller.foreground ||
+        ModalRoute.isCurrentOf(context) != true ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
+      return;
+    setState(() => _manualStarting = true);
+    try {
+      final lock = _lockWake;
+      if (lock?.active == true) {
+        // Reuse the service's mic; never open the ordinary recorder in parallel.
+        if (lock!.canStartManual) await lock.startManual();
+        return;
+      }
+      if (!controller.supportsWake ||
+          controller.wakeActive ||
+          controller.cleanupUncertain)
+        return;
+      await controller.armWake();
+    } finally {
+      if (mounted) setState(() => _manualStarting = false);
+    }
   }
 
   bool _openingMicSettings = false;
@@ -504,6 +555,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
           child: VoiceHomeView(
             faceFocusNode: _faceFocus,
             primaryFocusNode: _primaryFocus,
+            stopFocusNode: _stopFocus,
             phase:
                 _loadFailed
                     ? VoiceHomePhase.error
@@ -516,57 +568,42 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
             lockWakeStatus: _lockWake?.status,
             captionsEnabled: _voicePreferences.captions,
             reduceMotion: _voicePreferences.reduceMotion,
-            keywordMode: _voicePreferences.start == VoiceStartMode.keyword,
+            keywordEnabled: _voicePreferences.keywordEnabled,
             keywordName: robotWakePhrase,
             onPrimary:
-                (_voicePreferences.start == VoiceStartMode.keyword
-                        ? _lockWake != null
-                        : controller?.supportsWake == true)
-                    ? () {
-                      if (_opening || controller == null) return;
-                      if (_lockWake?.active == true ||
-                          controller.wakeActive ||
-                          {
-                            VoiceHomePhase.listening,
-                            VoiceHomePhase.replying,
-                            VoiceHomePhase.connecting,
-                          }.contains(controller.phase)) {
-                        _run(_stopFromControls());
-                      } else if (_voicePreferences.start ==
-                          VoiceStartMode.keyword) {
-                        _run(_armLockWake());
-                      } else {
-                        _run(controller.armWake());
-                      }
-                    }
+                (!_opening &&
+                        !_askingLockWake &&
+                        !_manualStarting &&
+                        _ready &&
+                        (_lockWake?.active == true
+                            ? _lockWake!.canStartManual
+                            : controller?.supportsWake == true &&
+                                controller?.wakeActive != true &&
+                                controller?.cleanupUncertain != true))
+                    ? () => _run(_startManual())
                     : null,
+            onStop: () => _run(_stopFromControls()),
             onArmLockWake:
-                _lockWake == null ? null : () => _run(_armLockWake()),
+                _lockWake == null ||
+                        !_voicePreferences.keywordEnabled ||
+                        _askingLockWake ||
+                        _manualStarting ||
+                        _opening ||
+                        controller?.wakeActive == true ||
+                        _lockWake!.active
+                    ? null
+                    : () => _run(_armLockWake()),
             onStopLockWake:
                 _lockWake == null ? null : () => _run(_lockWake!.stop()),
             microphonePermission: controller?.microphonePermission,
-            onArmWake:
-                controller?.supportsWake == true
-                    ? () {
-                      if (!_opening &&
-                          _lockWake?.active != true &&
-                          ModalRoute.isCurrentOf(context) == true) {
-                        _run(controller!.armWake());
-                      }
-                    }
-                    : null,
             onStopWake:
                 controller?.supportsWake == true ? () => _run(_pause()) : null,
             wakeActive: controller?.wakeActive ?? false,
             wakeError: controller?.wakeError ?? false,
             onFaceTap: () {
-              if (_opening || controller == null) return;
-              if (_lockWake?.active == true) {
-                controller.tapBackground();
-                return;
-              }
-              if (controller.trayVisible) _history?.resetSession();
-              _run(controller.tapFace());
+              // Both face and background only reveal/hide controls. Never call
+              // the legacy controller.tapFace() capture shortcut from this UI.
+              if (!_opening) controller?.tapBackground();
             },
             onBackgroundTap: () {
               if (!_opening) controller?.tapBackground();

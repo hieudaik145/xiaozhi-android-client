@@ -87,7 +87,7 @@ void main() {
     expect(arms, 0);
     await tester.pumpWidget(_harness(arm: () => arms++, tray: true));
     expect(arms, 0);
-    await _tap(tester, const Key('voice-home-primary'));
+    await _tap(tester, const Key('voice-home-keyword'));
     expect(arms, 1);
     expect(find.byType(Dialog), findsNothing);
     expect(tester.takeException(), isNull);
@@ -111,7 +111,7 @@ void main() {
         );
         expect(find.text('Mic đã tắt.'), findsNothing);
         expect(find.byKey(const Key('voice-home-mic-state')), findsOneWidget);
-        await _tap(tester, const Key('voice-home-primary'));
+        await _tap(tester, const Key('voice-home-stop'));
         expect(tester.takeException(), isNull);
       }
       expect(stops, 7);

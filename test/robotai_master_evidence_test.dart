@@ -166,6 +166,9 @@ const _variants = <String, List<String>>{
     'error',
     'no-profile',
     'mic-permission',
+    'off-controls',
+    'keyword-controls',
+    'speaking-controls',
   ],
   'permissions': ['request', 'denied', 'permanent'],
   'inbox': ['normal', 'empty', 'deleted'],
@@ -184,7 +187,12 @@ const _variants = <String, List<String>>{
   'context': ['normal'],
   'archive': ['normal', 'empty'],
   'settings': ['normal'],
-  'voice-settings': ['continuous', 'single', 'lock-enabled'],
+  'voice-settings': [
+    'continuous',
+    'single',
+    'lock-enabled',
+    'keyword-disabled',
+  ],
   'appearance': ['dark', 'light'],
   'profiles': ['normal', 'empty'],
   'profile-detail': ['selected', 'unselected'],
@@ -325,7 +333,8 @@ Future<void> _render(
     case 'boot':
       home = const RobotAiBootView();
     case 'home':
-      final phase = switch (variant) {
+      final homeVariant = variant.replaceAll('-controls', '');
+      final phase = switch (homeVariant) {
         'listening' => VoiceHomePhase.listening,
         'thinking' => VoiceHomePhase.wakeProcessing,
         'speaking' => VoiceHomePhase.replying,
@@ -337,20 +346,23 @@ Future<void> _render(
       };
       home = VoiceHomeView(
         phase: phase,
-        trayVisible: false,
+        trayVisible: variant.endsWith('-controls'),
         caption:
-            variant == 'speaking'
+            homeVariant == 'speaking'
                 ? const XiaozhiVoiceCaption(
                   XiaozhiCaptionSpeaker.assistant,
                   'Mình có thể giúp bạn lên kế hoạch cho hôm nay.',
                 )
-                : variant == 'thinking'
+                : homeVariant == 'thinking'
                 ? const XiaozhiVoiceCaption(
                   XiaozhiCaptionSpeaker.user,
                   'Hôm nay mình nên làm gì trước?',
                 )
                 : null,
-        lockWakeStatus: variant == 'keyword' ? 'Đang chờ Hey Robot' : null,
+        lockWakeStatus: homeVariant == 'keyword' ? 'Đang chờ Hey Robot' : null,
+        onPrimary: ['off', 'keyword'].contains(homeVariant) ? () {} : null,
+        onArmLockWake: homeVariant == 'off' ? () {} : null,
+        onStop: () {},
         onFaceTap: () {},
         onBackgroundTap: () {},
         onMessages: () {},
@@ -392,6 +404,8 @@ Future<void> _render(
     case 'settings':
       home = SettingsScreen(voiceHomeEntry: true, voicePreferences: prefs);
     case 'voice-settings':
+      if (variant == 'keyword-disabled')
+        await prefs.set('keywordEnabled', false);
       home = VoiceSettingsScreen(preferences: prefs);
     case 'appearance':
       home = AppearanceScreen(preferences: prefs);
@@ -495,6 +509,19 @@ Future<void> _render(
   await t.pump();
   await t.pump(const Duration(milliseconds: 400));
   await t.pump();
+  if (route == 'home' && variant.endsWith('-controls')) {
+    expect(find.text('Chạm để nói'), findsOneWidget);
+    expect(
+      find.byKey(const Key('voice-home-stop')),
+      variant == 'off-controls' ? findsNothing : findsOneWidget,
+    );
+    expect(
+      t
+          .widget<TextButton>(find.byKey(const Key('voice-home-primary')))
+          .onPressed,
+      variant == 'speaking-controls' ? isNull : isNotNull,
+    );
+  }
   if (route == 'conversation-actions' ||
       route == 'inbox' && variant == 'deleted') {
     await _tap(t, find.byTooltip('Quản lý trò chuyện').first);
@@ -708,6 +735,26 @@ void main() {
   testWidgets(
     'master Call small large text',
     (t) => _render(t, 'call', 'speaking', size: const Size(320, 720), scale: 2),
+  );
+  testWidgets(
+    'master Home keyword controls small large text',
+    (t) => _render(
+      t,
+      'home',
+      'keyword-controls',
+      size: const Size(320, 720),
+      scale: 2,
+    ),
+  );
+  testWidgets(
+    'master Home off controls small large text',
+    (t) => _render(
+      t,
+      'home',
+      'off-controls',
+      size: const Size(320, 720),
+      scale: 2,
+    ),
   );
   testWidgets(
     'master Home small large text',

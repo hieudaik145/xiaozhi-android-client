@@ -1,13 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-enum VoiceStartMode { touch, keyword }
-
 /// Preferences are not microphone consent: saving never starts capture.
 class VoicePreferences extends ChangeNotifier {
   static const prefix = 'robotai.voice.v2.';
   static const followupChoices = [5, 10, 15, 30];
-  VoiceStartMode start = VoiceStartMode.keyword;
+  bool keywordEnabled = true;
+  bool get effectiveLockScreen => keywordEnabled && lockScreen;
   bool continuous = true,
       lockScreen = false,
       cue = true,
@@ -31,10 +30,11 @@ class VoicePreferences extends ChangeNotifier {
   Future<void> load() => _loading ??= _read();
   Future<void> _read() async {
     final p = await SharedPreferences.getInstance();
-    start =
-        p.getString('${prefix}start') == 'touch'
-            ? VoiceStartMode.touch
-            : VoiceStartMode.keyword;
+    // Read-only migration: an old touch-only choice must not enable keyword.
+    // Explicit v3 choice wins, and neither reading nor saving grants mic consent.
+    keywordEnabled =
+        p.getBool('${prefix}keywordEnabled') ??
+        (p.getString('${prefix}start') != 'touch');
     continuous = p.getBool('${prefix}continuous') ?? true;
     lockScreen = p.getBool('${prefix}lock') ?? false;
     cue = p.getBool('${prefix}cue') ?? true;
@@ -52,10 +52,10 @@ class VoicePreferences extends ChangeNotifier {
       final p = await SharedPreferences.getInstance();
       bool ok;
       switch (field) {
-        case 'start':
-          if (value is! VoiceStartMode) throw ArgumentError();
-          ok = await p.setString('${prefix}start', value.name);
-          if (ok) start = value;
+        case 'keywordEnabled':
+          if (value is! bool) throw ArgumentError();
+          ok = await p.setBool('${prefix}keywordEnabled', value);
+          if (ok) keywordEnabled = value;
         case 'followup':
           if (value is! int || !followupChoices.contains(value))
             throw ArgumentError();

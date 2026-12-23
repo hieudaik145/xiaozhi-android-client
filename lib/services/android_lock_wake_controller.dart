@@ -18,7 +18,7 @@ typedef LockWakeMessage = void Function(String event, Object? data);
 abstract interface class LockWakeBridge {
   void attach(LockWakeMessage receive);
   void detach();
-  Future<void> call(String action);
+  Future<void> call(String action, [Object? arguments]);
 }
 
 class AndroidLockWakeBridge implements LockWakeBridge {
@@ -41,8 +41,8 @@ class AndroidLockWakeBridge implements LockWakeBridge {
   }
 
   @override
-  Future<void> call(String action) async {
-    if (await _channel.invokeMethod<bool>(action) != true) {
+  Future<void> call(String action, [Object? arguments]) async {
+    if (await _channel.invokeMethod<bool>(action, arguments) != true) {
       throw StateError('Android chưa xác nhận thao tác mic.');
     }
   }
@@ -87,6 +87,49 @@ class AndroidLockWakeController extends ChangeNotifier {
   var _finishingTurn = false;
   var _mayAcceptKeyword = false;
   var _ui = '';
+  String _nativeState = '';
+  static int _manualSequence = 0;
+  int? _pendingManual;
+  Completer<void>? _manualReady;
+  bool _manualTurn = false;
+
+  bool get canStartManual =>
+      _enabled &&
+      !_disposed &&
+      !_uncertain &&
+      _stopping == null &&
+      _nativeState == 'armed' &&
+      _mayAcceptKeyword &&
+      _turn == null &&
+      !_finishingTurn &&
+      _pendingManual == null;
+
+  /// Bypass KWS on the already-owned native recorder. Never open a second mic.
+  Future<void> startManual() async {
+    if (!canStartManual) return;
+    final generation = _generation;
+    final request = ++_manualSequence;
+    _pendingManual = request;
+    final ready = _manualReady = Completer<void>();
+    _changed('Đang mở lượt nói…');
+    try {
+      // Channel ACK and ownership event may be delivered in either order.
+      await Future.wait<void>([
+        _bridge.call('manualCommand', request),
+        ready.future,
+      ]).timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // A keyword can win the main-thread race. Do not tear down its valid turn.
+      if (_current(generation) && _turn == null && _nativeState != 'cue') {
+        await stop(reason: VoiceWakeDiagReason.nativeFailure);
+      }
+    } finally {
+      if (_pendingManual == request) _pendingManual = null;
+      if (identical(_manualReady, ready)) _manualReady = null;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   XiaozhiConfig? _profile;
   _LockTurn? _turn;
   _LockTurn? _closingTurn;
@@ -141,7 +184,9 @@ class AndroidLockWakeController extends ChangeNotifier {
 
   void noteLifecycle(VoiceWakeDiagReason reason) {
     _diag.mark(VoiceWakeDiagEvent.lifecycle, reason: reason);
-    if (!allowLocked && reason != VoiceWakeDiagReason.foreground && active) {
+    if ((!allowLocked || _pendingManual != null) &&
+        reason != VoiceWakeDiagReason.foreground &&
+        active) {
       // stop() invalidates the generation synchronously before its first await.
       // Reject queued native frames while Android propagates pause/lock.
       unawaited(stop(reason: reason).catchError((Object _) {}));
@@ -155,6 +200,7 @@ class AndroidLockWakeController extends ChangeNotifier {
     if (_disposed || !_enabled) return;
     switch (event) {
       case 'state':
+        if (data is String) _nativeState = data;
         switch (data) {
           case 'armed':
             if (_turn == null && !_finishingTurn) {
@@ -167,9 +213,12 @@ class AndroidLockWakeController extends ChangeNotifier {
             _changed('Sắp đến lượt bạn…');
           case 'command':
             _diag.mark(VoiceWakeDiagEvent.commandOpened);
-            _changed(
-              cueEnabled ? 'Nói câu hỏi sau tiếng báo' : 'Mời bạn nói câu hỏi',
-            );
+            if (_pendingManual == null)
+              _changed(
+                cueEnabled && !_manualTurn
+                    ? 'Nói câu hỏi sau tiếng báo'
+                    : 'Mời bạn nói câu hỏi',
+              );
           case 'stopping':
           case 'off':
           case 'error':
@@ -186,8 +235,23 @@ class AndroidLockWakeController extends ChangeNotifier {
       case 'keyword':
         if (!_mayAcceptKeyword || _turn != null || _finishingTurn) return;
         _mayAcceptKeyword = false;
+        _pendingManual = null;
+        if (_manualReady?.isCompleted == false) _manualReady!.complete();
+        _manualTurn = false;
         _diag.mark(VoiceWakeDiagEvent.keywordAccepted);
         _openTurn();
+      case 'manualCommand':
+        if (data is! int ||
+            data != _pendingManual ||
+            _nativeState != 'command' ||
+            !_mayAcceptKeyword ||
+            _turn != null ||
+            _finishingTurn)
+          return;
+        _mayAcceptKeyword = false;
+        _manualTurn = true;
+        _openTurn();
+        if (_manualReady?.isCompleted == false) _manualReady!.complete();
       case 'pcm':
         final turn = _turn;
         if (turn != null && data is Uint8List && _current(turn.generation)) {
@@ -308,7 +372,7 @@ class AndroidLockWakeController extends ChangeNotifier {
               _finishTurn(turn);
             } else {
               _changed(
-                cueEnabled
+                cueEnabled && !_manualTurn
                     ? 'Nói câu hỏi sau tiếng báo'
                     : 'Mời bạn nói câu hỏi',
               );
@@ -394,6 +458,10 @@ class AndroidLockWakeController extends ChangeNotifier {
     _diag.mark(VoiceWakeDiagEvent.stopRequested, reason: reason);
     ++_generation;
     _enabled = false;
+    _nativeState = '';
+    if (_manualReady?.isCompleted == false) _manualReady!.complete();
+    _pendingManual = null;
+    _manualTurn = false;
     _mayAcceptKeyword = false;
     _profile = null;
     _caption = null;

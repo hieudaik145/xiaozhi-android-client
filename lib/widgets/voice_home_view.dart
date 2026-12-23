@@ -32,14 +32,16 @@ class VoiceHomeView extends StatelessWidget {
     this.onStopLockWake,
     this.lockWakeStatus,
     this.onPrimary,
-    this.keywordMode = true,
+    this.keywordEnabled = true,
+    this.onStop,
+    this.stopFocusNode,
     this.captionsEnabled = true,
     this.reduceMotion = false,
     this.keywordName = robotWakePhrase,
     this.faceFocusNode,
     this.primaryFocusNode,
   });
-  final FocusNode? faceFocusNode, primaryFocusNode;
+  final FocusNode? faceFocusNode, primaryFocusNode, stopFocusNode;
   final VoiceHomePhase phase;
   final bool trayVisible;
   final XiaozhiVoiceCaption? caption;
@@ -55,8 +57,13 @@ class VoiceHomeView extends StatelessWidget {
       onStopWake,
       onArmLockWake,
       onStopLockWake,
-      onPrimary;
-  final bool wakeActive, wakeError, keywordMode, captionsEnabled, reduceMotion;
+      onPrimary,
+      onStop;
+  final bool wakeActive,
+      wakeError,
+      keywordEnabled,
+      captionsEnabled,
+      reduceMotion;
   final String? lockWakeStatus;
   final String keywordName;
   bool get active =>
@@ -193,11 +200,8 @@ class VoiceHomeView extends StatelessWidget {
     const c = RobotColors(true);
     final speaking = a.mood == SignalFaceMood.speaking;
     final visibleCaption = captionsEnabled ? caption : null;
-    final primary =
-        onPrimary ??
-        (active
-            ? (onStopLockWake ?? onStopWake)
-            : (onArmLockWake ?? onArmWake));
+    final primary = onPrimary ?? (!active ? onArmWake : null);
+    final stop = onStop ?? onStopLockWake ?? onStopWake;
     return Theme(
       data: AppTheme.darkTheme.copyWith(
         textTheme: AppTheme.darkTheme.textTheme.apply(
@@ -434,43 +438,74 @@ class VoiceHomeView extends StatelessWidget {
                                   ),
                                   child:
                                       trayVisible
-                                          ? Row(
+                                          ? Column(
                                             key: const Key('voice-home-tray'),
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
                                             children: [
-                                              _action(
-                                                'Tin nhắn',
-                                                Icons.chat_bubble_outline,
-                                                onMessages,
-                                                const Key(
-                                                  'voice-home-messages',
+                                              Row(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  _action(
+                                                    'Tin nhắn',
+                                                    Icons.chat_bubble_outline,
+                                                    onMessages,
+                                                    const Key(
+                                                      'voice-home-messages',
+                                                    ),
+                                                  ),
+                                                  _action(
+                                                    'Cài đặt',
+                                                    Icons.settings_outlined,
+                                                    onSettings,
+                                                    const Key(
+                                                      'voice-home-settings',
+                                                    ),
+                                                  ),
+                                                  _action(
+                                                    'Chạm để nói',
+                                                    Icons.touch_app_outlined,
+                                                    primary,
+                                                    const Key(
+                                                      'voice-home-primary',
+                                                    ),
+                                                    accent: true,
+                                                    focusNode: primaryFocusNode,
+                                                  ),
+                                                ],
+                                              ),
+                                              if (active)
+                                                SizedBox(
+                                                  width: double.infinity,
+                                                  child: OutlinedButton.icon(
+                                                    key: const Key(
+                                                      'voice-home-stop',
+                                                    ),
+                                                    focusNode: stopFocusNode,
+                                                    onPressed: stop,
+                                                    icon: const Icon(
+                                                      Icons.mic_off_outlined,
+                                                    ),
+                                                    label: const Text(
+                                                      'Dừng mic',
+                                                    ),
+                                                  ),
+                                                )
+                                              else if (keywordEnabled)
+                                                SizedBox(
+                                                  width: double.infinity,
+                                                  child: OutlinedButton.icon(
+                                                    key: const Key(
+                                                      'voice-home-keyword',
+                                                    ),
+                                                    onPressed: onArmLockWake,
+                                                    icon: const Icon(
+                                                      Icons.hearing_outlined,
+                                                    ),
+                                                    label: const Text(
+                                                      'Bật chờ gọi',
+                                                    ),
+                                                  ),
                                                 ),
-                                              ),
-                                              _action(
-                                                'Cài đặt',
-                                                Icons.settings_outlined,
-                                                onSettings,
-                                                const Key(
-                                                  'voice-home-settings',
-                                                ),
-                                              ),
-                                              _action(
-                                                primary == null
-                                                    ? 'Chưa hỗ trợ'
-                                                    : active
-                                                    ? 'Dừng mic'
-                                                    : keywordMode
-                                                    ? 'Bật chờ gọi'
-                                                    : 'Chạm để nói',
-                                                active
-                                                    ? Icons.mic_off_outlined
-                                                    : Icons.mic_none,
-                                                primary,
-                                                const Key('voice-home-primary'),
-                                                accent: true,
-                                                focusNode: primaryFocusNode,
-                                              ),
                                             ],
                                           )
                                           : Align(

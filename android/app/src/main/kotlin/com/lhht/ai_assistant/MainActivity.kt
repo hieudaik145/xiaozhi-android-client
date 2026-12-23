@@ -22,6 +22,8 @@ class MainActivity : FlutterActivity() {
                 }
                 "followup5", "followup10", "followup15", "followup30" -> result.success(
                     RobotLockWakeBridge.owner?.followup(call.method.removePrefix("followup").toLong() * 1000L) == true)
+                "manualCommand" -> result.success(hasWindowFocus() &&
+                    RobotLockWakeBridge.owner?.manualCommand((call.arguments as? Number)?.toLong()) == true)
                 "speechStarted" -> result.success(RobotLockWakeBridge.owner?.speechStarted() == true)
                 "stop" -> RobotLockWakeBridge.stop(this, result)
                 "hold" -> result.success(RobotLockWakeBridge.owner?.hold() == true)

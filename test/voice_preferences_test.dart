@@ -3,6 +3,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  for (final legacy in ['touch', 'keyword']) {
+    test(
+      'legacy $legacy migrates without arming or changing stored consent',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          '${VoicePreferences.prefix}start': legacy,
+          '${VoicePreferences.prefix}lock': true,
+        });
+        final p = VoicePreferences();
+        await p.load();
+        expect(p.keywordEnabled, legacy == 'keyword');
+        expect(p.effectiveLockScreen, legacy == 'keyword');
+        final disk = await SharedPreferences.getInstance();
+        expect(
+          disk.containsKey('${VoicePreferences.prefix}keywordEnabled'),
+          false,
+        );
+        await p.set('keywordEnabled', legacy != 'keyword');
+        final q = VoicePreferences();
+        await q.load();
+        expect(q.keywordEnabled, legacy != 'keyword');
+        expect(
+          q.lockScreen,
+          true,
+        ); // retained preference, only effective while keyword on.
+        expect(q.effectiveLockScreen, legacy != 'keyword');
+        p.dispose();
+        q.dispose();
+      },
+    );
+  }
+
   test(
     'save during initial read preserves the latest explicit choice',
     () async {
@@ -25,7 +57,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final p = VoicePreferences();
     await p.load();
-    expect(p.start, VoiceStartMode.keyword);
+    expect(p.keywordEnabled, true);
     expect(p.continuous, true);
     expect(p.followupSeconds, 15);
     expect(p.lockScreen, false);
@@ -38,7 +70,7 @@ void main() {
       final p = VoicePreferences();
       await p.load();
       await Future.wait([
-        p.set('start', VoiceStartMode.touch),
+        p.set('keywordEnabled', false),
         p.set('followup', 30),
         p.set('continuous', false),
         p.set('lock', true),
@@ -46,7 +78,8 @@ void main() {
       ]);
       final q = VoicePreferences();
       await q.load();
-      expect(q.start, VoiceStartMode.touch);
+      expect(q.keywordEnabled, false);
+      expect(q.effectiveLockScreen, false);
       expect(q.followupSeconds, 30);
       expect(q.continuous, false);
       expect(q.lockScreen, true);

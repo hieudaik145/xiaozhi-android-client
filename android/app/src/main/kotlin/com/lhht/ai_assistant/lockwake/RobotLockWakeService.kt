@@ -393,7 +393,7 @@ class RobotLockWakeService : Service() {
                         if (detector.accept(samples, count, inputTotals)) {
                             detected = true
                             main.post {
-                                if (mode == Mode.ARMED && generation == at) keywordDetected()
+                                if (RobotManualCommandGuard.acceptsKeyword(mode == Mode.ARMED, at, generation)) keywordDetected()
                             }
                         }
                     }
@@ -451,13 +451,13 @@ class RobotLockWakeService : Service() {
 
     private fun sendCommandFrame(at: Int, pcm: ByteArray) {
         val bridge = RobotLockWakeBridge.channel
-        if (mode != Mode.COMMAND || generation != at || !allowedContext() || bridge == null) {
+        if (!RobotManualCommandGuard.acceptsFrame(mode == Mode.COMMAND, at, generation, allowedContext(), bridge != null)) {
             pcm.fill(0)
             queued.decrementAndGet()
             return
         }
         try {
-            bridge.invokeMethod("pcm", pcm, object : MethodChannel.Result {
+            bridge!!.invokeMethod("pcm", pcm, object : MethodChannel.Result {
                 override fun success(result: Any?) { queued.decrementAndGet() }
                 override fun error(code: String, message: String?, details: Any?) {
                     queued.decrementAndGet()
@@ -520,6 +520,28 @@ class RobotLockWakeService : Service() {
             }, CUE_MS)
         } catch (_: RuntimeException) {
             requestStop(true, failureReason)
+        }
+    }
+
+    /** Main-thread transition: competing queued KWS callbacks lose by generation. */
+    internal fun manualCommand(request: Long?): Boolean {
+        if (!RobotManualCommandGuard.canOpen(request, mode == Mode.ARMED,
+            RobotLockWakeBridge.requested, RobotLockWakeBridge.activityVisible,
+            power.isInteractive, keyguard.isKeyguardLocked, RobotLockWakeBridge.channel != null,
+            captureEligible, recorder != null)) return false
+        contextDenial()?.let { requestStop(false, it); return false }
+        return try {
+            // No cue delay, focus change, recorder reopen, or queued pre-keyword PCM.
+            // transition invalidates the in-flight read/KWS callback, at most one frame.
+            foreground(false)
+            transition(Mode.COMMAND)
+            WakeDiag.commandStarted()
+            nextDeadline = SystemClock.elapsedRealtime() + COMMAND_MS
+            RobotLockWakeBridge.emit("manualCommand", request)
+            true
+        } catch (_: RuntimeException) {
+            requestStop(true, Reason.FOREGROUND_FAILED)
+            false
         }
     }
 

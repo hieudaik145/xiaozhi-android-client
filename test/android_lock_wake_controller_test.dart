@@ -29,6 +29,9 @@ class _Bridge implements LockWakeBridge {
   Completer<void>? held;
   Completer<void>? stopped;
   bool failStop = false;
+  Completer<void>? manualAck;
+  bool manualEvent = true;
+  int? manualRequest;
 
   @override
   void attach(LockWakeMessage receive) => _receiver = receive;
@@ -41,9 +44,16 @@ class _Bridge implements LockWakeBridge {
   }
 
   @override
-  Future<void> call(String action) async {
+  Future<void> call(String action, [Object? arguments]) async {
     actions.add(action);
     switch (action) {
+      case 'manualCommand':
+        manualRequest = arguments as int;
+        if (manualEvent) {
+          emit('state', 'command');
+          emit('manualCommand', manualRequest);
+        }
+        await manualAck?.future;
       case 'hold':
         await held?.future;
       case 'stop':
@@ -189,6 +199,143 @@ class _Fixture {
 }
 
 void main() {
+  test(
+    'missing manual ownership event times out closed and rejects late event',
+    () async {
+      final peer = await _Peer.bind();
+      final f = _Fixture(peer);
+      await f.arm();
+      f.bridge.manualEvent = false;
+      await f.controller.startManual();
+      expect(f.controller.active, false);
+      expect(f.turns, 0);
+      f.bridge.emit('state', 'command');
+      f.bridge.emit('manualCommand', f.bridge.manualRequest);
+      f.bridge.pcm(9);
+      expect(f.turns, 0);
+      expect(peer.sockets, isEmpty);
+    },
+  );
+
+  test(
+    'armed manual bypass owns one turn and sends nothing before VAD',
+    () async {
+      final peer = await _Peer.bind();
+      final f = _Fixture(peer);
+      await f.arm();
+      expect(f.controller.canStartManual, true);
+      await f.controller.startManual();
+      expect(f.turns, 1);
+      expect(peer.sockets, isEmpty);
+      expect(f.controller.status, isNot(contains('tiếng báo')));
+      expect(f.controller.canStartManual, false);
+      await f.controller
+          .startManual(); // duplicate tap must not call native again.
+      f.bridge.emit('keyword');
+      f.bridge.emit('manualCommand', f.bridge.manualRequest);
+      expect(f.turns, 1);
+      expect(f.bridge.actions.where((a) => a == 'manualCommand'), hasLength(1));
+      for (var i = 0; i < 30; i++) {
+        f.bridge.pcm(0);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(peer.sockets, isEmpty);
+      for (final n in [7, 8, 9, 10, 11]) {
+        f.bridge.pcm(n);
+      }
+      await until(() => peer.audio.isNotEmpty);
+      expect(peer.sockets, hasLength(1));
+      expect(f.controller.status, isNot(contains('tiếng báo')));
+      expect(
+        f.markers.where((m) => m.event == VoiceWakeDiagEvent.keywordAccepted),
+        isEmpty,
+      );
+    },
+  );
+  test(
+    'ACK before manual ownership event is bounded and does not claim readiness',
+    () async {
+      final peer = await _Peer.bind();
+      final f = _Fixture(peer);
+      await f.arm();
+      f.bridge.manualEvent = false;
+      final pending = f.controller.startManual();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(f.turns, 0);
+      expect(f.controller.status, contains('Đang mở'));
+      f.bridge.emit('state', 'command');
+      f.bridge.emit('manualCommand', f.bridge.manualRequest);
+      await pending;
+      expect(f.turns, 1);
+    },
+  );
+  test('keyword wins pending manual race with exactly one owner', () async {
+    final peer = await _Peer.bind();
+    final f = _Fixture(peer);
+    await f.arm();
+    f.bridge.manualEvent = false;
+    f.bridge.manualAck = Completer<void>();
+    final pending = f.controller.startManual();
+    f.command();
+    f.bridge.manualAck!.completeError(StateError('native busy'));
+    await pending;
+    await until(() => peer.audio.isNotEmpty);
+    expect(f.turns, 1);
+    expect(peer.sockets, hasLength(1));
+    f.bridge.emit('manualCommand', f.bridge.manualRequest);
+    expect(f.turns, 1);
+  });
+  test('stop rejects late manual event and same request after rearm', () async {
+    final peer = await _Peer.bind();
+    final f = _Fixture(peer);
+    await f.arm();
+    f.bridge.manualEvent = false;
+    f.bridge.manualAck = Completer<void>();
+    final pending = f.controller.startManual();
+    final request = f.bridge.manualRequest;
+    await f.controller.stop();
+    f.bridge.manualAck!.complete();
+    await pending;
+    await f.arm();
+    f.bridge.emit('manualCommand', request);
+    f.bridge.pcm(9);
+    expect(f.turns, 0);
+    expect(peer.sockets, isEmpty);
+    expect(f.controller.canStartManual, true);
+  });
+  test(
+    'pending manual loses foreground even when lock keyword is permitted',
+    () async {
+      final peer = await _Peer.bind();
+      final f = _Fixture(peer);
+      await f.arm();
+      f.controller.allowLocked = true;
+      f.bridge.manualEvent = false;
+      f.bridge.manualAck = Completer<void>();
+      final pending = f.controller.startManual();
+      f.controller.noteLifecycle(VoiceWakeDiagReason.inactive);
+      f.bridge.emit('state', 'command');
+      f.bridge.emit('manualCommand', f.bridge.manualRequest);
+      f.bridge.manualAck!.complete();
+      await pending;
+      await until(() => !f.controller.active);
+      expect(f.turns, 0);
+      expect(peer.sockets, isEmpty);
+    },
+  );
+  test('manual cannot start during cue or output transition', () async {
+    final peer = await _Peer.bind();
+    final f = _Fixture(peer);
+    await f.arm();
+    for (final phase in ['cue', 'command', 'held', 'stopping']) {
+      f.bridge.emit('state', phase);
+      await f.controller.startManual();
+    }
+    expect(f.bridge.actions, isNot(contains('manualCommand')));
+    expect(f.turns, 0);
+    expect(peer.sockets, isEmpty);
+  });
+
   for (final reason in [
     VoiceWakeDiagReason.inactive,
     VoiceWakeDiagReason.paused,

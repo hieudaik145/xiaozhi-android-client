@@ -71,7 +71,7 @@ class _HarnessState extends State<_Harness> {
         ),
     home: VoiceHomeView(
       phase: widget.phase,
-      keywordMode: false,
+      keywordEnabled: false,
       wakeActive: widget.armed,
       onArmWake: widget.supported ? widget.onArm ?? () {} : null,
       onStopWake: widget.supported ? widget.onStop ?? () {} : null,
@@ -146,7 +146,12 @@ class _EntryWakePort implements HomeWakePort {
 Future<void> _primary(WidgetTester tester) async {
   if (find.byKey(_tray).evaluate().isEmpty)
     await _tap(tester, const Key('voice-home-face'));
-  await _tap(tester, const Key('voice-home-primary'));
+  await _tap(
+    tester,
+    find.byKey(const Key('voice-home-stop')).evaluate().isNotEmpty
+        ? const Key('voice-home-stop')
+        : const Key('voice-home-primary'),
+  );
 }
 
 void main() {
@@ -223,13 +228,13 @@ void main() {
       expect(controller.phase, VoiceHomePhase.wakeStandby);
       if (find.byKey(_tray).evaluate().isEmpty)
         await _tap(tester, const Key('voice-home-face'));
-      final stopControl = tester.widget<TextButton>(
-        find.byKey(const Key('voice-home-primary')),
+      final stopControl = tester.widget<OutlinedButton>(
+        find.byKey(const Key('voice-home-stop')),
       );
       stopControl.focusNode!.requestFocus();
       await tester.pump();
       expect(stopControl.focusNode!.hasFocus, true);
-      await _tap(tester, const Key('voice-home-primary'));
+      await _tap(tester, const Key('voice-home-stop'));
       await tester.pump();
       expect(
         tester
@@ -344,7 +349,7 @@ void main() {
           .onPressed,
       isNull,
     );
-    expect(find.text('Chạm để nói'), findsNothing);
+    expect(find.text('Chạm để nói'), findsOneWidget);
     expect(find.text('Bật chờ gọi'), findsNothing);
     expect(tester.takeException(), isNull);
   });
