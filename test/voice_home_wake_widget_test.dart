@@ -20,10 +20,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'config_provider_test.dart' show MemoryCredentials;
 
-const _offer = Key('voice-home-wake-offer');
-const _confirm = Key('voice-home-wake-confirm');
-const _cancel = Key('voice-home-wake-cancel');
-const _stop = Key('voice-home-wake-stop');
 const _tray = Key('voice-home-tray');
 const _out = String.fromEnvironment('ROBOTAI_HOME_EVIDENCE_DIR');
 const _font = String.fromEnvironment('ROBOTAI_HOME_EVIDENCE_FONT');
@@ -32,6 +28,7 @@ const _family = 'RobotAIWakeEvidence';
 
 class _Harness extends StatefulWidget {
   const _Harness({
+    super.key,
     required this.phase,
     this.supported = true,
     this.armed = false,
@@ -74,6 +71,7 @@ class _HarnessState extends State<_Harness> {
         ),
     home: VoiceHomeView(
       phase: widget.phase,
+      keywordMode: false,
       wakeActive: widget.armed,
       onArmWake: widget.supported ? widget.onArm ?? () {} : null,
       onStopWake: widget.supported ? widget.onStop ?? () {} : null,
@@ -145,245 +143,251 @@ class _EntryWakePort implements HomeWakePort {
   void removeListener(XiaozhiServiceListener listener) {}
 }
 
-void main() {
-  testWidgets('mounted Home confirms, arms, stops, and never wakes on resume', (
-    tester,
-  ) async {
-    _size(tester, const Size(390, 844));
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    const profile = 'synthetic-wake-profile';
-    SharedPreferences.setMockInitialValues({
-      'xiaozhiConfigs': [
-        jsonEncode({
-          'id': profile,
-          'name': 'Hồ sơ mô phỏng',
-          'websocketUrl': 'wss://wake-example.invalid/xiaozhi/',
-          'macAddress': '02:00:00:00:00:03',
-        }),
-      ],
-      VoiceHomeScreen.profileKey: profile,
-    });
-    final prefs = await SharedPreferences.getInstance();
-    final configs = ConfigProvider(credentials: MemoryCredentials());
-    final conversations = ConversationProvider();
-    final theme = ThemeProvider();
-    await configs.initialized;
-    await conversations.initialized;
-    final ports = <_EntryWakePort>[];
-    var permission = PermissionStatus.granted;
-    var permissionRequests = 0;
-    final controller = VoiceHomeController(
-      createPort: (_) => throw StateError('Unrequested server port'),
-      createWakePort: (_) {
-        final port = _EntryWakePort();
-        ports.add(port);
-        return port;
-      },
-      micPermissionStatus: () async => permission,
-      requestMicPermission: () async {
-        permissionRequests++;
-        return permission;
-      },
-      persistAutoListen: (_) async {},
-    );
-    addTearDown(controller.dispose);
-    addTearDown(configs.dispose);
-    addTearDown(conversations.dispose);
-    addTearDown(theme.dispose);
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider.value(value: configs),
-          ChangeNotifierProvider.value(value: conversations),
-          ChangeNotifierProvider.value(value: theme),
-        ],
-        child: MaterialApp(
-          home: VoiceHomeScreen(controller: controller, preferences: prefs),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(controller.phase, VoiceHomePhase.standby);
-    expect(ports, isEmpty);
-    expect(permissionRequests, 0);
-    await _tap(tester, _offer);
-    expect(ports, isEmpty);
-    await _tap(tester, _confirm);
-    expect(ports.single.arms, 1);
-    expect(controller.phase, VoiceHomePhase.wakeStandby);
-    final stop = tester.widget<TextButton>(find.byKey(_stop));
-    stop.focusNode!.requestFocus();
-    await tester.pump();
-    expect(stop.focusNode!.hasFocus, isTrue);
-    await _tap(tester, _stop);
-    expect(
-      tester.widget<OutlinedButton>(find.byKey(_offer)).focusNode!.hasFocus,
-      isTrue,
-    );
-    expect(ports.single.stops, 1);
-    expect(controller.phase, VoiceHomePhase.standby);
-
-    // A permission check denied at confirm must not instantiate any port.
-    permission = PermissionStatus.denied;
-    await _tap(tester, _offer);
-    await _tap(tester, _confirm);
-    expect(controller.phase, VoiceHomePhase.permissionRequired);
-    expect(ports, hasLength(1));
-    expect(permissionRequests, 0);
-    permission = PermissionStatus.granted;
-    await _tap(tester, const Key('voice-home-primary-setup'));
-    expect(permissionRequests, 1);
-    expect(controller.phase, VoiceHomePhase.standby);
-    expect(ports, hasLength(1));
-
-    await _tap(tester, _offer);
-    await _tap(tester, _confirm);
-    final backgroundPort = ports.last;
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    await tester.pump();
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pumpAndSettle();
-    expect(backgroundPort.stops, 1);
-    expect(ports, hasLength(2));
-    expect(controller.phase, VoiceHomePhase.standby);
-
-    await _tap(tester, _offer);
-    await _tap(tester, _confirm);
-    final routePort = ports.last;
+Future<void> _primary(WidgetTester tester) async {
+  if (find.byKey(_tray).evaluate().isEmpty)
     await _tap(tester, const Key('voice-home-face'));
-    await _tap(tester, const Key('voice-home-messages'));
-    await tester.pumpAndSettle();
-    expect(find.byType(HomeScreen), findsOneWidget);
-    expect(routePort.stops, 1);
-    expect(ports, hasLength(3));
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(controller.phase, VoiceHomePhase.standby);
-    expect(ports, hasLength(3));
-    expect(find.byKey(_tray), findsNothing);
+  await _tap(tester, const Key('voice-home-primary'));
+}
 
-    // A late callback from any retired port must not show standby-on.
-    routePort.phase?.call(VoiceHomePhase.wakeStandby);
-    await tester.pump();
-    expect(controller.phase, VoiceHomePhase.standby);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-  });
-
-  testWidgets('wake off by default; disclosure alone cannot start mic', (
-    tester,
-  ) async {
+void main() {
+  testWidgets(
+    'mounted Home explicitly arms, stops, and never wakes on resume',
+    (tester) async {
+      _size(tester, const Size(390, 844));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      const profile = 'synthetic-wake-profile';
+      SharedPreferences.setMockInitialValues({
+        'robotai.voice.v2.start': 'touch',
+        'xiaozhiConfigs': [
+          jsonEncode({
+            'id': profile,
+            'name': 'Hồ sơ mô phỏng',
+            'websocketUrl': 'wss://fixture.invalid/xiaozhi/',
+            'macAddress': 'fixture',
+          }),
+        ],
+        VoiceHomeScreen.profileKey: profile,
+      });
+      final prefs = await SharedPreferences.getInstance(),
+          configs = ConfigProvider(credentials: MemoryCredentials()),
+          conversations = ConversationProvider(),
+          theme = ThemeProvider();
+      await configs.initialized;
+      await conversations.initialized;
+      final ports = <_EntryWakePort>[];
+      var permission = PermissionStatus.granted, requests = 0;
+      final controller = VoiceHomeController(
+        createPort: (_) => throw StateError('Unrequested server port'),
+        createWakePort: (_) {
+          final p = _EntryWakePort();
+          ports.add(p);
+          return p;
+        },
+        micPermissionStatus: () async => permission,
+        requestMicPermission: () async {
+          requests++;
+          return permission;
+        },
+        persistAutoListen: (_) async {},
+      );
+      addTearDown(controller.dispose);
+      addTearDown(configs.dispose);
+      addTearDown(conversations.dispose);
+      addTearDown(theme.dispose);
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: configs),
+            ChangeNotifierProvider.value(value: conversations),
+            ChangeNotifierProvider.value(value: theme),
+          ],
+          child: MaterialApp(
+            builder:
+                (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(disableAnimations: true),
+                  child: child!,
+                ),
+            home: VoiceHomeScreen(controller: controller, preferences: prefs),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(ports, isEmpty);
+      expect(requests, 0);
+      await _tap(tester, const Key('voice-home-face'));
+      expect(ports, isEmpty);
+      await _tap(tester, const Key('voice-home-primary'));
+      expect(ports.single.arms, 1);
+      expect(controller.phase, VoiceHomePhase.wakeStandby);
+      if (find.byKey(_tray).evaluate().isEmpty)
+        await _tap(tester, const Key('voice-home-face'));
+      final stopControl = tester.widget<TextButton>(
+        find.byKey(const Key('voice-home-primary')),
+      );
+      stopControl.focusNode!.requestFocus();
+      await tester.pump();
+      expect(stopControl.focusNode!.hasFocus, true);
+      await _tap(tester, const Key('voice-home-primary'));
+      await tester.pump();
+      expect(
+        tester
+            .widget<InkWell>(find.byKey(const Key('voice-home-face')))
+            .focusNode!
+            .hasFocus,
+        true,
+      );
+      expect(ports.single.stops, 1);
+      expect(controller.phase, VoiceHomePhase.standby);
+      permission = PermissionStatus.denied;
+      await _primary(tester);
+      expect(controller.phase, VoiceHomePhase.permissionRequired);
+      expect(ports, hasLength(1));
+      expect(requests, 0);
+      permission = PermissionStatus.granted;
+      await _tap(tester, const Key('voice-home-mic-permission'));
+      expect(requests, 1);
+      expect(controller.phase, VoiceHomePhase.standby);
+      expect(ports, hasLength(1));
+      await _primary(tester);
+      final paused = ports.last;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(paused.stops, 1);
+      expect(ports, hasLength(2));
+      expect(controller.phase, VoiceHomePhase.standby);
+      await _primary(tester);
+      final retired = ports.last;
+      if (find.byKey(_tray).evaluate().isEmpty)
+        await _tap(tester, const Key('voice-home-face'));
+      await _tap(tester, const Key('voice-home-messages'));
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(retired.stops, 1);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(controller.phase, VoiceHomePhase.standby);
+      expect(ports, hasLength(3));
+      expect(find.byKey(_tray), findsNothing);
+      retired.phase?.call(VoiceHomePhase.wakeStandby);
+      await tester.pump();
+      expect(controller.phase, VoiceHomePhase.standby);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets('revealing and hiding controls never starts mic', (tester) async {
     _size(tester, const Size(320, 720));
     var arms = 0;
     await tester.pumpWidget(
       _Harness(phase: VoiceHomePhase.standby, scale: 2, onArm: () => arms++),
     );
-
     expect(arms, 0);
     expect(find.byKey(_tray), findsNothing);
-    expect(find.byKey(_stop), findsNothing);
-    expect(find.byKey(_confirm), findsNothing);
-    await _tap(tester, _offer);
+    await tester.tapAt(const Offset(15, 25));
+    await tester.pump();
     expect(arms, 0);
-    expect(find.textContaining('chưa gửi lên máy chủ'), findsOneWidget);
-    expect(find.textContaining('tiếng TV hoặc người bên cạnh'), findsOneWidget);
-
-    await _tap(tester, _cancel);
+    await _tap(tester, const Key('voice-home-face'));
     expect(arms, 0);
-    expect(find.byKey(_confirm), findsNothing);
-    await _tap(tester, _offer);
-    await _tap(tester, _confirm);
+    expect(find.byKey(_tray), findsNothing);
+    await _primary(tester);
     expect(arms, 1);
     expect(tester.takeException(), isNull);
   });
-
-  testWidgets('Tắt mic remains a visible one-tap action in every wake phase', (
+  testWidgets(
+    'every active phase shows truthful mic state and stop after reveal',
+    (tester) async {
+      _size(tester, const Size(320, 720));
+      var stops = 0;
+      for (final phase in [
+        VoiceHomePhase.wakeStarting,
+        VoiceHomePhase.wakeStandby,
+        VoiceHomePhase.connecting,
+        VoiceHomePhase.listening,
+        VoiceHomePhase.wakeProcessing,
+        VoiceHomePhase.replying,
+        VoiceHomePhase.awaitingFollowup,
+        VoiceHomePhase.wakeReturning,
+      ]) {
+        await tester.pumpWidget(
+          _Harness(
+            key: ValueKey(phase),
+            phase: phase,
+            scale: 2,
+            armed: true,
+            onStop: () => stops++,
+          ),
+        );
+        expect(find.byKey(_tray), findsNothing);
+        expect(find.byKey(const Key('voice-home-mic-state')), findsOneWidget);
+        await _primary(tester);
+        expect(tester.takeException(), isNull);
+      }
+      expect(stops, 8);
+    },
+  );
+  testWidgets('unsupported host has no automatic microphone action', (
     tester,
   ) async {
-    _size(tester, const Size(320, 720));
-    var stops = 0;
-    for (final phase in [
-      VoiceHomePhase.wakeStarting,
-      VoiceHomePhase.wakeStandby,
-      VoiceHomePhase.connecting,
-      VoiceHomePhase.listening,
-      VoiceHomePhase.wakeProcessing,
-      VoiceHomePhase.replying,
-      VoiceHomePhase.wakeReturning,
-    ]) {
-      await tester.pumpWidget(
-        _Harness(phase: phase, scale: 2, armed: true, onStop: () => stops++),
-      );
-      expect(find.byKey(_tray), findsNothing);
-      expect(find.byKey(_offer), findsNothing);
-      expect(find.byKey(_stop).hitTestable(), findsOneWidget);
-      await tester.tap(find.byKey(_stop));
-      await tester.pump();
-      expect(tester.takeException(), isNull);
-    }
-    expect(stops, 7);
-  });
-
-  testWidgets('legacy/iOS host does not show a wake action', (tester) async {
     await tester.pumpWidget(
       const _Harness(phase: VoiceHomePhase.standby, supported: false),
     );
-    expect(find.byKey(_offer), findsNothing);
-    expect(find.byKey(_stop), findsNothing);
+    expect(find.byKey(_tray), findsNothing);
+    expect(find.text('Mic đã tắt.'), findsOneWidget);
+    await _tap(tester, const Key('voice-home-face'));
+    expect(
+      tester
+          .widget<TextButton>(find.byKey(const Key('voice-home-primary')))
+          .onPressed,
+      isNull,
+    );
+    expect(find.text('Chạm để nói'), findsNothing);
+    expect(find.text('Bật chờ gọi'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
-
   testWidgets(
-    'capture Flutter Home wake evidence without mic or server',
+    'capture Flutter Home wait and follow-up states without microphone',
     (tester) async {
       _size(tester, const Size(390, 844));
       await tester.runAsync(() async {
         await _loadFont(_family, _font);
         await _loadFont('MaterialIcons', _icons);
       });
-      final boundary = GlobalKey();
-      Future<void> mount(VoiceHomePhase phase, {bool armed = false}) async {
+      for (final phase in [
+        VoiceHomePhase.standby,
+        VoiceHomePhase.wakeStandby,
+        VoiceHomePhase.awaitingFollowup,
+        VoiceHomePhase.replying,
+      ]) {
+        final boundary = GlobalKey();
         await tester.pumpWidget(
           RepaintBoundary(
             key: boundary,
-            child: _Harness(phase: phase, armed: armed, fontFamily: _family),
+            child: _Harness(
+              phase: phase,
+              armed: phase != VoiceHomePhase.standby,
+              fontFamily: _family,
+            ),
           ),
         );
-        await tester.pump(const Duration(milliseconds: 200));
-      }
-
-      Future<void> capture(String fileName) async {
-        expect(tester.takeException(), isNull);
+        await tester.pump();
         final render =
             boundary.currentContext!.findRenderObject()!
                 as RenderRepaintBoundary;
         await tester.runAsync(() async {
-          final image = await render.toImage(pixelRatio: 1);
-          try {
-            final png =
-                (await image.toByteData(format: ui.ImageByteFormat.png))!;
-            await File('$_out/$fileName.png').writeAsBytes(
-              png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
-            );
-          } finally {
-            image.dispose();
-          }
+          final image = await render.toImage();
+          final data =
+              (await image.toByteData(format: ui.ImageByteFormat.png))!;
+          await File(
+            '$_out/master-wake-${phase.name}.png',
+          ).writeAsBytes(data.buffer.asUint8List());
+          image.dispose();
         });
       }
-
-      await mount(VoiceHomePhase.standby);
-      await capture('wake-01-rest');
-      await _tap(tester, _offer);
-      await capture('wake-02-consent');
-      await mount(VoiceHomePhase.wakeStandby, armed: true);
-      await capture('wake-03-local-standby');
-      await mount(VoiceHomePhase.connecting, armed: true);
-      await capture('wake-04-connecting');
-      await mount(VoiceHomePhase.replying, armed: true);
-      await capture('wake-05-replying');
-      await mount(VoiceHomePhase.wakeProcessing, armed: true);
-      expect(find.text('Hôm nay trời thế nào?'), findsOneWidget);
-      await capture('wake-06-processing');
+      await tester.pumpWidget(const SizedBox());
     },
     skip: _out.isEmpty || _font.isEmpty || _icons.isEmpty,
   );

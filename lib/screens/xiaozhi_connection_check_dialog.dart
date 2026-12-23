@@ -1,3 +1,4 @@
+import '../design/robot_ui.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -125,33 +126,64 @@ class _XiaozhiConnectionCheckDialogState
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) _cancelRunning();
       },
-      child: AlertDialog(
-        scrollable: true,
-        title: const Text('Kiểm tra kết nối Xiaozhi'),
-        content:
-            outcome == null
-                ? const Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    LinearProgressIndicator(),
-                    SizedBox(height: 16),
-                    Text('Đang kiểm tra kết nối…'),
-                  ],
-                )
-                : Semantics(liveRegion: true, child: Text(_message(outcome))),
-        actions: [
-          if (outcome == null)
-            TextButton(
-              onPressed: () => _stop(XiaozhiCheckOutcome.cancelled),
-              child: const Text('Dừng kiểm tra'),
-            )
-          else
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Đóng'),
+      child: RobotPage(
+        title: 'Kiểm tra kết nối',
+        children: [
+          const RobotNotice(
+            'Chỉ kiểm tra kết nối',
+            'Không bật mic hoặc gửi hội thoại.',
+          ),
+          Text(
+            widget.profile.name,
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 24),
+          if (outcome == null) ...[
+            const LinearProgressIndicator(),
+            const SizedBox(height: 16),
+            const Text('Đang kiểm tra kết nối…'),
+          ] else
+            Semantics(
+              liveRegion: true,
+              child: RobotNotice(
+                outcome == XiaozhiCheckOutcome.verified
+                    ? 'Kết nối thành công'
+                    : 'Kết quả kiểm tra',
+                _message(outcome),
+                icon:
+                    outcome == XiaozhiCheckOutcome.verified
+                        ? Icons.check_circle_outline
+                        : Icons.info_outline,
+                error: outcome != XiaozhiCheckOutcome.verified,
+              ),
             ),
         ],
+        footer:
+            outcome == null
+                ? OutlinedButton(
+                  onPressed: () => _stop(XiaozhiCheckOutcome.cancelled),
+                  child: const Text('Dừng kiểm tra'),
+                )
+                : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (outcome != XiaozhiCheckOutcome.stale)
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          onPressed: () {
+                            setState(() => _outcome = null);
+                            unawaited(_run());
+                          },
+                          child: const Text('Kiểm tra lại'),
+                        ),
+                      ),
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Đóng'),
+                    ),
+                  ],
+                ),
       ),
     );
   }
@@ -179,6 +211,6 @@ class _XiaozhiConnectionCheckDialogState
       'Chưa thể kết nối. Kiểm tra mạng, địa chỉ máy chủ rồi thử lại.',
     XiaozhiCheckOutcome.cancelled => 'Đã dừng kiểm tra.',
     XiaozhiCheckOutcome.stale =>
-      'Hồ sơ đã thay đổi. Đóng cửa sổ này và kiểm tra lại hồ sơ hiện tại.',
+      'Hồ sơ đã thay đổi. Quay lại và kiểm tra lại hồ sơ hiện tại.',
   };
 }

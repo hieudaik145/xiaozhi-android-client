@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:async';
+import 'package:ai_assistant/screens/settings_screen.dart';
 
 import 'package:ai_assistant/providers/config_provider.dart';
 import 'package:ai_assistant/providers/conversation_provider.dart';
@@ -19,6 +21,7 @@ import 'config_provider_test.dart' show MemoryCredentials;
 class _Native implements LockWakeBridge {
   LockWakeMessage? _listener;
   int starts = 0;
+  final actions = <String>[];
   int stops = 0;
   bool stopUnsafe = false;
 
@@ -28,7 +31,8 @@ class _Native implements LockWakeBridge {
   void detach() => _listener = null;
   @override
   Future<void> call(String action) async {
-    if (action == 'start') {
+    actions.add(action);
+    if (action.startsWith('start')) {
       starts++;
       _listener?.call('state', 'armed');
     }
@@ -64,6 +68,7 @@ class _Entry {
     SharedPreferences.setMockInitialValues({
       VoiceHomeScreen.profileKey: id,
       VoiceHomeScreen.autoListenKey: autoListen,
+      'robotai.voice.v2.lock': true,
       'xiaozhiConfigs': [
         jsonEncode({
           'id': id,
@@ -94,6 +99,11 @@ class _Entry {
           ChangeNotifierProvider.value(value: theme),
         ],
         child: MaterialApp(
+          builder:
+              (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(disableAnimations: true),
+                child: child!,
+              ),
           home: VoiceHomeScreen(
             controller: controller,
             preferences: prefs,
@@ -117,6 +127,111 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('flutter.baseflow.com/permissions/methods');
   final messenger = TestDefaultBinaryMessengerBinding.instance;
+  testWidgets(
+    'late notification consent after navigation never arms native mic',
+    (tester) async {
+      final pending = Completer<Map<int, int>>();
+      var requests = 0;
+      messenger.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        m,
+      ) async {
+        if (m.method == 'checkPermissionStatus')
+          return m.arguments == Permission.notification.value ? 0 : 1;
+        if (m.method == 'requestPermissions') {
+          requests++;
+          return pending.future;
+        }
+        throw MissingPluginException(m.method);
+      });
+      addTearDown(
+        () => messenger.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      final entry = _Entry();
+      await entry.mount(tester);
+      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-primary');
+      expect(requests, 1);
+      expect(entry.native.starts, 0);
+      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-settings');
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      pending.complete({Permission.notification.value: 1});
+      await tester.pumpAndSettle();
+      expect(entry.native.starts, 0);
+      expect(entry.ordinaryStarts, 0);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(entry.native.starts, 0);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
+    'turning off lock preference stops current session and uses foreground-only next time',
+    (tester) async {
+      messenger.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (m) async => 1,
+      );
+      addTearDown(
+        () => messenger.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      final entry = _Entry();
+      await entry.mount(tester);
+      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-primary');
+      expect(entry.native.starts, 1);
+      expect(entry.native.actions.last, 'start');
+      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-settings');
+      expect(entry.lock.active, false);
+      expect(entry.native.stops, 2);
+      await tester.tap(find.text('Giọng nói & đánh thức'));
+      await tester.pumpAndSettle();
+      final toggle = find.widgetWithText(
+        SwitchListTile,
+        'Cho phép gọi khi khóa màn',
+      );
+      await tester.scrollUntilVisible(
+        toggle,
+        180,
+        scrollable:
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+      );
+      await tester.ensureVisible(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(toggle).value, false);
+      expect(entry.native.starts, 1);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-primary');
+      expect(entry.native.starts, 2);
+      expect(entry.native.actions.last, 'startForeground');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pumpAndSettle();
+      expect(entry.lock.active, false);
+      expect(entry.native.stops, 3);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(entry.native.starts, 2);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets(
     'mounted Home respects notification consent and stops on navigation',
     (tester) async {
@@ -143,14 +258,15 @@ void main() {
       await entry.mount(tester);
       expect(entry.native.starts, 0);
       expect(entry.native.stops, 1); // startup safety check
-      await tap(tester, 'voice-home-lock-wake-offer');
+      await tap(tester, 'voice-home-face');
       expect(entry.native.starts, 0);
-      await tap(tester, 'voice-home-lock-wake-confirm');
+      await tap(tester, 'voice-home-primary');
       expect(requests, 0);
       expect(entry.native.starts, 0); // blocked Android notification permission
       notifyGranted = true;
-      await tap(tester, 'voice-home-lock-wake-offer');
-      await tap(tester, 'voice-home-lock-wake-confirm');
+      if (find.byKey(const Key('voice-home-tray')).evaluate().isEmpty)
+        await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-primary');
       expect(entry.native.starts, 1);
       expect(entry.ordinaryStarts, 0);
       expect(entry.lock.active, true);
@@ -178,12 +294,10 @@ void main() {
       expect(entry.ordinaryStarts, 0);
       expect(entry.native.starts, 0);
       expect(entry.lock.status, contains('Chưa xác nhận'));
-      expect(
-        find.byKey(const Key('voice-home-lock-wake-stop')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('voice-home-tray')), findsNothing);
       entry.native.stopUnsafe = false;
-      await tap(tester, 'voice-home-lock-wake-stop');
+      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-primary');
       expect(entry.ordinaryStarts, 0);
       expect(entry.lock.active, false);
       await tester.pumpWidget(const SizedBox());

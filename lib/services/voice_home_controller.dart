@@ -15,6 +15,7 @@ enum VoiceHomePhase {
   wakeStarting,
   wakeStandby,
   wakeReturning,
+  awaitingFollowup,
   wakeProcessing,
   connecting,
   listening,
@@ -173,6 +174,7 @@ class VoiceHomeController extends ChangeNotifier {
       case VoiceHomePhase.wakeStandby:
       case VoiceHomePhase.wakeReturning:
       case VoiceHomePhase.wakeProcessing:
+      case VoiceHomePhase.awaitingFollowup:
       case VoiceHomePhase.listening:
       case VoiceHomePhase.replying:
       case VoiceHomePhase.interrupted:
@@ -370,7 +372,11 @@ class VoiceHomeController extends ChangeNotifier {
               phase == VoiceHomePhase.wakeReturning) {
             _caption = null;
           }
-          _setPhase(phase);
+          if (phase == VoiceHomePhase.standby) {
+            unawaited(pauseAndHide().catchError((Object _) {}));
+          } else {
+            _setPhase(phase);
+          }
         });
         if (_isCurrent(epoch) && identical(_live, live)) {
           _wakeDiag.mark(VoiceWakeDiagEvent.armAccepted);

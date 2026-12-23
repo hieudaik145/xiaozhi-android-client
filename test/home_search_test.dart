@@ -67,7 +67,7 @@ void main() {
       expect(pinTitle, findsOneWidget); // folded title
       expect(firstTitle, findsOneWidget); // folded latest message
       expect(secondTitle, findsNothing);
-      expect(find.text('Ghim trò chuyện'), findsOneWidget);
+      expect(find.text('ĐÃ GHIM'), findsOneWidget);
 
       // Decomposed Vietnamese accents are folded too, not just composed NFC.
       await tester.enterText(field, 'mu\u0300a he\u0300');

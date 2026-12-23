@@ -109,6 +109,7 @@ class _AutoVoiceTurn {
   bool captionWaitingForSpeech = false;
   bool warned = false;
   int revision = 0;
+  int? verifiedDrainRevision;
   Timer? watchdog;
   Future<void> lastPlayback = Future.value();
 }
@@ -382,7 +383,12 @@ class XiaozhiService {
       _emit(XiaozhiServiceEvent(XiaozhiServiceEventType.autoVoicePhase, phase));
 
   void _gateAutoMic(_AutoVoiceTurn call) {
-    if (call.gated) return;
+    if (call.gated) {
+      // A late packet invalidates any local follow-up window just opened after
+      // an earlier drain snapshot. The microphone must not race the speaker.
+      _autoPhase(XiaozhiAutoVoicePhase.playing);
+      return;
+    }
     call.gated = true;
     call.warned = false;
     // Native input may keep running, but buffered PCM is discarded and no
@@ -463,6 +469,7 @@ class XiaozhiService {
         return;
       }
       if (drained) {
+        call.verifiedDrainRevision = revision;
         final retire = onAutoReplyDrained;
         if (retire == null) {
           _resumeAutoVoice(call);
@@ -478,6 +485,22 @@ class XiaozhiService {
       // More audio or a newer TTS turn invalidated the old drain snapshot.
       if (call.terminal && revision != call.revision) _requestAutoDrain(call);
     }
+  }
+
+  /// Resume an already-drained authenticated auto turn only after local VAD
+  /// accepted fresh speech. No reconnect and no idle audio upload.
+  bool resumeAutoVoiceAfterDrain() {
+    final call = _autoVoice;
+    if (call == null ||
+        !_isCurrentAuto(call) ||
+        !call.gated ||
+        !call.terminal ||
+        call.interrupting ||
+        call.verifiedDrainRevision != call.revision)
+      return false;
+    call.captionWaitingForSpeech = true;
+    _resumeAutoVoice(call);
+    return _isCurrentAuto(call) && !call.gated;
   }
 
   void _resumeAutoVoice(_AutoVoiceTurn call) {
@@ -500,6 +523,7 @@ class XiaozhiService {
     }
     call.watchdog?.cancel();
     call.terminal = false;
+    call.verifiedDrainRevision = null;
     call.gated = false;
     call.warned = false;
     _audio.setMuted(_muted);

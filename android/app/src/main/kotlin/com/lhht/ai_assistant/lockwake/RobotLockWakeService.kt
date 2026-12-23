@@ -39,7 +39,10 @@ internal object RobotLockWakeBridge {
     var unsafeCapture = false
     var owner: RobotLockWakeService? = null
 
-    fun start(context: Context): Boolean {
+    var allowLocked = true
+    var cueEnabled = true
+
+    fun start(context: Context, lock: Boolean = true, cue: Boolean = true): Boolean {
         val denial = when {
             unsafeCapture -> Reason.CAPTURE_UNCERTAIN
             !activityVisible -> Reason.INVALID_CONTEXT
@@ -51,6 +54,8 @@ internal object RobotLockWakeBridge {
             WakeDiag.reject(denial)
             return false
         }
+        allowLocked = lock
+        cueEnabled = cue
         WakeDiag.begin()
         requested = true
         emit("state", "starting")
@@ -205,8 +210,12 @@ class RobotLockWakeService : Service() {
         }
     }
 
-    private fun allowedContext(): Boolean =
-        RobotLockWakeBridge.activityVisible || !power.isInteractive || keyguard.isKeyguardLocked
+    private fun allowedContext(): Boolean {
+        val locked = !power.isInteractive || keyguard.isKeyguardLocked
+        // Activity pause and screen/keyguard signals may arrive in either order.
+        // A stale visible Activity must not override explicit foreground-only consent.
+        return if (locked) RobotLockWakeBridge.allowLocked else RobotLockWakeBridge.activityVisible
+    }
 
     private fun contextDenial(): Reason? =
         if (!allowedContext()) Reason.INVALID_CONTEXT else armDenial(this)
@@ -254,11 +263,11 @@ class RobotLockWakeService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun foreground(withPlayback: Boolean) {
+    private fun foreground(withPlayback: Boolean, following: Boolean = false) {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(NotificationChannel(
-                CH, "Hey Robot đang bật", NotificationManager.IMPORTANCE_LOW))
+                CH, "RobotAI đang bật", NotificationManager.IMPORTANCE_LOW))
         }
         check(canArm(this))
         val stop = PendingIntent.getService(this, ID, Intent(this, javaClass).setAction(STOP),
@@ -271,8 +280,8 @@ class RobotLockWakeService : Service() {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
         val n = builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Hey Robot đang bật")
-            .setContentText("Mic chờ câu gọi tối đa 10 phút. Chạm Dừng mic.")
+            .setContentTitle("RobotAI đang bật")
+            .setContentText(when { withPlayback -> "Robot đang trả lời. Mic tạm ngừng gửi."; following -> "Chờ câu nói tiếp tại máy. Chạm Dừng mic."; else -> "Mic chờ câu gọi tối đa 10 phút. Chạm Dừng mic." })
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true).setOnlyAlertOnce(true).setDeleteIntent(stop)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Dừng mic", stop)
@@ -365,7 +374,7 @@ class RobotLockWakeService : Service() {
                 val count = localRecord.read(samples, 0, FRAME, AudioRecord.READ_BLOCKING)
                 if (mode == Mode.STOPPING) break
                 check(count > 0)
-                if (at != generation || phase != mode || !eligible || !captureEligible) {
+                if (at != generation || phase != mode || !eligible || !captureEligible || !allowedContext()) {
                     if (phase == Mode.ARMED) inputTotals?.discarded()
                     priorEligible = false
                     samples.fill(0)
@@ -491,7 +500,7 @@ class RobotLockWakeService : Service() {
             }
             check(gained == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
             failureReason = Reason.CUE_FAILED
-            tone = ToneGenerator(AudioManager.STREAM_MUSIC, 55).also {
+            if (RobotLockWakeBridge.cueEnabled) tone = ToneGenerator(AudioManager.STREAM_MUSIC, 55).also {
                 check(it.startTone(ToneGenerator.TONE_PROP_BEEP, 120))
             }
             WakeDiag.emit(Event.CUE_REQUESTED)
@@ -530,6 +539,25 @@ class RobotLockWakeService : Service() {
             requestStop(true, Reason.FOREGROUND_FAILED)
             false
         }
+    }
+
+    internal fun followup(waitMs: Long): Boolean {
+        if (mode != Mode.HELD || waitMs !in listOf(5000L,10000L,15000L,30000L)) return false
+        contextDenial()?.let { requestStop(false,it); return false }
+        return try {
+            foreground(false, following = true)
+            transition(Mode.COMMAND)
+            WakeDiag.commandStarted()
+            nextDeadline = SystemClock.elapsedRealtime() + waitMs + 500L
+            true
+        } catch (_: RuntimeException) { requestStop(true,Reason.FOREGROUND_FAILED); false }
+    }
+
+    internal fun speechStarted(): Boolean {
+        if (mode != Mode.COMMAND) return false
+        contextDenial()?.let { requestStop(false,it); return false }
+        nextDeadline = SystemClock.elapsedRealtime() + 16000L
+        return true
     }
 
     internal fun rearm(): Boolean {

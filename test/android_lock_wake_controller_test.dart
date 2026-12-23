@@ -189,6 +189,37 @@ class _Fixture {
 }
 
 void main() {
+  for (final reason in [
+    VoiceWakeDiagReason.inactive,
+    VoiceWakeDiagReason.paused,
+    VoiceWakeDiagReason.hidden,
+    VoiceWakeDiagReason.detached,
+  ]) {
+    test(
+      'foreground-only consent invalidates queued keyword on $reason',
+      () async {
+        final peer = await _Peer.bind();
+        final f = _Fixture(peer);
+        f.controller.allowLocked = false;
+        await f.arm();
+        expect(f.bridge.actions, contains('startForeground'));
+        final stop = f.bridge.stopped = Completer<void>();
+        f.controller.noteLifecycle(reason);
+        f.command();
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(f.turns, 0);
+        expect(peer.sockets, isEmpty);
+        expect(f.bridge.actions, contains('stop'));
+        stop.complete();
+        await until(() => !f.controller.active);
+        f.controller.noteLifecycle(VoiceWakeDiagReason.foreground);
+        f.command();
+        expect(f.turns, 0);
+        expect(peer.sockets, isEmpty);
+      },
+    );
+  }
+
   test(
     'no pre-keyword audio and no wire for keyword alone; post-cue reply holds native then rearms',
     () async {

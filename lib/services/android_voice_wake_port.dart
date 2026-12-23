@@ -119,6 +119,12 @@ class AndroidVoiceWakePort implements HomeWakePort {
     // The lock controller supplies only post-keyword/post-cue PCM from an
     // already running mic. Its first command frames must not be discarded.
     bool postKeyword = false,
+    this.stopOnIdle = false,
+    this.firstSpeechLimit,
+    this.continuous = false,
+    this.followupWindow = const Duration(seconds: 15),
+    this.beforeFollowup,
+    this.followupHandshakeLimit = const Duration(seconds: 2),
     this.coldLimit = const Duration(seconds: 4),
     this.turnLimit = const Duration(seconds: 60),
   }) : _capture = capture ?? _DeviceWakeCapture(),
@@ -150,6 +156,12 @@ class AndroidVoiceWakePort implements HomeWakePort {
   final bool _postKeyword;
   final VoiceWakeDiagnostics _diagnostics;
   VoiceWakeDiagReason? _failure;
+  final bool stopOnIdle;
+  final Duration? firstSpeechLimit;
+  final bool continuous;
+  final Duration followupWindow;
+  final Future<void> Function()? beforeFollowup;
+  final Duration followupHandshakeLimit;
   final Duration coldLimit;
   final Duration turnLimit;
   final _listeners = <XiaozhiServiceListener>{};
@@ -281,7 +293,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
         if (!_current || !_armed) return;
         // Own only exact frames, not subviews retaining the plugin's chunk.
         final wire = _wire;
-        if (wire != null) {
+        if (wire != null && !wire.awaitingFollowup) {
           if (wire.audio.muted || wire.sealed) continue;
           // Continue VAD during upload to bound extra background audio while
           // waiting for a reply. Keep a short silence tail for server VAD;
@@ -316,6 +328,11 @@ class AndroidVoiceWakePort implements HomeWakePort {
           if (--_settlingLeft == 0) {
             _deadline?.cancel();
             _phase?.call(VoiceHomePhase.wakeStandby);
+            if (firstSpeechLimit != null)
+              _deadline = Timer(firstSpeechLimit!, () {
+                if (_current && _wire == null)
+                  _phase?.call(VoiceHomePhase.standby);
+              });
           }
           continue;
         }
@@ -364,7 +381,13 @@ class AndroidVoiceWakePort implements HomeWakePort {
   }
 
   void _wake() {
-    if (!_current || !_armed || _wire != null) return;
+    if (!_current || !_armed) return;
+    _deadline?.cancel();
+    final existing = _wire;
+    if (existing != null) {
+      if (existing.awaitingFollowup) _resumeFollowup(existing);
+      return;
+    }
     final audio = _WakeWireAudio(
       _playback,
       () => _fail(VoiceWakeDiagReason.encodeFailed),
@@ -384,7 +407,11 @@ class AndroidVoiceWakePort implements HomeWakePort {
       onAutoReplyDrained: () {
         if (_owns(wire)) {
           _diagnostics.mark(VoiceWakeDiagEvent.replyDrained);
-          _retire(wire);
+          if (continuous) {
+            unawaited(_beginFollowup(wire));
+          } else {
+            _retire(wire);
+          }
         }
       },
       voiceDiagnosticsEnabled: false,
@@ -477,6 +504,12 @@ class AndroidVoiceWakePort implements HomeWakePort {
       switch (event.data) {
         case XiaozhiAutoVoicePhase.playing:
           wire.replying = true;
+          wire.awaitingFollowup = false;
+          wire.followupRevision++;
+          _deadline?.cancel();
+          _deadline = Timer(turnLimit, () {
+            if (_owns(wire)) _fail(VoiceWakeDiagReason.turnTimeout);
+          });
           _clearLocalBuffers();
         case XiaozhiAutoVoicePhase.interrupted:
           _fail(VoiceWakeDiagReason.replyInterrupted);
@@ -484,6 +517,71 @@ class AndroidVoiceWakePort implements HomeWakePort {
       }
     }
     _emit(event);
+  }
+
+  Future<void> _beginFollowup(_WakeWire wire) async {
+    if (!_owns(wire) || wire.awaitingFollowup) return;
+    final revision = ++wire.followupRevision;
+    _deadline?.cancel();
+    wire.audio.setMuted(true);
+    _clearLocalBuffers();
+    try {
+      final prepare = beforeFollowup;
+      if (prepare != null) await prepare().timeout(followupHandshakeLimit);
+      if (!_owns(wire) || revision != wire.followupRevision) return;
+      _vad!.reset();
+      wire.replying = false;
+      wire.awaitingFollowup = true;
+      wire.deadlineGraceUsed = false;
+      _diagnostics.mark(VoiceWakeDiagEvent.followupOpened);
+      _phase?.call(VoiceHomePhase.awaitingFollowup);
+      _deadline = Timer(followupWindow, () => _expireFollowup(wire));
+    } catch (_) {
+      if (_owns(wire)) _fail(VoiceWakeDiagReason.playbackUnavailable);
+    }
+  }
+
+  void _expireFollowup(_WakeWire wire) {
+    if (!_owns(wire) || !wire.awaitingFollowup) return;
+    // A candidate that began just before the deadline may finish its short
+    // VAD decision window. Noise cannot extend the wait repeatedly.
+    if (!wire.deadlineGraceUsed &&
+        _vadWindow.any((v) => v == VoiceWakeDecision.speech)) {
+      wire.deadlineGraceUsed = true;
+      _deadline = Timer(
+        const Duration(milliseconds: 200),
+        () => _expireFollowup(wire),
+      );
+      return;
+    }
+    _diagnostics.mark(VoiceWakeDiagEvent.followupExpired);
+    _retire(wire);
+  }
+
+  void _resumeFollowup(_WakeWire wire) {
+    if (!_owns(wire) || !wire.awaitingFollowup) return;
+    _deadline?.cancel();
+    wire.awaitingFollowup = false;
+    wire.sealed = false;
+    wire.quietFrames = 0;
+    wire.inputFrames = 0;
+    wire.audio.resetInput();
+    if (!wire.engine.resumeAutoVoiceAfterDrain()) {
+      _fail(VoiceWakeDiagReason.wireFailure);
+      return;
+    }
+    while (_ring.length > _preFrames) {
+      _wipe(_ring.removeFirst());
+    }
+    while (_ring.isNotEmpty) {
+      wire.audio.enqueue(_ring.removeFirst(), _maxQueue);
+    }
+    _vadWindow.clear();
+    _deadline = Timer(turnLimit, () {
+      if (_owns(wire)) _fail(VoiceWakeDiagReason.turnTimeout);
+    });
+    _diagnostics.mark(VoiceWakeDiagEvent.followupSpeech);
+    _phase?.call(VoiceHomePhase.listening);
   }
 
   void _retire(_WakeWire wire) {
@@ -506,7 +604,9 @@ class AndroidVoiceWakePort implements HomeWakePort {
             _vad!.reset();
             _armed = true;
             _diagnostics.mark(VoiceWakeDiagEvent.rearmed);
-            _phase?.call(VoiceHomePhase.wakeStandby);
+            _phase?.call(
+              stopOnIdle ? VoiceHomePhase.standby : VoiceHomePhase.wakeStandby,
+            );
           } catch (_) {
             _fail(VoiceWakeDiagReason.detectorFailed);
           }
@@ -615,6 +715,9 @@ class _WakeWire {
   _WakeWire(this.engine, this.audio);
   final XiaozhiService engine;
   final _WakeWireAudio audio;
+  bool awaitingFollowup = false;
+  bool deadlineGraceUsed = false;
+  int followupRevision = 0;
   bool replying = false;
   bool sealed = false;
   int quietFrames = 0;
@@ -677,6 +780,12 @@ class _WakeWireAudio implements XiaozhiAudio, XiaozhiPlaybackDrain {
     if (!_valid || _released) return;
     _released = true;
     _pump();
+  }
+
+  void resetInput() {
+    _whenInputDrained = null;
+    inputDrained = false;
+    _clear();
   }
 
   void seal(VoidCallback whenDrained) {

@@ -1,3 +1,4 @@
+import '../models/voice_preferences.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -7,7 +8,15 @@ import '../models/conversation.dart';
 import '../services/xiaozhi_service.dart';
 import '../widgets/signal_face.dart';
 
-enum _CallState { connecting, listening, speaking, interrupted, paused, error }
+enum _CallState {
+  connecting,
+  listening,
+  thinking,
+  speaking,
+  interrupted,
+  paused,
+  error,
+}
 
 class VoiceCallScreen extends StatefulWidget {
   const VoiceCallScreen({
@@ -43,11 +52,13 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
   bool _foregroundApp = true;
   bool _muted = false;
   bool _cc = true;
+  bool _reduced = false;
   XiaozhiVoiceCaption? _currentCaption;
   Future<void>? _lastStop;
 
   bool get _active =>
       _state == _CallState.listening ||
+      _state == _CallState.thinking ||
       _state == _CallState.speaking ||
       _state == _CallState.interrupted;
   bool get _canRetry =>
@@ -60,8 +71,30 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
     WidgetsBinding.instance.addObserver(this);
     _service.addListener(_onServiceEvent);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _state == _CallState.connecting) unawaited(_start());
+      if (mounted && _state == _CallState.connecting)
+        unawaited(_loadPreferencesAndStart());
     });
+  }
+
+  Future<void> _loadPreferencesAndStart() async {
+    final prefs = VoicePreferences();
+    try {
+      await prefs.load();
+      if (mounted)
+        setState(() {
+          _cc = prefs.captions;
+          _reduced = prefs.reduceMotion;
+        });
+    } catch (_) {
+      /* Safe defaults; no persistent write. */
+    } finally {
+      prefs.dispose();
+    }
+    if (mounted &&
+        _state == _CallState.connecting &&
+        !_ending &&
+        _foregroundApp)
+      await _start();
   }
 
   void _clearCaptions() {
@@ -80,12 +113,14 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
         _interrupting = false;
         _state = _CallState.error;
       });
+      unawaited(_stop());
       return;
     }
     if (event.type == XiaozhiServiceEventType.autoVoicePhase) {
       final phase = event.data;
       if (phase is! XiaozhiAutoVoicePhase) return;
       setState(() {
+        if (phase == XiaozhiAutoVoicePhase.listening) _clearCaptions();
         _state = switch (phase) {
           XiaozhiAutoVoicePhase.listening => _CallState.listening,
           XiaozhiAutoVoicePhase.playing => _CallState.speaking,
@@ -95,14 +130,19 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
       return;
     }
     if (event.type != XiaozhiServiceEventType.voiceCaption ||
-        !_cc ||
         _interrupting ||
         !_active) {
       return;
     }
     final caption = event.data;
     if (caption is! XiaozhiVoiceCaption) return;
-    setState(() => _currentCaption = caption);
+    setState(() {
+      if (caption.speaker == XiaozhiCaptionSpeaker.user &&
+          _state == _CallState.listening) {
+        _state = _CallState.thinking;
+      }
+      if (_cc) _currentCaption = caption;
+    });
   }
 
   Future<void> _start() async {
@@ -136,6 +176,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
         _clearCaptions();
         _state = _CallState.error;
       });
+      unawaited(_stop());
     } finally {
       if (mounted) setState(() => _starting = false);
     }
@@ -264,12 +305,17 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
       ),
       _CallState.listening => (
         mood: SignalFaceMood.listening,
-        label: 'Đang nghe',
+        label: 'Mời bạn nói',
         color: _teal,
+      ),
+      _CallState.thinking => (
+        mood: SignalFaceMood.connecting,
+        label: 'Đang nghĩ',
+        color: _secondary,
       ),
       _CallState.speaking => (
         mood: SignalFaceMood.speaking,
-        label: 'AI đang trả lời',
+        label: 'Đang trả lời',
         color: _violet,
       ),
       _CallState.interrupted || _CallState.paused => (
@@ -285,6 +331,19 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
     };
   }
 
+  String get _micLabel {
+    if (_ending) return 'Đang đóng phiên gọi';
+    if (_muted && _active) return 'Không gửi giọng nói';
+    return switch (_state) {
+      _CallState.listening => 'Đang gửi giọng nói',
+      _CallState.thinking => 'Đang xử lý câu hỏi',
+      _CallState.speaking => 'Mic tạm ngừng',
+      _CallState.connecting => 'Đang kết nối',
+      _CallState.error => 'Kiểm tra phiên mic trước khi thử lại',
+      _CallState.interrupted || _CallState.paused => 'Phiên gọi đã tạm dừng',
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final (mood: mood, label: status, color: color) = _appearance;
@@ -293,7 +352,6 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
       _CallState.error => 'Thử lại',
       _ => 'Ngắt phản hồi',
     };
-
     return PopScope<void>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -313,20 +371,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
             onPressed: _ending ? null : _end,
             icon: const Icon(Icons.arrow_back),
           ),
-          title: const Row(
-            children: [
-              Icon(Icons.multiline_chart, size: 20),
-              SizedBox(width: 7),
-              Flexible(
-                child: Text(
-                  'RobotAI',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
-          ),
+          title: const Text('Gọi thoại'),
           actions: [
             Semantics(
               toggled: _cc,
@@ -343,141 +388,173 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
         ),
         body: SafeArea(
           top: false,
-          child: LayoutBuilder(
-            builder:
-                (context, bounds) => SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minHeight:
-                            (bounds.maxHeight - 36)
-                                .clamp(0.0, double.infinity)
-                                .toDouble(),
-                        maxWidth: 460,
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Column(
-                            children: [
-                              Text(
-                                widget.conversation.title,
-                                textAlign: TextAlign.center,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: _foreground,
-                                  fontSize: 21,
-                                  fontWeight: FontWeight.w600,
-                                ),
+          child: Column(
+            children: [
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, bounds) {
+                    return SingleChildScrollView(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: bounds.maxHeight,
+                        ),
+                        child: IntrinsicHeight(
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                            decoration: BoxDecoration(
+                              gradient: RadialGradient(
+                                center: const Alignment(0, -.15),
+                                radius: .9,
+                                colors: [
+                                  mood == SignalFaceMood.speaking
+                                      ? const Color(0xff201b39)
+                                      : const Color(0xff152337),
+                                  _background,
+                                ],
                               ),
-                              const SizedBox(height: 5),
-                              const Text(
-                                'Gọi rảnh tay',
-                                style: TextStyle(color: _secondary),
-                              ),
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth: 350,
-                                ),
-                                child: AspectRatio(
-                                  aspectRatio: 1.18,
-                                  child: ExcludeSemantics(
-                                    child: SignalFace(mood: mood),
-                                  ),
-                                ),
-                              ),
-                              Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  status,
-                                  key: const Key('voice-call-status'),
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: color,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              if (_cc && _currentCaption != null)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 16),
-                                  child: SizedBox(
-                                    width: double.infinity,
-                                    child: _caption(_currentCaption!),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.only(top: 20),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                            ),
+                            child: Column(
                               children: [
-                                Expanded(
-                                  child: _control(
-                                    key: const Key('voice-call-mute'),
-                                    label: _muted ? 'Bật tiếng' : 'Tắt tiếng',
-                                    icon:
-                                        _muted
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        _muted || !_active
                                             ? Icons.mic_off_outlined
                                             : Icons.mic_none,
-                                    onPressed:
-                                        _active && !_ending
-                                            ? _toggleMute
-                                            : null,
+                                        size: 16,
+                                        color: _teal,
+                                      ),
+                                      const SizedBox(width: 7),
+                                      Flexible(
+                                        child: Text(
+                                          _micLabel,
+                                          textAlign: TextAlign.center,
+                                          style: const TextStyle(
+                                            color: _secondary,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                const SizedBox(width: 5),
                                 Expanded(
-                                  child: _control(
-                                    key: const Key('voice-call-action'),
-                                    label: middleLabel,
-                                    icon:
-                                        _canRetry ||
-                                                _state == _CallState.interrupted
-                                            ? Icons.refresh
-                                            : Icons.pan_tool_outlined,
-                                    onPressed:
-                                        _ending || _interrupting
-                                            ? null
-                                            : _canRetry
-                                            ? (_starting || !_foregroundApp
-                                                ? null
-                                                : _start)
-                                            : (_state == _CallState.speaking ||
-                                                    _state ==
-                                                        _CallState.interrupted
-                                                ? _interrupt
-                                                : null),
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      minHeight: 220,
+                                    ),
+                                    child: Center(
+                                      child: SizedBox(
+                                        width: 320,
+                                        child: MediaQuery(
+                                          data: MediaQuery.of(context).copyWith(
+                                            disableAnimations:
+                                                _reduced ||
+                                                MediaQuery.disableAnimationsOf(
+                                                  context,
+                                                ),
+                                          ),
+                                          child: SignalFace(mood: mood),
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(width: 5),
-                                Expanded(
-                                  child: _control(
-                                    key: const Key('voice-call-end'),
-                                    label: 'Kết thúc',
-                                    icon: Icons.call_end,
-                                    color: const Color(0xffff6f86),
-                                    filled: true,
-                                    onPressed: _ending ? null : _end,
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    minHeight: 118,
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      if (_cc && _currentCaption != null)
+                                        SizedBox(
+                                          width: double.infinity,
+                                          child: _caption(_currentCaption!),
+                                        )
+                                      else
+                                        Semantics(
+                                          liveRegion: true,
+                                          child: Text(
+                                            status,
+                                            key: const Key('voice-call-status'),
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color: color,
+                                              fontSize: 20,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
+              ),
+              _callControls(middleLabel),
+            ],
           ),
         ),
       ),
     );
   }
+
+  Widget _callControls(String middleLabel) => Padding(
+    padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: _control(
+            key: const Key('voice-call-mute'),
+            label: _muted ? 'Bật tiếng' : 'Tắt tiếng',
+            icon: _muted ? Icons.mic_off_outlined : Icons.mic_none,
+            onPressed: _active && !_ending ? _toggleMute : null,
+          ),
+        ),
+        const SizedBox(width: 5),
+        Expanded(
+          child: _control(
+            key: const Key('voice-call-action'),
+            label: middleLabel,
+            icon:
+                _canRetry || _state == _CallState.interrupted
+                    ? Icons.refresh
+                    : Icons.pan_tool_outlined,
+            onPressed:
+                _ending || _interrupting
+                    ? null
+                    : _canRetry
+                    ? (_starting || !_foregroundApp ? null : _start)
+                    : (_state == _CallState.speaking ||
+                            _state == _CallState.interrupted
+                        ? _interrupt
+                        : null),
+          ),
+        ),
+        const SizedBox(width: 5),
+        Expanded(
+          child: _control(
+            key: const Key('voice-call-end'),
+            label: 'Kết thúc',
+            icon: Icons.call_end,
+            color: const Color(0xffff6f86),
+            filled: true,
+            onPressed: _ending ? null : _end,
+          ),
+        ),
+      ],
+    ),
+  );
 
   Widget _caption(XiaozhiVoiceCaption caption) {
     final isUser = caption.speaker == XiaozhiCaptionSpeaker.user;
@@ -493,7 +570,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              isUser ? 'Bạn' : 'Xiaozhi',
+              isUser ? 'BẠN' : 'ROBOTAI',
               style: TextStyle(
                 color: isUser ? _teal : _violet,
                 fontWeight: FontWeight.w600,
@@ -502,8 +579,6 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
             const SizedBox(height: 3),
             Text(
               caption.text,
-              maxLines: 4,
-              overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: _foreground, fontSize: 16),
             ),
           ],

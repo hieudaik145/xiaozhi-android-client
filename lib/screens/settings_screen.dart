@@ -1,11 +1,14 @@
+import '../models/wake_phrase.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
-import 'package:ai_assistant/providers/theme_provider.dart';
-import 'package:ai_assistant/providers/config_provider.dart';
-import 'package:ai_assistant/models/xiaozhi_config.dart';
-import 'package:ai_assistant/widgets/settings_section.dart';
-import 'package:ai_assistant/services/xiaozhi_connection_check.dart';
+import '../design/robot_ui.dart';
+import '../models/voice_preferences.dart';
+import '../models/xiaozhi_config.dart';
+import '../providers/config_provider.dart';
+import '../providers/theme_provider.dart';
+import '../services/xiaozhi_connection_check.dart';
+import '../utils/app_theme.dart';
 import 'xiaozhi_connection_check_dialog.dart';
 import 'xiaozhi_ota_screen.dart';
 
@@ -16,1360 +19,1076 @@ class SettingsScreen extends StatefulWidget {
     this.createConnectionCheck,
     this.voiceHomeEntry = false,
     this.voiceHomeControls,
+    this.voicePreferences,
   });
-
-  final bool openXiaozhi;
-  final bool voiceHomeEntry;
+  final bool openXiaozhi, voiceHomeEntry;
   final Widget? voiceHomeControls;
+  final VoicePreferences? voicePreferences;
   final XiaozhiConnectionCheck Function()? createConnectionCheck;
-
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-  bool _checkDialogOpen = false;
-  static const _navy = Color(0xff0a0e1a);
-  static const _panel = Color(0xff142339);
-  static const _ink = Color(0xfff4f7ff);
-  static const _soft = Color(0xffaebedb);
-  static const _accent = Color(0xffa2e9ff);
-  static const _line = Color(0xff415377);
-
-  Color get _panelColor => widget.voiceHomeEntry ? _panel : Colors.white;
-  Color get _bodyColor => widget.voiceHomeEntry ? _ink : Colors.black;
-  Color get _secondaryColor =>
-      widget.voiceHomeEntry ? _soft : Colors.grey.shade600;
-
+class _SettingsScreenState extends State<SettingsScreen> {
+  late final VoicePreferences prefs =
+      widget.voicePreferences ?? VoicePreferences();
+  String? loadError;
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(
-      length: 2,
-      initialIndex: widget.openXiaozhi ? 1 : 0,
-      vsync: this,
-    );
+    if (!prefs.loaded) loadPreferences();
+  }
+
+  Future<void> loadPreferences() async {
+    try {
+      await prefs.load();
+      if (mounted) setState(() => loadError = null);
+    } catch (_) {
+      if (mounted)
+        setState(
+          () =>
+              loadError =
+                  'Chưa đọc được cài đặt. Đóng và mở lại màn này để thử lại.',
+        );
+    }
   }
 
   @override
   void dispose() {
-    _tabController.dispose();
+    if (widget.voicePreferences == null) prefs.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: widget.voiceHomeEntry ? _navy : const Color(0xFFF5F5F5),
-      appBar: AppBar(
-        backgroundColor: widget.voiceHomeEntry ? _navy : Colors.white,
-        systemOverlayStyle:
-            widget.voiceHomeEntry ? SystemUiOverlayStyle.light : null,
-        elevation: 1,
-        toolbarHeight: 70,
-        leading: IconButton(
-          tooltip: widget.voiceHomeEntry ? 'Về robot' : 'Quay lại',
-          icon: Icon(
-            Icons.arrow_back,
-            color: widget.voiceHomeEntry ? _accent : Colors.black,
-            size: 26,
-          ),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        title: Text(
-          'Cài đặt',
-          style: TextStyle(
-            color: _bodyColor,
-            fontWeight: FontWeight.bold,
-            fontSize: 24,
-          ),
-        ),
-      ),
-      body: Column(
-        children: [
-          _buildTabBar(),
-          if (context.watch<ConfigProvider>().loadFailed)
-            ListTile(
-              title: Text(
-                'Không mở được kho hồ sơ an toàn. Mở khóa thiết bị rồi thử lại.',
-                style: TextStyle(color: _bodyColor),
+    if (widget.openXiaozhi)
+      return XiaozhiProfilesScreen(
+        createConnectionCheck: widget.createConnectionCheck,
+      );
+    final p = context.watch<ConfigProvider>();
+    final selected =
+        p.xiaozhiConfigs
+            .where((x) => x.id == p.selectedVoiceHomeId)
+            .firstOrNull;
+    return RobotPage(
+      title: 'Cài đặt',
+      children: [
+        if (loadError != null)
+          RobotNotice('Chưa tải được cài đặt', loadError!, error: true),
+        Row(
+          children: [
+            const RobotMark(size: 48),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    selected?.name ?? 'Chưa chọn trợ lý',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const Text('Trợ lý đang dùng · Mic đã tắt'),
+                ],
               ),
-            ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabController,
-              children: [_buildGeneralTab(), _buildXiaozhiConfigTab()],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTabBar() {
-    return Container(
-      color: widget.voiceHomeEntry ? _navy : const Color(0xFFF8F9FA),
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 48),
-        decoration: BoxDecoration(
-          color: widget.voiceHomeEntry ? _panel : const Color(0xFFE8E8E8),
-          borderRadius: BorderRadius.circular(10),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.04),
-              blurRadius: 2,
-              spreadRadius: 0,
-              offset: const Offset(0, 1),
             ),
           ],
         ),
-        child: TabBar(
-          controller: _tabController,
-          indicator: BoxDecoration(
-            color:
-                widget.voiceHomeEntry ? const Color(0xff263b58) : Colors.white,
-            borderRadius: BorderRadius.circular(10),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.1),
-                blurRadius: 4,
-                offset: const Offset(0, 2),
+        const RobotSection('Trợ lý'),
+        RobotGroup(
+          children: [
+            RobotNav(
+              title: 'Giọng nói & đánh thức',
+              subtitle: 'Cách gọi, nghe tiếp, màn hình khóa',
+              icon: Icons.mic_none,
+              onTap:
+                  !prefs.loaded
+                      ? null
+                      : () => robotPush(
+                        context,
+                        VoiceSettingsScreen(
+                          preferences: prefs,
+                          homeControls: widget.voiceHomeControls,
+                        ),
+                      ),
+            ),
+            RobotNav(
+              title: 'Hồ sơ Xiaozhi',
+              subtitle: 'Trợ lý, OTA và kết nối',
+              icon: Icons.link,
+              onTap:
+                  () => robotPush(
+                    context,
+                    XiaozhiProfilesScreen(
+                      createConnectionCheck: widget.createConnectionCheck,
+                    ),
+                  ),
+            ),
+          ],
+        ),
+        const RobotSection('Cá nhân hóa'),
+        RobotGroup(
+          children: [
+            RobotNav(
+              title: 'Giao diện',
+              subtitle: 'Chủ đề và chuyển động',
+              icon: Icons.dark_mode_outlined,
+              onTap:
+                  !prefs.loaded
+                      ? null
+                      : () => robotPush(
+                        context,
+                        AppearanceScreen(preferences: prefs),
+                      ),
+            ),
+            RobotNav(
+              title: 'Quyền & trạng thái',
+              subtitle: 'Mic và thông báo Android',
+              icon: Icons.shield_outlined,
+              onTap: () => robotPush(context, const RobotPermissionsScreen()),
+            ),
+          ],
+        ),
+        const RobotSection('Thông tin'),
+        const Text('RobotAI', style: TextStyle(fontWeight: FontWeight.w600)),
+        const Text(
+          'Android · Trợ lý giọng nói',
+          style: TextStyle(fontSize: 14),
+        ),
+        if (p.loadFailed)
+          const RobotNotice(
+            'Chưa mở được hồ sơ',
+            'Mở khóa thiết bị rồi thử lại.',
+            error: true,
+          ),
+      ],
+    );
+  }
+}
+
+class VoiceSettingsScreen extends StatefulWidget {
+  const VoiceSettingsScreen({
+    super.key,
+    required this.preferences,
+    this.homeControls,
+  });
+  final VoicePreferences preferences;
+  final Widget? homeControls;
+  @override
+  State<VoiceSettingsScreen> createState() => _VoiceSettingsScreenState();
+}
+
+class _VoiceSettingsScreenState extends State<VoiceSettingsScreen> {
+  bool busy = false;
+  String? error;
+  Future<void> change(String name, Object value) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await widget.preferences.set(name, value);
+      if (mounted) setState(() => error = null);
+    } catch (_) {
+      if (mounted)
+        setState(() => error = 'Không lưu được cài đặt. Hãy thử lại.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Widget choices<T>(
+    String label,
+    String hint,
+    List<(T, String)> values,
+    T selected,
+    String key,
+  ) => Padding(
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+        Text(hint, style: TextStyle(color: RobotColors.of(context).muted)),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final v in values)
+              ChoiceChip(
+                label: Text(v.$2),
+                selected: v.$1 == selected,
+                onSelected: busy ? null : (_) => change(key, v.$1 as Object),
+                showCheckmark: false,
+                materialTapTargetSize: MaterialTapTargetSize.padded,
+              ),
+          ],
+        ),
+      ],
+    ),
+  );
+  Widget toggle(String title, String sub, bool value, String key) =>
+      SwitchListTile(
+        title: Text(title),
+        subtitle: Text(sub),
+        value: value,
+        onChanged: busy ? null : (v) => change(key, v),
+      );
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.preferences,
+    builder: (context, _) {
+      final p = widget.preferences;
+      return RobotPage(
+        title: 'Giọng nói & đánh thức',
+        children: [
+          const Text('Mic đã tắt · Lưu cài đặt không tự bật mic.'),
+          if (error != null) RobotNotice('Chưa lưu', error!, error: true),
+          const RobotSection('Bắt đầu'),
+          RobotGroup(
+            children: [
+              choices(
+                'Cách bắt đầu',
+                'Chạm để nói hoặc gọi tên robot.',
+                [
+                  (VoiceStartMode.touch, 'Chạm để nói'),
+                  (VoiceStartMode.keyword, 'Gọi “$robotWakePhrase”'),
+                ],
+                p.start,
+                'start',
               ),
             ],
           ),
-          indicatorPadding: const EdgeInsets.symmetric(
-            horizontal: 4,
-            vertical: 3,
+          const RobotSection('Hội thoại'),
+          RobotGroup(
+            children: [
+              choices(
+                'Sau khi trả lời',
+                'Chọn nghe tiếp hay quay về chờ gọi.',
+                [(false, 'Chờ gọi lại'), (true, 'Nghe câu tiếp')],
+                p.continuous,
+                'continuous',
+              ),
+              if (p.continuous)
+                choices(
+                  'Chờ bạn nói tiếp',
+                  'Tính sau khi loa phát hết.',
+                  [(5, '5s'), (10, '10s'), (15, '15s'), (30, '30s')],
+                  p.followupSeconds,
+                  'followup',
+                ),
+            ],
           ),
-          labelPadding: EdgeInsets.zero,
-          padding: EdgeInsets.zero,
-          indicatorSize: TabBarIndicatorSize.tab,
-          labelColor: widget.voiceHomeEntry ? _accent : Colors.black,
-          unselectedLabelColor:
-              widget.voiceHomeEntry ? _soft : Colors.grey.shade700,
-          dividerColor: Colors.transparent,
-          overlayColor: MaterialStateProperty.all(Colors.transparent),
-          splashFactory: NoSplash.splashFactory,
-          labelStyle: (Theme.of(context).textTheme.labelLarge ??
-                  const TextStyle())
-              .copyWith(fontWeight: FontWeight.w600, fontSize: 16),
-          unselectedLabelStyle: (Theme.of(context).textTheme.labelLarge ??
-                  const TextStyle())
-              .copyWith(fontWeight: FontWeight.w500, fontSize: 16),
-          tabs: const [Tab(text: 'Chung'), Tab(text: 'Xiaozhi')],
-        ),
-      ),
+          const RobotSection('Khóa màn hình'),
+          RobotGroup(
+            children: [
+              toggle(
+                'Cho phép gọi khi khóa màn',
+                'Nghe từ khóa tại máy; có thông báo Dừng mic.',
+                p.lockScreen,
+                'lock',
+              ),
+              if (p.lockScreen)
+                const RobotNav(
+                  title: 'Thời hạn phiên chờ',
+                  subtitle: 'Bản thử nghiệm · đo pin trước khi mở rộng',
+                  icon: Icons.timer_outlined,
+                  trailing: Text('10 phút'),
+                ),
+            ],
+          ),
+          const RobotSection('Âm báo & phụ đề'),
+          RobotGroup(
+            children: [
+              toggle(
+                'Âm báo sẵn sàng',
+                'Sau khi nhận từ khóa, biết lúc bắt đầu nói.',
+                p.cue,
+                'cue',
+              ),
+              toggle(
+                'Hiện phụ đề',
+                'Lời nói được nhận và câu trả lời.',
+                p.captions,
+                'captions',
+              ),
+            ],
+          ),
+          const RobotSection('Trợ lý trên Home'),
+          RobotGroup(
+            children: [
+              RobotNav(
+                title: 'Hồ sơ cho màn robot',
+                subtitle:
+                    context.watch<ConfigProvider>().selectedVoiceHomeId == null
+                        ? 'Chưa chọn hồ sơ'
+                        : 'Chọn hoặc đổi trợ lý',
+                icon: Icons.link,
+                onTap:
+                    () =>
+                        robotPush(context, const HomeProfileSelectionScreen()),
+              ),
+            ],
+          ),
+        ],
+      );
+    },
+  );
+}
+
+class AppearanceScreen extends StatelessWidget {
+  const AppearanceScreen({super.key, required this.preferences});
+  final VoicePreferences preferences;
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.watch<ThemeProvider>();
+    return ListenableBuilder(
+      listenable: preferences,
+      builder:
+          (context, _) => RobotPage(
+            title: 'Giao diện',
+            children: [
+              const RobotSection('Chủ đề'),
+              RobotGroup(
+                children: [
+                  for (final dark in [true, false])
+                    RadioListTile<bool>(
+                      title: Text(dark ? 'Tối' : 'Sáng'),
+                      subtitle: Text(
+                        dark
+                            ? 'Nền navy, điểm nhấn xanh ngọc'
+                            : 'Nội dung sáng, dễ đọc ban ngày',
+                      ),
+                      value: dark,
+                      groupValue: theme.isDarkMode,
+                      onChanged: (value) async {
+                        try {
+                          await theme.setDark(value!);
+                        } catch (_) {
+                          if (context.mounted)
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Không lưu được giao diện.'),
+                              ),
+                            );
+                        }
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Màn robot và gọi thoại luôn dùng nền tối để giữ nhận diện và giảm chói.',
+              ),
+              const RobotSection('Chuyển động'),
+              RobotGroup(
+                children: [
+                  SwitchListTile(
+                    title: const Text('Giảm chuyển động'),
+                    subtitle: const Text(
+                      'Luôn giảm hiệu ứng. Khi tắt, theo cài đặt hệ thống.',
+                    ),
+                    value: preferences.reduceMotion,
+                    onChanged: (v) async {
+                      try {
+                        await preferences.set('reduceMotion', v);
+                      } catch (_) {
+                        if (context.mounted)
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Không lưu được cài đặt.'),
+                            ),
+                          );
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
     );
   }
+}
 
-  Widget _buildGeneralTab() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        if (widget.voiceHomeControls case final controls?)
-          _buildCard(
-            title: 'Trợ lý giọng nói',
-            subtitle: 'Chọn cách RobotAI nghe khi mở ứng dụng.',
-            child: DefaultTextStyle.merge(
-              style: TextStyle(color: _bodyColor),
-              child: controls,
-            ),
+class RobotPermissionsScreen extends StatefulWidget {
+  const RobotPermissionsScreen({super.key});
+  @override
+  State<RobotPermissionsScreen> createState() => _RobotPermissionsScreenState();
+}
+
+class _RobotPermissionsScreenState extends State<RobotPermissionsScreen>
+    with WidgetsBindingObserver {
+  PermissionStatus? mic, notification;
+  bool busy = false;
+  String? error;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    read();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) read();
+  }
+
+  Future<void> read() async {
+    try {
+      final m = await Permission.microphone.status,
+          n = await Permission.notification.status;
+      if (mounted)
+        setState(() {
+          mic = m;
+          notification = n;
+          error = null;
+        });
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => error = 'Không đọc được quyền Android. Bạn có thể thử lại.',
+        );
+    }
+  }
+
+  String label(PermissionStatus? s) =>
+      s == null
+          ? 'Đang kiểm tra…'
+          : s.isGranted
+          ? 'Đã cho phép'
+          : s.isPermanentlyDenied || s.isRestricted
+          ? 'Cần mở Cài đặt Android'
+          : 'Chưa cho phép';
+  Future<void> request(Permission permission) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      final s = await permission.status;
+      if (s.isPermanentlyDenied || s.isRestricted) {
+        await openAppSettings();
+      } else {
+        await permission.request();
+      }
+      await read();
+    } catch (_) {
+      if (mounted)
+        setState(
+          () =>
+              error = 'Không đổi được quyền. Thử lại hoặc mở Cài đặt Android.',
+        );
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => RobotPage(
+    title: 'Quyền & trạng thái',
+    children: [
+      if (error != null)
+        RobotNotice('Chưa kiểm tra được quyền', error!, error: true),
+      const RobotNotice(
+        'Bạn kiểm soát microphone',
+        'Cấp quyền không tự bật mic. Chỉ bắt đầu từ màn robot.',
+      ),
+      RobotGroup(
+        children: [
+          RobotNav(
+            title: 'Microphone',
+            subtitle: label(mic),
+            icon: Icons.mic_none,
+            onTap: busy ? null : () => request(Permission.microphone),
           ),
-        _buildCard(
-          title: 'Giao diện',
-          subtitle: 'Tùy chỉnh giao diện ứng dụng',
-          child: Consumer<ThemeProvider>(
-            builder:
-                (context, themeProvider, child) => SwitchListTile.adaptive(
-                  secondary: Icon(
-                    Icons.dark_mode,
-                    color: widget.voiceHomeEntry ? _accent : Colors.black,
-                    size: 22,
-                  ),
+          RobotNav(
+            title: 'Thông báo Android',
+            subtitle: label(notification),
+            icon: Icons.notifications_none,
+            onTap: busy ? null : () => request(Permission.notification),
+          ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      const Text(
+        'Khi chờ gọi lúc khóa màn, thông báo có nút Dừng mic. Không hiển thị nội dung hội thoại trên màn khóa.',
+      ),
+    ],
+  );
+}
+
+class XiaozhiProfilesScreen extends StatelessWidget {
+  const XiaozhiProfilesScreen({super.key, this.createConnectionCheck});
+  final XiaozhiConnectionCheck Function()? createConnectionCheck;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.watch<ConfigProvider>();
+    final profiles =
+        p.xiaozhiConfigs.toList()..sort(
+          (a, b) => (a.id == p.selectedVoiceHomeId ? -1 : 0).compareTo(
+            b.id == p.selectedVoiceHomeId ? -1 : 0,
+          ),
+        );
+    return RobotPage(
+      title: 'Hồ sơ Xiaozhi',
+      children: [
+        const Text('Quản lý trợ lý và máy chủ của bạn.'),
+        if (p.loadFailed)
+          const RobotNotice(
+            'Chưa mở được hồ sơ',
+            'Mở khóa thiết bị rồi thử lại.',
+            error: true,
+          ),
+        if (profiles.isEmpty)
+          const RobotEmpty(
+            title: 'Chưa có hồ sơ',
+            message: 'Thêm trợ lý để bắt đầu.',
+            icon: Icons.link,
+          )
+        else ...[
+          const RobotSection('Hồ sơ của bạn'),
+          RobotGroup(
+            children: [
+              for (final profile in profiles)
+                ListTile(
+                  key: ValueKey('xiaozhi-profile-${profile.id}'),
+                  titleAlignment: ListTileTitleAlignment.top,
+                  leading: const RobotMark(),
                   title: Text(
-                    'Chế độ tối',
-                    style: TextStyle(
-                      color: _bodyColor,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
+                    profile.name,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        Uri.tryParse(profile.websocketUrl)?.host ??
+                            'Máy chủ Xiaozhi',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (profile.id == p.selectedVoiceHomeId)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.check_circle_outline,
+                              size: 16,
+                              color: RobotColors.of(context).accent,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                'Đang dùng cho robot',
+                                style: TextStyle(
+                                  color: RobotColors.of(context).accent,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap:
+                      () => robotPush(
+                        context,
+                        XiaozhiProfileDetailScreen(
+                          profile: profile,
+                          createConnectionCheck: createConnectionCheck,
+                        ),
+                      ),
+                ),
+            ],
+          ),
+        ],
+        const RobotSection('Thêm hồ sơ'),
+        RobotGroup(
+          children: [
+            RobotNav(
+              title: 'Kích hoạt qua OTA',
+              subtitle: 'Dùng mã kích hoạt từ máy chủ',
+              icon: Icons.add,
+              onTap:
+                  p.loadFailed
+                      ? null
+                      : () => robotPush(context, const XiaozhiOtaScreen()),
+            ),
+            RobotNav(
+              title: 'Cấu hình thủ công',
+              subtitle: 'Nhập WebSocket và thông tin thiết bị',
+              icon: Icons.link,
+              onTap:
+                  p.loadFailed
+                      ? null
+                      : () =>
+                          robotPush(context, const XiaozhiProfileFormScreen()),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        const Text('Thông tin kết nối được lưu trên thiết bị.'),
+      ],
+    );
+  }
+}
+
+class XiaozhiProfileDetailScreen extends StatelessWidget {
+  const XiaozhiProfileDetailScreen({
+    super.key,
+    required this.profile,
+    this.createConnectionCheck,
+  });
+  final XiaozhiConfig profile;
+  final XiaozhiConnectionCheck Function()? createConnectionCheck;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.watch<ConfigProvider>();
+    final current =
+        p.xiaozhiConfigs.where((x) => x.id == profile.id).firstOrNull;
+    if (current == null)
+      return const RobotPage(
+        title: 'Chi tiết hồ sơ',
+        children: [
+          RobotEmpty(
+            title: 'Hồ sơ không còn tồn tại',
+            message: 'Quay lại danh sách để chọn hồ sơ khác.',
+          ),
+        ],
+      );
+    final selected = current.id == p.selectedVoiceHomeId;
+    return RobotPage(
+      title: 'Chi tiết hồ sơ',
+      children: [
+        const Center(child: RobotMark(size: 64)),
+        const SizedBox(height: 12),
+        Text(
+          current.name,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        Text(
+          Uri.tryParse(current.websocketUrl)?.host ?? '',
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (selected) ...[
+              Icon(
+                Icons.check_circle_outline,
+                size: 18,
+                color: RobotColors.of(context).accent,
+              ),
+              const SizedBox(width: 6),
+            ],
+            Flexible(
+              child: Text(
+                selected ? 'Đang dùng cho robot' : 'Chưa chọn cho Home',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: RobotColors.of(context).accent),
+              ),
+            ),
+          ],
+        ),
+        const RobotSection('Kết nối'),
+        RobotGroup(
+          children: [
+            RobotNav(
+              title: 'Kiểm tra kết nối',
+              subtitle: 'Kiểm tra máy chủ, không mở mic',
+              icon: Icons.refresh,
+              onTap:
+                  () => robotPush(
+                    context,
+                    XiaozhiConnectionCheckDialog(
+                      profile: current,
+                      profiles: p,
+                      check:
+                          createConnectionCheck?.call() ??
+                          XiaozhiConnectionCheck(),
                     ),
                   ),
-                  value: themeProvider.isDarkMode,
-                  onChanged: (_) => themeProvider.toggleTheme(),
-                  activeColor: widget.voiceHomeEntry ? _accent : Colors.black,
-                  inactiveTrackColor:
-                      widget.voiceHomeEntry ? _line : const Color(0xFFE0E0E0),
-                ),
+            ),
+            RobotNav(
+              title:
+                  current.otaEndpoint == null
+                      ? 'Chỉnh sửa hồ sơ'
+                      : 'Kích hoạt lại qua OTA',
+              subtitle:
+                  current.otaEndpoint == null
+                      ? 'Địa chỉ máy chủ, ID và token'
+                      : 'Nhận lại cấu hình từ máy chủ',
+              icon: Icons.edit_outlined,
+              onTap:
+                  () => robotPush(
+                    context,
+                    current.otaEndpoint == null
+                        ? XiaozhiProfileFormScreen(profile: current)
+                        : XiaozhiOtaScreen(
+                          initialEndpoint: current.otaEndpoint!,
+                        ),
+                  ),
+            ),
+          ],
+        ),
+        if (!selected) ...[
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: () async {
+              try {
+                await p.selectVoiceHomeProfile(current);
+              } catch (_) {
+                if (context.mounted)
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Không chọn được hồ sơ. Hãy thử lại.'),
+                    ),
+                  );
+              }
+            },
+            child: const Text('Dùng hồ sơ này cho robot'),
           ),
+        ],
+        const RobotSection('Quản lý hồ sơ'),
+        RobotGroup(
+          children: [
+            RobotNav(
+              title: 'Xóa hồ sơ',
+              subtitle: 'Lịch sử trò chuyện cũ vẫn được giữ',
+              icon: Icons.delete_outline,
+              danger: true,
+              onTap: () async {
+                final deleted = await robotPush<bool>(
+                  context,
+                  RobotDeleteScreen(
+                    title: 'Xóa hồ sơ?',
+                    name: current.name,
+                    message:
+                        'Hồ sơ và token trên máy sẽ bị xóa. Lịch sử trò chuyện cũ vẫn được giữ; không xóa thiết bị trên Console.',
+                    delete:
+                        () => p.deleteXiaozhiConfig(
+                          current.id,
+                          expected: current,
+                        ),
+                  ),
+                );
+                if (deleted == true && context.mounted) Navigator.pop(context);
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        const Text(
+          'Token được ẩn. Thay đổi cấu hình sẽ dừng phiên nghe hiện tại.',
         ),
       ],
     );
   }
+}
 
-  Widget _buildXiaozhiConfigTab() {
-    return Consumer<ConfigProvider>(
-      builder: (context, configProvider, child) {
-        final xiaozhiConfigs = configProvider.xiaozhiConfigs;
-
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+class HomeProfileSelectionScreen extends StatelessWidget {
+  const HomeProfileSelectionScreen({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final p = context.watch<ConfigProvider>();
+    return RobotPage(
+      title: 'Chọn trợ lý cho robot',
+      children: [
+        const Text('Chọn hồ sơ dùng trên màn robot. Mic vẫn tắt.'),
+        const SizedBox(height: 16),
+        if (p.xiaozhiConfigs.isEmpty)
+          const RobotEmpty(
+            title: 'Chưa có hồ sơ',
+            message: 'Thêm hồ sơ qua OTA để bắt đầu.',
+            icon: Icons.link,
+          )
+        else
+          RobotGroup(
             children: [
-              _buildCard(
-                title: 'Xiaozhi',
-                subtitle: 'Nhận mã kích hoạt từ máy chủ qua OTA.',
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton.icon(
-                    onPressed:
-                        configProvider.loadFailed
-                            ? null
-                            : () => Navigator.of(context).push<void>(
-                              MaterialPageRoute<void>(
-                                builder: (_) => const XiaozhiOtaScreen(),
-                              ),
-                            ),
-                    icon: const Icon(Icons.link),
-                    label: const Text('Kích hoạt qua OTA'),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              _buildCard(
-                title: 'Cấu hình Xiaozhi',
-                subtitle: 'Quản lý cấu hình dịch vụ giọng nói Xiaozhi',
-                actionButton: ElevatedButton.icon(
-                  onPressed: _showAddXiaozhiConfigDialog,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text(
-                    'Thêm dịch vụ',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor:
-                        widget.voiceHomeEntry
-                            ? _accent
-                            : const Color(0xFF222222),
-                    foregroundColor:
-                        widget.voiceHomeEntry ? _navy : Colors.white,
-                    iconColor: widget.voiceHomeEntry ? _navy : Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    elevation: 0,
-                    minimumSize: Size(100, widget.voiceHomeEntry ? 48 : 36),
-                  ),
-                ),
-                child: Column(
-                  children: [
-                    if (xiaozhiConfigs.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Center(
-                          child: Text(
-                            'Chưa có dịch vụ Xiaozhi. Bấm nút thêm ở góc trên bên phải.',
-                            style: TextStyle(color: _secondaryColor),
+              for (final x in p.xiaozhiConfigs)
+                RobotNav(
+                  title: x.name,
+                  subtitle: Uri.tryParse(x.websocketUrl)?.host,
+                  icon:
+                      x.id == p.selectedVoiceHomeId
+                          ? Icons.check_circle_outline
+                          : Icons.link,
+                  onTap: () async {
+                    try {
+                      await p.selectVoiceHomeProfile(x);
+                      if (context.mounted) Navigator.pop(context);
+                    } catch (_) {
+                      if (context.mounted)
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Không chọn được hồ sơ.'),
                           ),
-                        ),
-                      )
-                    else
-                      ...xiaozhiConfigs.map(
-                        (config) => _buildXiaozhiConfigCard(config),
-                      ),
-                  ],
+                        );
+                    }
+                  },
                 ),
-              ),
             ],
           ),
-        );
-      },
-    );
-  }
-
-  Future<void> _showXiaozhiConnectionCheck(XiaozhiConfig config) async {
-    if (_checkDialogOpen) return;
-    final profiles = context.read<ConfigProvider>();
-    if (profiles.loadFailed ||
-        !profiles.xiaozhiConfigs.any((profile) => identical(profile, config))) {
-      return;
-    }
-    _checkDialogOpen = true;
-    try {
-      final check =
-          widget.createConnectionCheck?.call() ?? XiaozhiConnectionCheck();
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder:
-            (_) => XiaozhiConnectionCheckDialog(
-              profile: config,
-              profiles: profiles,
-              check: check,
-            ),
-      );
-    } finally {
-      _checkDialogOpen = false;
-    }
-  }
-
-  Widget _buildXiaozhiConfigCard(XiaozhiConfig config) {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-      decoration: BoxDecoration(
-        color: _panelColor,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: widget.voiceHomeEntry ? _line : Colors.grey.shade100,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 4,
-            spreadRadius: 0,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        const RobotSection('Thêm trợ lý'),
+        RobotGroup(
           children: [
-            Row(
-              children: [
-                Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(24),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.purple.withOpacity(0.3),
-                        blurRadius: 8,
-                        spreadRadius: 0,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: CircleAvatar(
-                    radius: 24,
-                    backgroundColor: Colors.purple.shade400,
-                    child: const Icon(Icons.mic, color: Colors.white, size: 26),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        config.name,
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: _bodyColor,
-                          fontSize: 16,
-                        ),
-                      ),
-                      Text(
-                        config.websocketUrl,
-                        style: TextStyle(color: _secondaryColor, fontSize: 14),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  margin: const EdgeInsets.only(left: 4),
-                  decoration: BoxDecoration(
-                    color: _panelColor,
-                    borderRadius: BorderRadius.circular(8),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.05),
-                        blurRadius: 2,
-                        offset: const Offset(0, 1),
-                      ),
-                    ],
-                  ),
-                  child: IconButton(
-                    icon: Icon(
-                      Icons.edit_outlined,
-                      color: _secondaryColor,
-                      size: 22,
-                    ),
-                    tooltip:
-                        config.otaEndpoint == null
-                            ? 'Chỉnh sửa hồ sơ'
-                            : 'Làm mới hồ sơ từ Kích hoạt qua OTA',
-                    onPressed:
-                        config.otaEndpoint == null
-                            ? () => _showEditXiaozhiConfigDialog(config)
-                            : null,
-                    padding: const EdgeInsets.all(8),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  decoration: BoxDecoration(
-                    color: _panelColor,
-                    borderRadius: BorderRadius.circular(8),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.05),
-                        blurRadius: 2,
-                        offset: const Offset(0, 1),
-                      ),
-                    ],
-                  ),
-                  child: IconButton(
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      color: Colors.red,
-                      size: 22,
-                    ),
-                    tooltip: 'Xóa hồ sơ',
-                    onPressed: () => _showDeleteXiaozhiConfigDialog(config),
-                    padding: const EdgeInsets.all(8),
-                  ),
-                ),
-              ],
+            RobotNav(
+              title: 'Kích hoạt qua OTA',
+              icon: Icons.add,
+              onTap: () => robotPush(context, const XiaozhiOtaScreen()),
             ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Địa chỉ MAC:',
-                        style: TextStyle(color: _secondaryColor, fontSize: 14),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        config.macAddress.isEmpty
-                            ? 'Chưa thiết lập'
-                            : config.macAddress,
-                        style: TextStyle(fontSize: 14, color: _bodyColor),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Token:',
-                        style: TextStyle(color: _secondaryColor, fontSize: 14),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        config.token.isEmpty ? 'Chưa thiết lập' : '••••••••',
-                        style: TextStyle(fontSize: 14, color: _bodyColor),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              style:
-                  widget.voiceHomeEntry
-                      ? OutlinedButton.styleFrom(
-                        foregroundColor: _accent,
-                        minimumSize: const Size(48, 48),
-                      )
-                      : null,
-              onPressed: () => _showXiaozhiConnectionCheck(config),
-              icon: const Icon(Icons.network_check),
-              label: const Text('Ki\u1ec3m tra k\u1ebft n\u1ed1i'),
+            RobotNav(
+              title: 'WebSocket thủ công',
+              icon: Icons.link,
+              onTap: () => robotPush(context, const XiaozhiProfileFormScreen()),
             ),
           ],
         ),
-      ),
+      ],
     );
   }
+}
 
-  Widget _buildCard({
-    required String title,
-    required String subtitle,
-    required Widget child,
-    Widget? actionButton,
-  }) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 20),
-      decoration: BoxDecoration(
-        color: _panelColor,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 6,
-            spreadRadius: 0,
-            offset: const Offset(0, 3),
+class XiaozhiProfileFormScreen extends StatefulWidget {
+  const XiaozhiProfileFormScreen({super.key, this.profile});
+  final XiaozhiConfig? profile;
+  @override
+  State<XiaozhiProfileFormScreen> createState() =>
+      _XiaozhiProfileFormScreenState();
+}
+
+class _XiaozhiProfileFormScreenState extends State<XiaozhiProfileFormScreen> {
+  final form = GlobalKey<FormState>();
+  late final name = TextEditingController(text: widget.profile?.name),
+      url = TextEditingController(text: widget.profile?.websocketUrl),
+      device = TextEditingController(text: widget.profile?.macAddress),
+      client = TextEditingController(text: widget.profile?.clientId),
+      token = TextEditingController(text: widget.profile?.token);
+  bool saving = false;
+  String? error;
+  @override
+  void dispose() {
+    for (final c in [name, url, device, client, token]) c.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    if (saving || !form.currentState!.validate()) return;
+    setState(() => saving = true);
+    try {
+      final p = context.read<ConfigProvider>();
+      final old = widget.profile;
+      if (old == null) {
+        await p.addXiaozhiConfig(
+          name.text.trim(),
+          url.text.trim(),
+          token: token.text.trim(),
+          customMacAddress:
+              device.text.trim().isEmpty ? null : device.text.trim(),
+          clientId: client.text.trim().isEmpty ? null : client.text.trim(),
+        );
+      } else {
+        if (!p.xiaozhiConfigs.any((x) => identical(x, old)))
+          throw const XiaozhiProfileChanged();
+        await p.updateXiaozhiConfig(
+          old.copyWith(
+            name: name.text.trim(),
+            websocketUrl: url.text.trim(),
+            macAddress: device.text.trim(),
+            clientId: client.text.trim(),
+            clearClientId: client.text.trim().isEmpty,
+            token: token.text.trim(),
           ),
-        ],
+        );
+      }
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (mounted)
+        setState(
+          () =>
+              error =
+                  'Không thể lưu hồ sơ an toàn. Kiểm tra địa chỉ hoặc thử lại.',
+        );
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Widget field(
+    String label,
+    TextEditingController c, {
+    String? hint,
+    bool secret = false,
+    String? Function(String?)? validator,
+  }) => Padding(
+    padding: const EdgeInsets.only(top: 16),
+    child: TextFormField(
+      controller: c,
+      enabled: !saving,
+      obscureText: secret,
+      enableSuggestions: !secret,
+      autocorrect: false,
+      validator: validator,
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: hint,
+        helperMaxLines: 3,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    ),
+  );
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !saving,
+    child: RobotPage(
+      title:
+          widget.profile == null ? 'Thêm hồ sơ Xiaozhi' : 'Sửa hồ sơ Xiaozhi',
+      canBack: !saving,
+      children: [
+        const RobotNotice(
+          'Thông tin kết nối',
+          'Thay đổi thông tin xác thực sẽ dừng các phiên nghe cũ.',
+        ),
+        if (error != null) RobotNotice('Chưa lưu', error!, error: true),
+        Form(
+          key: form,
+          child: Column(
+            children: [
+              field(
+                'Tên hồ sơ',
+                name,
+                validator:
+                    (v) =>
+                        v?.trim().isNotEmpty == true ? null : 'Nhập tên hồ sơ.',
+              ),
+              field(
+                'WebSocket URL',
+                url,
+                hint: 'Dùng WSS khi có token; không chứa query hoặc mật khẩu.',
+                validator: (v) {
+                  final u = Uri.tryParse(v?.trim() ?? '');
+                  return u != null &&
+                          {'ws', 'wss'}.contains(u.scheme) &&
+                          u.host.isNotEmpty &&
+                          u.userInfo.isEmpty &&
+                          !u.hasQuery &&
+                          !u.hasFragment &&
+                          (token.text.isEmpty || u.scheme == 'wss')
+                      ? null
+                      : 'Nhập URL ws:// hoặc wss:// hợp lệ.';
+                },
+              ),
+              field(
+                'Device ID (MAC)',
+                device,
+                hint: 'Để trống để tự tạo khi thêm mới.',
+                validator:
+                    (v) =>
+                        widget.profile != null && v!.trim().isEmpty
+                            ? 'Nhập Device ID.'
+                            : null,
+              ),
+              field('Client ID', client, hint: 'Để trống để dùng Device ID.'),
+              field('Token (nếu yêu cầu)', token, secret: true),
+            ],
+          ),
+        ),
+      ],
+      footer: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    color: _bodyColor,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  style: TextStyle(fontSize: 14, color: _secondaryColor),
-                ),
-                if (actionButton != null) ...[
-                  const SizedBox(height: 12),
-                  Align(alignment: Alignment.centerRight, child: actionButton),
-                ],
-              ],
-            ),
+          FilledButton(
+            onPressed: saving ? null : save,
+            child: Text(saving ? 'Đang lưu…' : 'Lưu hồ sơ'),
           ),
-          const SizedBox(height: 12),
-          Divider(
-            height: 1,
-            color: widget.voiceHomeEntry ? _line : const Color(0xFFEEEEEE),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: saving ? null : () => Navigator.pop(context),
+            child: const Text('Hủy'),
           ),
-          child,
         ],
       ),
-    );
+    ),
+  );
+}
+
+class RobotDeleteScreen extends StatefulWidget {
+  const RobotDeleteScreen({
+    super.key,
+    required this.title,
+    required this.name,
+    required this.message,
+    required this.delete,
+  });
+  final String title, name, message;
+  final Future<void> Function() delete;
+  @override
+  State<RobotDeleteScreen> createState() => _RobotDeleteScreenState();
+}
+
+class _RobotDeleteScreenState extends State<RobotDeleteScreen> {
+  bool busy = false, failed = false;
+  Future<void> run() async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await widget.delete();
+      if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
-  void _showAddXiaozhiConfigDialog() {
-    final nameController = TextEditingController();
-    final websocketUrlController = TextEditingController();
-    final tokenController = TextEditingController();
-    final macAddressController = TextEditingController();
-
-    final colors = Theme.of(context).colorScheme;
-    final surface = widget.voiceHomeEntry ? _navy : colors.surface;
-    final fieldSurface =
-        widget.voiceHomeEntry ? _panel : colors.surfaceContainerHighest;
-    final ink = widget.voiceHomeEntry ? _ink : colors.onSurface;
-    final muted = widget.voiceHomeEntry ? _soft : colors.onSurfaceVariant;
-    final line = widget.voiceHomeEntry ? _line : colors.outline;
-    final action = widget.voiceHomeEntry ? _accent : colors.primary;
-    final onAction = widget.voiceHomeEntry ? _navy : colors.onPrimary;
-
-    showDialog(
-      context: context,
-      builder:
-          (context) => Dialog(
-            key: const ValueKey('xiaozhi-manual-add-dialog'),
-            backgroundColor: surface,
-            surfaceTintColor: Colors.transparent,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !busy,
+    child: RobotPage(
+      title: widget.title,
+      canBack: !busy,
+      children: [
+        RobotEmpty(
+          title: widget.name,
+          message: widget.message,
+          icon: Icons.delete_outline,
+        ),
+        if (failed)
+          const RobotNotice(
+            'Chưa xóa được',
+            'Dữ liệu chưa được xác nhận xóa. Bạn có thể thử lại.',
+            error: true,
+          ),
+      ],
+      footer: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: RobotColors.of(context).error,
+              foregroundColor: RobotColors.of(context).background,
             ),
-            elevation: 8,
-            child: Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: surface,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.1),
-                    blurRadius: 12,
-                    spreadRadius: 0,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Thêm dịch vụ Xiaozhi',
-                            style: TextStyle(
-                              color: ink,
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        Container(
-                          decoration: BoxDecoration(
-                            color: fieldSurface,
-                            borderRadius: BorderRadius.circular(12),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.05),
-                                blurRadius: 2,
-                                offset: const Offset(0, 1),
-                              ),
-                            ],
-                          ),
-                          child: IconButton(
-                            icon: Icon(Icons.close, color: ink, size: 22),
-                            onPressed: () => Navigator.pop(context),
-                            padding: const EdgeInsets.all(4),
-                            constraints: const BoxConstraints(),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Thêm cấu hình dịch vụ giọng nói Xiaozhi mới',
-                      style: TextStyle(color: muted, fontSize: 14),
-                    ),
-                    const SizedBox(height: 24),
-                    Text(
-                      'Tên dịch vụ',
-                      style: TextStyle(
-                        color: ink,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: fieldSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: line),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.03),
-                            blurRadius: 4,
-                            spreadRadius: 0,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: TextField(
-                        style: TextStyle(color: ink),
-                        controller: nameController,
-                        decoration: InputDecoration(
-                          hintText: 'Ví dụ: Xiaozhi gia đình',
-                          hintStyle: TextStyle(color: muted),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
-                          ),
-                          border: InputBorder.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Địa chỉ WebSocket',
-                      style: TextStyle(
-                        color: ink,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: fieldSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: line),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.03),
-                            blurRadius: 4,
-                            spreadRadius: 0,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: TextField(
-                        style: TextStyle(color: ink),
-                        controller: websocketUrlController,
-                        decoration: InputDecoration(
-                          hintText: 'Ví dụ: wss://example.com',
-                          hintStyle: TextStyle(color: muted),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
-                          ),
-                          border: InputBorder.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Địa chỉ MAC (tùy chọn)',
-                      style: TextStyle(
-                        color: ink,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: fieldSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: line),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.03),
-                            blurRadius: 4,
-                            spreadRadius: 0,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: TextField(
-                        style: TextStyle(color: ink),
-                        enabled: true,
-                        controller: macAddressController,
-                        decoration: InputDecoration(
-                          hintText: 'Để trống để tự động tạo',
-                          hintStyle: TextStyle(color: muted),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
-                          ),
-                          border: InputBorder.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Để trống để tự tạo từ ID thiết bị',
-                      style: TextStyle(color: muted, fontSize: 12),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Token xác thực',
-                      style: TextStyle(
-                        color: ink,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: fieldSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: line),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.03),
-                            blurRadius: 4,
-                            spreadRadius: 0,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: TextField(
-                        style: TextStyle(color: ink),
-                        controller: tokenController,
-                        obscureText: true,
-                        enableSuggestions: false,
-                        autocorrect: false,
-                        decoration: const InputDecoration(
-                          contentPadding: EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
-                          ),
-                          border: InputBorder.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    ElevatedButton(
-                      onPressed: () async {
-                        final name = nameController.text.trim();
-                        final websocketUrl = websocketUrlController.text.trim();
-                        final macAddress = macAddressController.text.trim();
-                        final token = tokenController.text.trim();
-
-                        if (name.isEmpty || websocketUrl.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: const Text(
-                                'Vui lòng điền đủ các mục bắt buộc',
-                              ),
-                              backgroundColor: Colors.red.shade600,
-                              behavior: SnackBarBehavior.floating,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              margin: const EdgeInsets.all(10),
-                            ),
-                          );
-                          return;
-                        }
-
-                        try {
-                          await context.read<ConfigProvider>().addXiaozhiConfig(
-                            name,
-                            websocketUrl,
-                            token: token,
-                            customMacAddress:
-                                macAddress.isNotEmpty ? macAddress : null,
-                          );
-                        } catch (_) {
-                          if (context.mounted)
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Không thể lưu hồ sơ an toàn.'),
-                              ),
-                            );
-                          return;
-                        }
-                        if (!context.mounted) return;
-                        Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: const Text('Đã thêm dịch vụ Xiaozhi'),
-                            backgroundColor: Colors.green.shade600,
-                            behavior: SnackBarBehavior.floating,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            margin: const EdgeInsets.all(10),
-                          ),
-                        );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: action,
-                        foregroundColor: onAction,
-                        elevation: 4,
-                        shadowColor: Colors.black.withOpacity(0.3),
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: const Text(
-                        'Thêm',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    OutlinedButton(
-                      onPressed: () => Navigator.pop(context),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: ink,
-                        side: BorderSide(color: line),
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: const Text(
-                        'Hủy',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            onPressed: busy ? null : run,
+            child: Text(
+              busy
+                  ? 'Đang xóa…'
+                  : failed
+                  ? 'Thử xóa lại'
+                  : 'Xóa',
             ),
           ),
-    );
-  }
-
-  void _showEditXiaozhiConfigDialog(XiaozhiConfig config) {
-    final nameController = TextEditingController(text: config.name);
-    final websocketUrlController = TextEditingController(
-      text: config.websocketUrl,
-    );
-    final macAddressController = TextEditingController(text: config.macAddress);
-    final tokenController = TextEditingController(text: config.token);
-
-    final colors = Theme.of(context).colorScheme;
-    final surface = widget.voiceHomeEntry ? _navy : colors.surface;
-    final fieldSurface =
-        widget.voiceHomeEntry ? _panel : colors.surfaceContainerHighest;
-    final ink = widget.voiceHomeEntry ? _ink : colors.onSurface;
-    final muted = widget.voiceHomeEntry ? _soft : colors.onSurfaceVariant;
-    final line = widget.voiceHomeEntry ? _line : colors.outline;
-    final action = widget.voiceHomeEntry ? _accent : colors.primary;
-    final onAction = widget.voiceHomeEntry ? _navy : colors.onPrimary;
-
-    showDialog(
-      context: context,
-      builder:
-          (context) => Dialog(
-            backgroundColor: surface,
-            surfaceTintColor: Colors.transparent,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-            ),
-            elevation: 8,
-            child: Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: surface,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.1),
-                    blurRadius: 12,
-                    spreadRadius: 0,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Sửa dịch vụ Xiaozhi',
-                            style: TextStyle(
-                              color: ink,
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Đóng',
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                          ),
-                          icon: Icon(Icons.close, color: ink),
-                          onPressed: () => Navigator.pop(context),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Chỉnh sửa cấu hình dịch vụ giọng nói Xiaozhi',
-                      style: TextStyle(color: muted, fontSize: 14),
-                    ),
-                    const SizedBox(height: 24),
-                    Text(
-                      'Tên dịch vụ',
-                      style: TextStyle(
-                        color: ink,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: fieldSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: line),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.03),
-                            blurRadius: 4,
-                            spreadRadius: 0,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: TextField(
-                        controller: nameController,
-                        style: TextStyle(color: ink),
-                        cursorColor: action,
-                        decoration: InputDecoration(
-                          hintText: 'Ví dụ: Xiaozhi gia đình',
-                          hintStyle: TextStyle(color: muted),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
-                          ),
-                          filled: false,
-                          border: InputBorder.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Địa chỉ WebSocket',
-                      style: TextStyle(
-                        color: ink,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: fieldSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: line),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.03),
-                            blurRadius: 4,
-                            spreadRadius: 0,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: TextField(
-                        controller: websocketUrlController,
-                        style: TextStyle(color: ink),
-                        cursorColor: action,
-                        decoration: InputDecoration(
-                          hintText: 'Ví dụ: wss://example.com',
-                          hintStyle: TextStyle(color: muted),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
-                          ),
-                          filled: false,
-                          border: InputBorder.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Địa chỉ MAC',
-                      style: TextStyle(
-                        color: ink,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: fieldSurface,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: line),
-                      ),
-                      child: TextField(
-                        controller: macAddressController,
-                        style: TextStyle(color: ink),
-                        cursorColor: action,
-                        enabled: true,
-                        decoration: InputDecoration(
-                          hintText: 'Để trống để tự động tạo',
-                          hintStyle: TextStyle(color: muted),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
-                          ),
-                          filled: false,
-                          border: InputBorder.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Để trống để tự tạo từ ID thiết bị',
-                      style: TextStyle(color: muted, fontSize: 12),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Token xác thực',
-                      style: TextStyle(
-                        color: ink,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: fieldSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: line),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.03),
-                            blurRadius: 4,
-                            spreadRadius: 0,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: TextField(
-                        controller: tokenController,
-                        style: TextStyle(color: ink),
-                        cursorColor: action,
-                        obscureText: true,
-                        enableSuggestions: false,
-                        autocorrect: false,
-                        decoration: InputDecoration(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
-                          ),
-                          filled: false,
-                          border: InputBorder.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    ElevatedButton(
-                      onPressed: () async {
-                        final name = nameController.text.trim();
-                        final websocketUrl = websocketUrlController.text.trim();
-                        final macAddress = macAddressController.text.trim();
-                        final token = tokenController.text.trim();
-
-                        if (name.isEmpty || websocketUrl.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: const Text(
-                                'Vui lòng điền đủ các mục bắt buộc',
-                              ),
-                              backgroundColor: Colors.red.shade600,
-                              behavior: SnackBarBehavior.floating,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              margin: const EdgeInsets.all(10),
-                            ),
-                          );
-                          return;
-                        }
-
-                        final updatedConfig = config.copyWith(
-                          name: name,
-                          websocketUrl: websocketUrl,
-                          macAddress:
-                              macAddress.isNotEmpty
-                                  ? macAddress
-                                  : config.macAddress,
-                          token: token,
-                        );
-
-                        try {
-                          await context
-                              .read<ConfigProvider>()
-                              .updateXiaozhiConfig(updatedConfig);
-                        } catch (_) {
-                          if (context.mounted)
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Không thể lưu hồ sơ an toàn.'),
-                              ),
-                            );
-                          return;
-                        }
-                        if (!context.mounted) return;
-                        Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: const Text('Đã cập nhật dịch vụ Xiaozhi'),
-                            backgroundColor: Colors.green.shade600,
-                            behavior: SnackBarBehavior.floating,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            margin: const EdgeInsets.all(10),
-                          ),
-                        );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: action,
-                        foregroundColor: onAction,
-                        elevation: 4,
-                        shadowColor: Colors.black.withOpacity(0.3),
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: const Text(
-                        'Lưu',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    OutlinedButton(
-                      onPressed: () => Navigator.pop(context),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: action,
-                        side: BorderSide(color: line),
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: const Text(
-                        'Hủy',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: busy ? null : () => Navigator.pop(context, false),
+            child: const Text('Giữ lại'),
           ),
-    );
-  }
-
-  Future<void> _showDeleteXiaozhiConfigDialog(XiaozhiConfig config) async {
-    final profiles = context.read<ConfigProvider>();
-    final colors = Theme.of(context).colorScheme;
-    final surface = widget.voiceHomeEntry ? _navy : colors.surface;
-    final ink = widget.voiceHomeEntry ? _ink : colors.onSurface;
-    final danger =
-        widget.voiceHomeEntry ? const Color(0xffffb0a1) : colors.error;
-    final onDanger = widget.voiceHomeEntry ? _navy : colors.onError;
-    var deleting = false;
-    String? error;
-    final deleted = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder:
-          (context) => StatefulBuilder(
-            builder:
-                (context, setDialogState) => PopScope(
-                  canPop: !deleting,
-                  child: AlertDialog(
-                    backgroundColor: surface,
-                    surfaceTintColor: Colors.transparent,
-                    scrollable: true,
-                    title: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Xóa dịch vụ Xiaozhi',
-                            style: TextStyle(color: ink),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Đóng',
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                          ),
-                          icon: Icon(Icons.close, color: deleting ? null : ink),
-                          onPressed:
-                              deleting ? null : () => Navigator.pop(context),
-                        ),
-                      ],
-                    ),
-                    content: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Xóa ${config.name}?',
-                          style: TextStyle(color: ink),
-                        ),
-                        if (error case final message?) ...[
-                          const SizedBox(height: 12),
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              message,
-                              style: TextStyle(color: danger),
-                            ),
-                          ),
-                        ],
-                        if (deleting) ...[
-                          const SizedBox(height: 12),
-                          const LinearProgressIndicator(),
-                          const SizedBox(height: 8),
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              'Đang xóa hồ sơ…',
-                              style: TextStyle(color: ink),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    actions: [
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(48, 48),
-                          foregroundColor: ink,
-                        ),
-                        onPressed:
-                            deleting ? null : () => Navigator.pop(context),
-                        child: const Text('Hủy'),
-                      ),
-                      FilledButton(
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(48, 48),
-                          backgroundColor: danger,
-                          foregroundColor: onDanger,
-                        ),
-                        onPressed:
-                            deleting
-                                ? null
-                                : () async {
-                                  // Guard repeated callbacks before the disabled state repaints.
-                                  if (deleting) return;
-                                  setDialogState(() {
-                                    deleting = true;
-                                    error = null;
-                                  });
-                                  try {
-                                    await profiles.deleteXiaozhiConfig(
-                                      config.id,
-                                      expected: config,
-                                    );
-                                  } catch (failure) {
-                                    if (!context.mounted) return;
-                                    setDialogState(() {
-                                      deleting = false;
-                                      error =
-                                          failure is XiaozhiProfileChanged
-                                              ? 'Hồ sơ đã thay đổi. Đóng cửa sổ và chọn lại hồ sơ cần xóa.'
-                                              : 'Không thể xóa hồ sơ an toàn. Hãy thử lại.';
-                                    });
-                                    return;
-                                  }
-                                  if (context.mounted)
-                                    Navigator.of(context).pop(true);
-                                },
-                        child: const Text('Xóa'),
-                      ),
-                    ],
-                  ),
-                ),
-          ),
-    );
-    if (!mounted || deleted != true) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Đã xóa dịch vụ Xiaozhi')));
-  }
+        ],
+      ),
+    ),
+  );
 }

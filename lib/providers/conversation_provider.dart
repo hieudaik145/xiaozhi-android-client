@@ -318,9 +318,14 @@ class ConversationProvider extends ChangeNotifier {
       final updatedConversation = _conversations[index].copyWith(
         isPinned: !_conversations[index].isPinned,
       );
+      final previous = _conversations[index];
       _conversations[index] = updatedConversation;
-
-      await _saveConversations();
+      try {
+        await _saveConversations();
+      } catch (_) {
+        _conversations[index] = previous;
+        rethrow;
+      }
       _changed();
     }
   }

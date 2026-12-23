@@ -44,7 +44,7 @@ class _Audio implements XiaozhiAudio, XiaozhiPlaybackDrain {
 }
 
 class _Fixture {
-  _Fixture(this.http) {
+  _Fixture(this.http, {void Function()? onDrained}) {
     http.listen((request) async {
       socket = await WebSocketTransformer.upgrade(request);
       socket.listen((wire) {
@@ -65,6 +65,7 @@ class _Fixture {
       macAddress: 'fixture-device',
       token: '',
       audio: audio,
+      onAutoReplyDrained: onDrained,
       retryDelays: const [],
       voiceDiagnosticsEnabled: false,
       autoVoiceTerminalTimeout: const Duration(milliseconds: 250),
@@ -125,8 +126,11 @@ class _Fixture {
   }
 }
 
-Future<_Fixture> _fixture() async {
-  final f = _Fixture(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
+Future<_Fixture> _fixture({void Function()? onDrained}) async {
+  final f = _Fixture(
+    await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+    onDrained: onDrained,
+  );
   addTearDown(f.close);
   return f;
 }
@@ -142,6 +146,26 @@ Future<void> until(bool Function() condition) async {
 Future<void> tick() => Future<void>.delayed(const Duration(milliseconds: 45));
 
 void main() {
+  test(
+    'external follow-up resume requires verified current playback drain',
+    () async {
+      var drained = 0;
+      final f = await _fixture(onDrained: () => drained++);
+      await f.connect();
+      f.start();
+      f.binary(9);
+      f.done();
+      await until(() => f.audio.drainRequests.length == 1);
+      expect(f.client.resumeAutoVoiceAfterDrain(), false);
+      expect(f.starts, hasLength(1));
+      f.audio.drainRequests.single.complete(true);
+      await until(() => drained == 1);
+      expect(f.client.resumeAutoVoiceAfterDrain(), true);
+      await until(() => f.starts.length == 2);
+      expect(f.client.resumeAutoVoiceAfterDrain(), false);
+    },
+  );
+
   test(
     'auto gates even binary-first, preserves TTS and rearms once after drain',
     () async {

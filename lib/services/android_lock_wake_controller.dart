@@ -1,3 +1,4 @@
+import '../models/wake_phrase.dart';
 import 'dart:async';
 import 'dart:collection';
 
@@ -65,14 +66,18 @@ class AndroidLockWakeController extends ChangeNotifier {
     VoiceWakePlayback? output,
     VoiceWakeDiagnostics? diagnostics,
   }) : _bridge = bridge ?? AndroidLockWakeBridge(),
-       _createTurn = createTurn ?? _androidTurn,
+       _createTurn = createTurn,
        _testOutput = output,
        _diag = diagnostics ?? VoiceWakeDiagnostics(VoiceWakeDiagScope.lock) {
     _bridge.attach(_receive);
   }
 
   final LockWakeBridge _bridge;
-  final LockWakeTurnFactory _createTurn;
+  final LockWakeTurnFactory? _createTurn;
+  bool continuous = false;
+  Duration followupWindow = const Duration(seconds: 15);
+  bool allowLocked = true;
+  bool cueEnabled = true;
   final VoiceWakePlayback? _testOutput;
   final VoiceWakeDiagnostics _diag;
   var _generation = 0;
@@ -92,20 +97,6 @@ class AndroidLockWakeController extends ChangeNotifier {
   bool get active => _enabled || _stopping != null || _uncertain;
   String? get status => active ? _ui : null;
   XiaozhiVoiceCaption? get caption => _caption;
-
-  static HomeWakePort _androidTurn(
-    XiaozhiConfig profile,
-    VoiceWakeCapture capture,
-    VoiceWakePlayback playback,
-    bool Function() current,
-  ) => AndroidVoiceWakePort(
-    profile,
-    capture: capture,
-    playback: playback,
-    postKeyword: true,
-    isForeground: current,
-    diagnostics: VoiceWakeDiagnostics(VoiceWakeDiagScope.lockTurn),
-  );
 
   void _changed(String value) {
     _ui = value;
@@ -133,19 +124,28 @@ class AndroidLockWakeController extends ChangeNotifier {
     _caption = null;
     _diag.begin();
     _diag.mark(VoiceWakeDiagEvent.armRequested);
-    _changed('Đang bật Hey Robot…');
+    _changed('Đang bật $robotWakePhrase…');
     try {
-      await _bridge.call('start');
+      await _bridge.call(
+        allowLocked
+            ? (cueEnabled ? 'start' : 'startQuiet')
+            : (cueEnabled ? 'startForeground' : 'startQuietForeground'),
+      );
       if (_current(generation)) _diag.mark(VoiceWakeDiagEvent.armAccepted);
     } catch (_) {
       if (generation == _generation)
         await stop(reason: VoiceWakeDiagReason.startFailed);
-      throw StateError('Không bật được Hey Robot.');
+      throw StateError('Không bật được $robotWakePhrase.');
     }
   }
 
   void noteLifecycle(VoiceWakeDiagReason reason) {
     _diag.mark(VoiceWakeDiagEvent.lifecycle, reason: reason);
+    if (!allowLocked && reason != VoiceWakeDiagReason.foreground && active) {
+      // stop() invalidates the generation synchronously before its first await.
+      // Reject queued native frames while Android propagates pause/lock.
+      unawaited(stop(reason: reason).catchError((Object _) {}));
+    }
   }
 
   bool _current(int generation) =>
@@ -160,14 +160,16 @@ class AndroidLockWakeController extends ChangeNotifier {
             if (_turn == null && !_finishingTurn) {
               _mayAcceptKeyword = true;
               _diag.mark(VoiceWakeDiagEvent.rearmed);
-              _changed('Đang chờ Hey Robot · tối đa 10 phút');
+              _changed('Đang chờ $robotWakePhrase · tối đa 10 phút');
             }
           case 'cue':
             _diag.mark(VoiceWakeDiagEvent.cueStarted);
             _changed('Sắp đến lượt bạn…');
           case 'command':
             _diag.mark(VoiceWakeDiagEvent.commandOpened);
-            _changed('Nói câu hỏi sau tiếng báo');
+            _changed(
+              cueEnabled ? 'Nói câu hỏi sau tiếng báo' : 'Mời bạn nói câu hỏi',
+            );
           case 'stopping':
           case 'off':
           case 'error':
@@ -247,7 +249,23 @@ class AndroidLockWakeController extends ChangeNotifier {
       },
     );
     try {
-      final port = _createTurn(profile, capture, playback, current);
+      final port =
+          _createTurn?.call(profile, capture, playback, current) ??
+          AndroidVoiceWakePort(
+            profile,
+            capture: capture,
+            playback: playback,
+            postKeyword: true,
+            isForeground: current,
+            continuous: continuous,
+            followupWindow: followupWindow,
+            beforeFollowup: () async {
+              await playback.prepareForFollowup();
+              if (!current()) throw StateError('Lượt nói đã kết thúc.');
+              await _bridge.call('followup${followupWindow.inSeconds}');
+            },
+            diagnostics: VoiceWakeDiagnostics(VoiceWakeDiagScope.lockTurn),
+          );
       turn = _LockTurn(generation, port, capture);
       _turn = turn;
       turn.listener = (event) {
@@ -288,16 +306,25 @@ class AndroidLockWakeController extends ChangeNotifier {
             if (previous == VoiceHomePhase.wakeReturning) {
               _finishTurn(turn);
             } else {
-              _changed('Nói câu hỏi sau tiếng báo');
+              _changed(
+                cueEnabled
+                    ? 'Nói câu hỏi sau tiếng báo'
+                    : 'Mời bạn nói câu hỏi',
+              );
             }
+          case VoiceHomePhase.awaitingFollowup:
+            _caption = null;
+            _changed('Mời bạn nói tiếp');
           case VoiceHomePhase.connecting:
+            unawaited(_extendSpeech(turn));
             _changed('Đang kết nối cho câu hỏi…');
           case VoiceHomePhase.listening:
+            unawaited(_extendSpeech(turn));
             _changed('Đang gửi câu hỏi…');
           case VoiceHomePhase.wakeProcessing:
             _changed('Đang đợi phản hồi…');
           case VoiceHomePhase.wakeReturning:
-            _changed('Quay về chờ Hey Robot…');
+            _changed('Quay về chờ $robotWakePhrase…');
           default:
             break;
         }
@@ -305,6 +332,16 @@ class AndroidLockWakeController extends ChangeNotifier {
       if (isTurn()) turn.capture.release();
     } catch (_) {
       if (isTurn()) _finishTurn(turn);
+    }
+  }
+
+  Future<void> _extendSpeech(_LockTurn turn) async {
+    if (!_current(turn.generation) || !identical(_turn, turn)) return;
+    try {
+      await _bridge.call('speechStarted');
+    } catch (_) {
+      if (identical(_turn, turn))
+        await stop(reason: VoiceWakeDiagReason.inputLost);
     }
   }
 
@@ -317,7 +354,7 @@ class AndroidLockWakeController extends ChangeNotifier {
     turn.port.removeListener(turn.listener);
     _closingTurn = turn;
     final close = _retiring = Future<void>.sync(turn.port.stop);
-    _changed('Quay về chờ Hey Robot…');
+    _changed('Quay về chờ $robotWakePhrase…');
     unawaited(
       close
           .then<void>(
@@ -373,7 +410,7 @@ class AndroidLockWakeController extends ChangeNotifier {
           settling,
           reason,
         );
-    _changed('Đang tắt mic Hey Robot…');
+    _changed('Đang tắt mic $robotWakePhrase…');
     return stop;
   }
 
@@ -398,7 +435,7 @@ class AndroidLockWakeController extends ChangeNotifier {
         VoiceWakeDiagEvent.failed,
         reason: VoiceWakeDiagReason.cleanupFailed,
       );
-      throw StateError('Chưa xác nhận đã tắt mic Hey Robot.');
+      throw StateError('Chưa xác nhận đã tắt mic $robotWakePhrase.');
     } finally {
       _finishingTurn = false;
       _stopping = null;
@@ -525,6 +562,13 @@ class _HeldWakePlayback implements VoiceWakePlayback {
   @override
   Future<bool> acquire() async => _current;
 
+  Future<void> prepareForFollowup() async {
+    await _prepared;
+    if (!_current) throw StateError('Lượt đã kết thúc.');
+    await release();
+    _prepared = null;
+  }
+
   Future<void> _prepare() async {
     if (!_current) return;
     await _bridge.call('hold');
@@ -580,6 +624,8 @@ class _LockWakeOutput implements VoiceWakePlayback {
 
   @override
   Future<bool> acquire() async {
+    await _interruptions?.cancel();
+    await _noisy?.cancel();
     final session = await AudioSession.instance;
     _interruptions = session.interruptionEventStream.listen((event) {
       if (event.begin) _interrupt(VoiceWakeDiagReason.focusLost);

@@ -113,7 +113,7 @@ class _Playback implements VoiceWakePlayback {
   int acquisitions = 0;
   int releases = 0;
   int played = 0;
-  final drain = Completer<bool>();
+  var drain = Completer<bool>();
   Completer<bool>? focus;
   @override
   Future<bool> acquire() async {
@@ -173,6 +173,12 @@ class _Fixture {
     this.coldLimit = const Duration(seconds: 4),
     this.turnLimit = const Duration(seconds: 60),
     this.opener,
+    this.continuous = false,
+    this.followupWindow = const Duration(seconds: 15),
+    this.stopOnIdle = false,
+    this.firstSpeechLimit,
+    this.beforeFollowup,
+    this.followupHandshakeLimit = const Duration(seconds: 2),
   }) {
     controller = VoiceHomeController(
       createPort: (_) => throw StateError('Legacy port is not expected.'),
@@ -195,6 +201,12 @@ class _Fixture {
             isForeground: () => true,
             coldLimit: coldLimit,
             turnLimit: turnLimit,
+            beforeFollowup: beforeFollowup,
+            followupHandshakeLimit: followupHandshakeLimit,
+            continuous: continuous,
+            followupWindow: followupWindow,
+            stopOnIdle: stopOnIdle,
+            firstSpeechLimit: firstSpeechLimit,
             encodeForTest: (p) {
               encoded++;
               return Uint8List.fromList([p[0], p[640], p[1280]]);
@@ -212,6 +224,11 @@ class _Fixture {
   }
 
   final _Peer peer;
+  final Future<void> Function()? beforeFollowup;
+  final Duration followupHandshakeLimit;
+  final bool continuous, stopOnIdle;
+  final Duration followupWindow;
+  final Duration? firstSpeechLimit;
   final Duration coldLimit;
   final Duration turnLimit;
   final XiaozhiSocketOpener? opener;
@@ -236,6 +253,192 @@ class _Fixture {
 }
 
 void main() {
+  for (final lateAck in [false, true]) {
+    test(
+      'follow-up handshake times out closed; late ack=$lateAck cannot revive capture',
+      () async {
+        final peer = await _Peer.start(automaticHello: true);
+        final ack = Completer<void>();
+        final f = _Fixture(
+          peer,
+          continuous: true,
+          beforeFollowup: () => ack.future,
+          followupHandshakeLimit: const Duration(milliseconds: 50),
+        );
+        await f.initialize();
+        await f.controller.armWake();
+        f.capture.settle();
+        f.capture.wake();
+        await until(() => peer.audio.isNotEmpty);
+        peer.tts('start');
+        await until(() => f.controller.phase == VoiceHomePhase.replying);
+        peer.tts('stop');
+        f.playback.drain.complete(true);
+        await until(() => !f.capture.active);
+        await until(() => peer.closed == 1);
+        final uploaded = peer.audio.length;
+        if (lateAck) ack.complete();
+        f.capture.wake();
+        await Future<void>.delayed(const Duration(milliseconds: 75));
+        expect(peer.audio.length, uploaded);
+        expect(peer.sockets, hasLength(1));
+        expect(f.controller.phase, isNot(VoiceHomePhase.awaitingFollowup));
+        expect(f.capture.active, false);
+      },
+    );
+  }
+
+  test(
+    'three follow-up turns reuse one session and upload nothing while waiting',
+    () async {
+      final peer = await _Peer.start(automaticHello: true);
+      final f = _Fixture(
+        peer,
+        continuous: true,
+        followupWindow: const Duration(milliseconds: 350),
+      );
+      await f.initialize();
+      await f.controller.armWake();
+      f.capture.settle();
+      f.capture.wake();
+      await until(() => peer.audio.isNotEmpty);
+      for (var turn = 0; turn < 3; turn++) {
+        peer.tts('start');
+        await until(() => f.controller.phase == VoiceHomePhase.replying);
+        peer.sockets.single.add(<int>[123]);
+        await until(() => f.playback.played == turn + 1);
+        peer.tts('stop');
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        // Follow-up clock cannot expire before the actual player drain.
+        expect(f.controller.phase, VoiceHomePhase.replying);
+        expect(peer.closed, 0);
+        f.playback.drain.complete(true);
+        await until(
+          () => f.controller.phase == VoiceHomePhase.awaitingFollowup,
+        );
+        final uploaded = peer.audio.length;
+        for (var i = 0; i < 40; i++) {
+          f.capture.feed(0);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        expect(peer.audio.length, uploaded);
+        expect(peer.sockets, hasLength(1));
+        if (turn < 2) {
+          f.playback.drain = Completer<bool>();
+          f.capture.wake();
+          await until(() => peer.audio.length > uploaded);
+          expect(peer.json.where((m) => m['type'] == 'hello'), hasLength(1));
+          final starts =
+              peer.json
+                  .where((m) => m['type'] == 'listen' && m['state'] == 'start')
+                  .toList();
+          expect(starts, hasLength(turn + 2));
+          expect(starts.every((m) => m['session_id'] == 'wake-fixture'), true);
+        }
+      }
+      await until(() => peer.closed == 1);
+      expect(f.controller.phase, VoiceHomePhase.wakeStandby);
+      expect(f.capture.opens, 1);
+    },
+  );
+  test(
+    'follow-up speech candidate at deadline gets bounded decision grace',
+    () async {
+      final peer = await _Peer.start(automaticHello: true);
+      final f = _Fixture(
+        peer,
+        continuous: true,
+        followupWindow: const Duration(milliseconds: 160),
+      );
+      await f.initialize();
+      await f.controller.armWake();
+      f.capture.settle();
+      f.capture.wake();
+      await until(() => peer.audio.isNotEmpty);
+      peer.tts('start');
+      await until(() => f.controller.phase == VoiceHomePhase.replying);
+      peer.tts('stop');
+      f.playback.drain.complete(true);
+      await until(() => f.controller.phase == VoiceHomePhase.awaitingFollowup);
+      final uploaded = peer.audio.length;
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      f.capture.feed(10);
+      await Future<void>.delayed(const Duration(milliseconds: 70));
+      expect(peer.closed, 0);
+      f.capture.wake();
+      await until(() => peer.audio.length > uploaded);
+      expect(peer.sockets, hasLength(1));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(peer.closed, 0);
+    },
+  );
+  test(
+    'stop during follow-up invalidates the local candidate and socket',
+    () async {
+      final peer = await _Peer.start(automaticHello: true);
+      final f = _Fixture(peer, continuous: true);
+      await f.initialize();
+      await f.controller.armWake();
+      f.capture.settle();
+      f.capture.wake();
+      await until(() => peer.audio.isNotEmpty);
+      peer.tts('start');
+      await until(() => f.controller.phase == VoiceHomePhase.replying);
+      peer.tts('stop');
+      f.playback.drain.complete(true);
+      await until(() => f.controller.phase == VoiceHomePhase.awaitingFollowup);
+      final uploaded = peer.audio.length;
+      await f.controller.pauseAndHide();
+      f.capture.wake();
+      await until(() => peer.closed == 1);
+      expect(peer.audio.length, uploaded);
+      expect(f.capture.active, false);
+      expect(f.controller.phase, VoiceHomePhase.standby);
+    },
+  );
+  test(
+    'late playback tail cancels follow-up acceptance until a new drain',
+    () async {
+      final peer = await _Peer.start(automaticHello: true);
+      final f = _Fixture(peer, continuous: true);
+      await f.initialize();
+      await f.controller.armWake();
+      f.capture.settle();
+      f.capture.wake();
+      await until(() => peer.audio.isNotEmpty);
+      peer.tts('start');
+      await until(() => f.controller.phase == VoiceHomePhase.replying);
+      peer.tts('stop');
+      f.playback.drain.complete(true);
+      await until(() => f.controller.phase == VoiceHomePhase.awaitingFollowup);
+      f.playback.drain = Completer<bool>();
+      peer.sockets.single.add(<int>[127]);
+      await until(() => f.controller.phase == VoiceHomePhase.replying);
+      final uploaded = peer.audio.length;
+      f.capture.wake();
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      expect(peer.audio.length, uploaded);
+      f.playback.drain.complete(true);
+      await until(() => f.controller.phase == VoiceHomePhase.awaitingFollowup);
+    },
+  );
+  test(
+    'touch mode first-command silence retires capture without a socket',
+    () async {
+      final peer = await _Peer.start();
+      final f = _Fixture(
+        peer,
+        stopOnIdle: true,
+        firstSpeechLimit: const Duration(milliseconds: 60),
+      );
+      await f.initialize();
+      await f.controller.armWake();
+      f.capture.settle();
+      await until(() => f.controller.phase == VoiceHomePhase.standby);
+      expect(peer.sockets, isEmpty);
+      expect(f.capture.active, false);
+    },
+  );
   test('recorder startup noise cannot dial or enter the next turn', () async {
     final peer = await _Peer.start(automaticHello: true);
     final f = _Fixture(peer);

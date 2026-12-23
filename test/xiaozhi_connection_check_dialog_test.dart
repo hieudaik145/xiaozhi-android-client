@@ -82,6 +82,10 @@ const _success =
     'Đã kết nối tới máy chủ Xiaozhi. Chưa kiểm tra ghép thiết bị hoặc phản hồi chat/thoại.';
 
 Future<void> _tapCheck(WidgetTester tester, {bool twice = false}) async {
+  if (find.byType(XiaozhiProfileDetailScreen).evaluate().isEmpty) {
+    await tester.tap(find.text('Hồ sơ thử nghiệm'));
+    await tester.pumpAndSettle();
+  }
   await tester.ensureVisible(_checkButton);
   await tester.pump();
   await tester.tap(_checkButton);

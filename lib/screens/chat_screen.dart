@@ -1,3 +1,5 @@
+import '../utils/app_theme.dart';
+import '../design/robot_ui.dart';
 import 'xiaozhi_config_selector_screen.dart';
 import '../widgets/signal_message_route.dart';
 import '../widgets/chat_push_to_talk.dart';
@@ -89,18 +91,33 @@ class _ChatManualTurn {
 
 class _ChatScreenState extends State<_ActiveChatScreen>
     with WidgetsBindingObserver {
-  Color _tone(_SignalChatTone tone, Color legacy) =>
-      widget.voiceHomeEntry ? tone.color : legacy;
+  Color _tone(_SignalChatTone tone, Color legacy) {
+    final c = RobotColors.of(context);
+    return switch (tone) {
+      _SignalChatTone.canvas => c.background,
+      _SignalChatTone.surface => c.surface,
+      _SignalChatTone.control => c.raised,
+      _SignalChatTone.line => c.line,
+      _SignalChatTone.ink => c.ink,
+      _SignalChatTone.secondary || _SignalChatTone.muted => c.muted,
+      _SignalChatTone.accent => c.accent,
+      _SignalChatTone.accentInk => c.onAccent,
+      _SignalChatTone.error => c.error,
+    };
+  }
 
   SystemUiOverlayStyle get _bars => SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness:
-        widget.voiceHomeEntry ? Brightness.light : Brightness.dark,
-    statusBarBrightness:
-        widget.voiceHomeEntry ? Brightness.dark : Brightness.light,
+        Theme.of(context).brightness == Brightness.dark
+            ? Brightness.light
+            : Brightness.dark,
+    statusBarBrightness: Theme.of(context).brightness,
     systemNavigationBarColor: Colors.transparent,
     systemNavigationBarIconBrightness:
-        widget.voiceHomeEntry ? Brightness.light : Brightness.dark,
+        Theme.of(context).brightness == Brightness.dark
+            ? Brightness.light
+            : Brightness.dark,
     systemNavigationBarDividerColor: Colors.transparent,
   );
 
@@ -158,8 +175,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
 
-    // 设置状态栏为透明并使图标为黑色
-    SystemChrome.setSystemUIOverlayStyle(_bars);
+    // Theme-dependent status bars are set after the first frame.
 
     // 在帧绘制后再次设置系统UI样式，避免被覆盖
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -482,31 +498,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
         ),
         title: Row(
           children: [
-            Container(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.grey.withOpacity(0.3),
-                    blurRadius: 8,
-                    spreadRadius: 0,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
-              ),
-              child: CircleAvatar(
-                radius: 20,
-                backgroundColor: _tone(
-                  _SignalChatTone.accent,
-                  Colors.grey.shade700,
-                ),
-                child: Icon(
-                  Icons.mic,
-                  color: _tone(_SignalChatTone.accentInk, Colors.white),
-                  size: 22,
-                ),
-              ),
-            ),
+            const RobotMark(size: 40),
             const SizedBox(width: 12),
             Expanded(
               child: _buildToolbarLabel(
@@ -571,12 +563,14 @@ class _ChatScreenState extends State<_ActiveChatScreen>
       // can wrap at narrow widths instead of competing for a single row.
       forceActionsBelow: true,
       backgroundColor:
-          widget.voiceHomeEntry ? _SignalChatTone.surface.color : null,
+          widget.voiceHomeEntry
+              ? _tone(_SignalChatTone.surface, Colors.white)
+              : null,
       content: Text(
         _missingProfile,
         style:
             widget.voiceHomeEntry
-                ? TextStyle(color: _SignalChatTone.ink.color)
+                ? TextStyle(color: _tone(_SignalChatTone.ink, Colors.black))
                 : null,
       ),
       actions: [
@@ -597,7 +591,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
           style:
               widget.voiceHomeEntry
                   ? TextButton.styleFrom(
-                    foregroundColor: _SignalChatTone.accent.color,
+                    foregroundColor: _tone(_SignalChatTone.accent, Colors.teal),
                   )
                   : null,
           child: const Text(
@@ -913,7 +907,7 @@ class _ChatScreenState extends State<_ActiveChatScreen>
                     controller: _textController,
                     cursorColor:
                         widget.voiceHomeEntry
-                            ? _SignalChatTone.accent.color
+                            ? _tone(_SignalChatTone.accent, Colors.teal)
                             : null,
                     decoration: InputDecoration(
                       hintText: 'Nhập tin nhắn...',

@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-enum SignalFaceMood { listening, speaking, resting, connecting, error }
+enum SignalFaceMood { keyword, listening, speaking, resting, connecting, error }
 
 /// Decorative expression for the call phase. It never reads microphone levels
 /// or audio content; mouth movement is illustrative, not lip sync.
@@ -42,7 +42,9 @@ class _SignalFaceState extends State<SignalFace>
       SignalFaceMood.listening => const Duration(milliseconds: 4600),
       SignalFaceMood.speaking => const Duration(milliseconds: 1750),
       SignalFaceMood.connecting => const Duration(milliseconds: 3400),
-      SignalFaceMood.resting || SignalFaceMood.error => null,
+      SignalFaceMood.keyword ||
+      SignalFaceMood.resting ||
+      SignalFaceMood.error => null,
     };
     if (period != null) _phase.repeat(period: period);
   }
@@ -72,6 +74,7 @@ class _SignalFacePainter extends CustomPainter {
   final Animation<double> phase;
 
   Color get _accent => switch (mood) {
+    SignalFaceMood.keyword => const Color(0xff90c7fa),
     SignalFaceMood.listening => const Color(0xff90f6e7),
     SignalFaceMood.speaking => const Color(0xffd2bbff),
     SignalFaceMood.resting => const Color(0xffffda9f),
@@ -218,6 +221,7 @@ class _SignalFacePainter extends CustomPainter {
             ? math.max(0.0, 1 - ((t - .73).abs() / .025))
             : 0.0;
     final eyeHeight = switch (mood) {
+      SignalFaceMood.keyword => 25.0,
       SignalFaceMood.listening => 30.0 - 26 * blink,
       SignalFaceMood.speaking => 23.0,
       SignalFaceMood.resting => 7.0,
@@ -225,7 +229,9 @@ class _SignalFacePainter extends CustomPainter {
       SignalFaceMood.error => 10.0,
     };
     final eyeWidth = switch (mood) {
-      SignalFaceMood.listening || SignalFaceMood.speaking => 18.0,
+      SignalFaceMood.keyword ||
+      SignalFaceMood.listening ||
+      SignalFaceMood.speaking => 18.0,
       _ => 20.0,
     };
     final eyeAlpha = switch (mood) {
@@ -290,6 +296,7 @@ class _SignalFacePainter extends CustomPainter {
         );
         canvas.drawRRect(mouth, aura);
         canvas.drawRRect(mouth, ink);
+      case SignalFaceMood.keyword:
       case SignalFaceMood.listening:
         final smile =
             Path()

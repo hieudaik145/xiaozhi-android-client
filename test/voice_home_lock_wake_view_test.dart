@@ -3,16 +3,12 @@ import 'dart:ui' as ui;
 
 import 'package:ai_assistant/services/voice_home_controller.dart';
 import 'package:ai_assistant/widgets/voice_home_view.dart';
+import 'package:ai_assistant/widgets/signal_face.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const _offer = Key('voice-home-lock-wake-offer');
-const _confirm = Key('voice-home-lock-wake-confirm');
-const _cancel = Key('voice-home-lock-wake-cancel');
-const _stop = Key('voice-home-lock-wake-stop');
-const _foregroundOffer = Key('voice-home-wake-offer');
 const _tray = Key('voice-home-tray');
 const _out = String.fromEnvironment('ROBOTAI_HOME_EVIDENCE_DIR');
 const _font = String.fromEnvironment('ROBOTAI_HOME_EVIDENCE_FONT');
@@ -81,122 +77,97 @@ Future<void> _loadFont(String family, String path) async {
 }
 
 void main() {
-  testWidgets(
-    'lock wake is opt-in; viewing or canceling consent does not arm',
-    (tester) async {
-      _size(tester, const Size(320, 720));
-      var arms = 0;
-      await tester.pumpWidget(_harness(arm: () => arms++));
-      expect(find.byKey(_stop), findsNothing);
-      expect(find.byKey(_tray), findsNothing);
-      expect(find.byKey(_foregroundOffer), findsOneWidget);
-      expect(arms, 0);
-      await _tap(tester, _offer);
-      final disclosure = find.textContaining('mic vẫn hoạt động khi khóa màn');
-      expect(disclosure, findsOneWidget);
-      expect(find.textContaining('chờ tiếng bíp rồi'), findsOneWidget);
-      expect(find.textContaining('Android dừng dịch vụ'), findsOneWidget);
-      expect(find.byKey(_foregroundOffer), findsNothing);
-      expect(arms, 0);
-      await _tap(tester, _cancel);
-      expect(find.byKey(_confirm), findsNothing);
-      expect(arms, 0);
-      await _tap(tester, _offer);
-      await _tap(tester, _confirm);
-      expect(arms, 1);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets('active status stays truthful with direct stop at 320dp 200%', (
+  testWidgets('keyword capture stays off until explicit primary action', (
     tester,
   ) async {
     _size(tester, const Size(320, 720));
-    var stops = 0;
-    for (final status in [
-      'Đang bật Hey Robot…',
-      'Đang chờ “Hey Robot”',
-      'Nói yêu cầu sau tiếng bíp',
-      'Đang đợi phản hồi',
-      'Đang trả lời',
-      'Chưa xác nhận đã dừng',
-    ]) {
-      await tester.pumpWidget(
-        _harness(status: status, arm: () {}, stop: () => stops++),
-      );
-      expect(find.text(status), findsOneWidget);
-      expect(find.text('Không thu âm'), findsNothing);
-      expect(find.byKey(_offer), findsNothing);
-      expect(find.byKey(_foregroundOffer), findsNothing);
-      expect(find.byKey(_tray), findsNothing);
-      expect(find.byKey(_stop).hitTestable(), findsOneWidget);
-      await tester.tap(find.byKey(_stop));
-      await tester.pump();
-      expect(tester.takeException(), isNull);
-    }
-    expect(stops, 6);
+    var arms = 0;
+    await tester.pumpWidget(_harness(arm: () => arms++));
+    expect(find.byKey(_tray), findsNothing);
+    expect(arms, 0);
+    await tester.pumpWidget(_harness(arm: () => arms++, tray: true));
+    expect(arms, 0);
+    await _tap(tester, const Key('voice-home-primary'));
+    expect(arms, 1);
+    expect(find.byType(Dialog), findsNothing);
+    expect(tester.takeException(), isNull);
   });
-
-  testWidgets('legacy/iOS host does not show the experiment', (tester) async {
-    await tester.pumpWidget(_harness());
-    expect(find.byKey(_foregroundOffer), findsOneWidget);
-    expect(find.byKey(_offer), findsNothing);
-    expect(find.byKey(_stop), findsNothing);
-  });
-
   testWidgets(
-    'capture Flutter lock wake screens (synthetic states only)',
+    'active lock status has mic indicator, no false-off claim, and stop',
+    (tester) async {
+      _size(tester, const Size(320, 720));
+      var stops = 0;
+      for (final status in [
+        'Đang bật Hey Robot…',
+        'Đang chờ “Hey Robot”',
+        'Nói câu hỏi sau tiếng báo',
+        'Đang đợi phản hồi…',
+        'Robot đang trả lời',
+        'Mời bạn nói tiếp',
+        'Chưa xác nhận đã dừng',
+      ]) {
+        await tester.pumpWidget(
+          _harness(status: status, stop: () => stops++, tray: true),
+        );
+        expect(find.text('Mic đã tắt.'), findsNothing);
+        expect(find.byKey(const Key('voice-home-mic-state')), findsOneWidget);
+        await _tap(tester, const Key('voice-home-primary'));
+        expect(tester.takeException(), isNull);
+      }
+      expect(stops, 7);
+      expect(
+        tester.widget<SignalFace>(find.byType(SignalFace)).mood,
+        SignalFaceMood.error,
+      );
+      expect(find.text('Chưa xác nhận microphone đã dừng'), findsOneWidget);
+    },
+  );
+  testWidgets('unsupported host never claims a native wake session', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_harness());
+    expect(find.byKey(_tray), findsNothing);
+    expect(find.text('Mic đã tắt.'), findsOneWidget);
+  });
+  testWidgets(
+    'capture Flutter lock-state projection, not Android notification evidence',
     (tester) async {
       _size(tester, const Size(390, 844));
       await tester.runAsync(() async {
         await _loadFont(_family, _font);
         await _loadFont('MaterialIcons', _icons);
       });
-      final key = GlobalKey();
-      Future<void> mount([String? status]) async {
+      for (final status in [
+        'Đang chờ “Hey Robot”',
+        'Mời bạn nói tiếp',
+        'Robot đang trả lời',
+      ]) {
+        final key = GlobalKey();
         await tester.pumpWidget(
           RepaintBoundary(
             key: key,
             child: _harness(
               status: status,
-              arm: () {},
-              stop: () {},
-              scale: 1,
+              tray: true,
               fontFamily: _family,
+              scale: 1,
             ),
           ),
         );
-        await tester.pumpAndSettle();
-      }
-
-      Future<void> capture(String file) async {
-        expect(tester.takeException(), isNull);
+        await tester.pump();
         final render =
             key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
         await tester.runAsync(() async {
           final image = await render.toImage();
-          try {
-            final png =
-                (await image.toByteData(format: ui.ImageByteFormat.png))!;
-            await File('$_out/$file.png').writeAsBytes(
-              png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
-            );
-          } finally {
-            image.dispose();
-          }
+          final data =
+              (await image.toByteData(format: ui.ImageByteFormat.png))!;
+          await File(
+            '$_out/lock-projection-${status.hashCode}.png',
+          ).writeAsBytes(data.buffer.asUint8List());
+          image.dispose();
         });
       }
-
-      await mount();
-      await capture('lock-wake-01-rest');
-      await _tap(tester, _offer);
-      await capture('lock-wake-02-consent');
-      await mount('Đang chờ “Hey Robot”');
-      await capture('lock-wake-03-armed');
-      await mount('Hãy nói yêu cầu');
-      await capture('lock-wake-04-command');
-      await mount('Đang trả lời');
-      await capture('lock-wake-05-reply');
+      await tester.pumpWidget(const SizedBox());
     },
     skip: _out.isEmpty || _font.isEmpty || _icons.isEmpty,
   );

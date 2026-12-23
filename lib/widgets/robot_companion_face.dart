@@ -86,7 +86,8 @@ class _RobotCompanionPainter extends CustomPainter {
   bool get _open => mood == SignalFaceMood.listening;
   bool get _error => mood == SignalFaceMood.error;
   Color get _accent => switch (mood) {
-    SignalFaceMood.listening => const Color(0xffa2e9ff),
+    SignalFaceMood.listening ||
+    SignalFaceMood.keyword => const Color(0xffa2e9ff),
     SignalFaceMood.speaking => const Color(0xffd9c6ff),
     SignalFaceMood.resting => const Color(0xff8eb1dc),
     SignalFaceMood.connecting => const Color(0xffadc4e6),

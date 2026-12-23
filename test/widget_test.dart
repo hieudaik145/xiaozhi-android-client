@@ -30,8 +30,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(FloatingActionButton), findsOneWidget);
-    await tester.tap(find.byType(FloatingActionButton));
+    expect(find.byTooltip('Tạo trò chuyện Xiaozhi'), findsOneWidget);
+    await tester.tap(find.byTooltip('Tạo trò chuyện Xiaozhi'));
     await tester.pumpAndSettle();
     expect(find.byType(XiaozhiConfigSelectorScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
