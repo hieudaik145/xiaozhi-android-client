@@ -15,10 +15,12 @@ class MainActivity : FlutterActivity() {
         RobotLockWakeBridge.channel = channel
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "start", "startQuiet", "startForeground", "startQuietForeground" -> {
+                "start", "startQuiet", "startForeground", "startQuietForeground",
+                "startProbeForeground", "startQuietProbeForeground" -> {
                     val foregroundOnly = call.method.endsWith("Foreground")
                     val cue = !call.method.contains("Quiet")
-                    result.success(hasWindowFocus() && RobotLockWakeBridge.start(this, !foregroundOnly, cue))
+                    result.success(hasWindowFocus() && RobotLockWakeBridge.start(this, !foregroundOnly, cue,
+                                call.method.contains("Probe")))
                 }
                 "followup5", "followup10", "followup15", "followup30" -> result.success(
                     RobotLockWakeBridge.owner?.followup(call.method.removePrefix("followup").toLong() * 1000L) == true)

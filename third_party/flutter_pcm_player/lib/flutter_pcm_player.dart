@@ -67,6 +67,7 @@ class FlutterPcmPlayer {
     int nChannels = 1,
     int sampleRate = 16000,
     PCMType pcmType = PCMType.pcm16,
+    bool communicationProbe = false,
   }) async {
     release();
 
@@ -74,6 +75,7 @@ class FlutterPcmPlayer {
       'nChannels': nChannels,
       'sampleRate': sampleRate,
       'pcmType': pcmType.index,
+      if (communicationProbe) 'communicationProbe': true,
     });
     _playState = PlayState.stopped;
     _isInited = true;

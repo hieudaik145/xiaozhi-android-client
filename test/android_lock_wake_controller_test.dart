@@ -150,7 +150,12 @@ class _Peer {
 }
 
 class _Fixture {
-  _Fixture(this.peer, {XiaozhiSocketOpener? open, bool voiceBargeIn = false}) {
+  _Fixture(
+    this.peer, {
+    XiaozhiSocketOpener? open,
+    bool voiceBargeIn = false,
+    bool bargeProbeOnly = false,
+  }) {
     controller = AndroidLockWakeController(
       bridge: bridge,
       output: output,
@@ -163,6 +168,7 @@ class _Fixture {
           playback: playback,
           postKeyword: true,
           voiceBargeIn: voiceBargeIn,
+          bargeProbeOnly: bargeProbeOnly,
           beforeFollowup: () async {
             await (playback as VoiceWakeInterruptPlayback).prepareForFollowup();
             await bridge.call('followup15');
@@ -232,6 +238,46 @@ class _Fixture {
 }
 
 void main() {
+  test(
+    'communication probe logs candidate without cutting or uploading',
+    () async {
+      final peer = await _Peer.bind();
+      final f = _Fixture(peer, voiceBargeIn: true, bargeProbeOnly: true);
+      await f.arm();
+      f.command();
+      await until(() => peer.audio.isNotEmpty);
+      for (var i = 0; i < 80; i++) {
+        f.bridge.pcm(0);
+      }
+      await until(
+        () => peer.controls.where((m) => m['state'] == 'stop').length == 1,
+      );
+      peer.send({'type': 'stt', 'text': 'old'});
+      peer.send({'type': 'tts', 'state': 'start'});
+      peer.sockets.single.add(<int>[1, 2, 3]);
+      await until(() => f.output.played == 1);
+      final sent = peer.audio.length;
+      for (var i = 40; i < 58; i++) {
+        f.bridge.pcm(i, barge: true);
+      }
+      await until(
+        () =>
+            f.markers.any((m) => m.event == VoiceWakeDiagEvent.bargeCandidate),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(peer.controls.where((m) => m['type'] == 'abort'), isEmpty);
+      expect(peer.audio.length, sent);
+      expect(f.bridge.actions, isNot(contains('followup15')));
+      peer.sockets.single.add(<int>[4, 5, 6]);
+      await until(() => f.output.played == 2);
+      await f.controller.interruptReply();
+      await until(
+        () => peer.controls.where((m) => m['type'] == 'abort').length == 1,
+      );
+      expect(peer.audio.length, sent);
+    },
+  );
+
   test(
     'AEC loss during an overlap candidate discards it before the next utterance',
     () async {

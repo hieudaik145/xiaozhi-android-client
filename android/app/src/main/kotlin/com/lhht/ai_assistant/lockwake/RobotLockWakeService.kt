@@ -12,6 +12,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.util.Log
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -42,9 +44,12 @@ internal object RobotLockWakeBridge {
     var owner: RobotLockWakeService? = null
 
     var allowLocked = true
+    var communicationProbe = false
+        private set
     var cueEnabled = true
 
-    fun start(context: Context, lock: Boolean = true, cue: Boolean = true): Boolean {
+    fun start(context: Context, lock: Boolean = true, cue: Boolean = true, probe: Boolean = false): Boolean {
+        if (probe && (!BuildConfig.DEBUG || lock || Build.VERSION.SDK_INT < 31)) return false
         val denial = when {
             unsafeCapture -> Reason.CAPTURE_UNCERTAIN
             !activityVisible -> Reason.INVALID_CONTEXT
@@ -57,6 +62,7 @@ internal object RobotLockWakeBridge {
             return false
         }
         allowLocked = lock
+        communicationProbe = probe
         cueEnabled = cue
         WakeDiag.begin()
         requested = true
@@ -145,6 +151,59 @@ class RobotLockWakeService : Service() {
     // session; no second mic and no overlapping frames on the command channel.
     @Volatile private var bargeCaptureEnabled = false
     private var bargeEcho: AcousticEchoCanceler? = null
+    @Volatile private var probePathReady = false
+    private var probeModeOwned = false
+    private var probeDeviceOwned = false
+    private var probeStartedAt = 0L
+
+    private fun probeLog(event: String, details: String = "") {
+        if (!BuildConfig.DEBUG || !RobotLockWakeBridge.communicationProbe) return
+        Log.d("RobotAIWake", "wake_diag scope=comm_probe event=$event elapsed_ms=" +
+            (SystemClock.elapsedRealtime() - probeStartedAt) + details)
+    }
+    private fun openProbeRoute(): Boolean {
+        if (!RobotLockWakeBridge.communicationProbe) return true
+        probeStartedAt = SystemClock.elapsedRealtime()
+        if (Build.VERSION.SDK_INT < 31 || audio.mode != AudioManager.MODE_NORMAL) return false
+        return try {
+            val speaker = audio.availableCommunicationDevices.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            } ?: return false
+            audio.mode = AudioManager.MODE_IN_COMMUNICATION
+            probeModeOwned = true
+            probeDeviceOwned = audio.setCommunicationDevice(speaker)
+            probePathReady = probeDeviceOwned &&
+                audio.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            probeLog("route_setup", " ready=" + (if (probePathReady) 1 else 0))
+            probePathReady
+        } catch (_: RuntimeException) { false }
+    }
+    private fun closeProbeRoute() {
+        probePathReady = false
+        if (Build.VERSION.SDK_INT >= 31 && probeDeviceOwned) {
+            try { audio.clearCommunicationDevice() } catch (_: RuntimeException) {}
+        }
+        probeDeviceOwned = false
+        if (probeModeOwned) {
+            try {
+                if (audio.mode == AudioManager.MODE_IN_COMMUNICATION)
+                    audio.mode = AudioManager.MODE_NORMAL
+            } catch (_: RuntimeException) {}
+        }
+        probeModeOwned = false
+    }
+    private fun logProbeCapture(record: AudioRecord, event: String) {
+        if (!probePathReady || Build.VERSION.SDK_INT < 29) return
+        val config = record.activeRecordingConfiguration
+        val effective = config?.effects?.any { it.type == AudioEffect.EFFECT_TYPE_AEC } == true
+        val client = config?.clientEffects?.any { it.type == AudioEffect.EFFECT_TYPE_AEC } == true
+        probeLog(event, " source=" + (config?.audioSource ?: -1) +
+            " client_source=" + (config?.clientAudioSource ?: -1) +
+            " route_type=" + (record.routedDevice?.type ?: -1) +
+            " effective_aec=" + (if (effective) 1 else 0) +
+            " client_aec=" + (if (client) 1 else 0) +
+            " silenced=" + (if (config?.isClientSilenced == true) 1 else 0))
+    }
     private var worker: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var tone: ToneGenerator? = null
@@ -193,6 +252,12 @@ class RobotLockWakeService : Service() {
                     })
                     return
                 }
+            }
+            if (probePathReady && Build.VERSION.SDK_INT >= 31 &&
+                (audio.mode != AudioManager.MODE_IN_COMMUNICATION ||
+                    audio.communicationDevice?.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)) {
+                requestStop(false, Reason.ROUTE_CHANGED)
+                return
             }
             val eligible = allowedContext()
             if (eligible != captureEligible) {
@@ -255,6 +320,10 @@ class RobotLockWakeService : Service() {
         WakeDiag.emit(Event.SERVICE_START)
         try {
             foreground(false)
+            if (!openProbeRoute()) {
+                requestStop(true, Reason.START_FAILED)
+                return START_NOT_STICKY
+            }
             wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RobotAI:HeyRobot").apply {
                 setReferenceCounted(false)
                 acquire(ARM_MS)
@@ -331,7 +400,9 @@ class RobotLockWakeService : Service() {
             val minimum = AudioRecord.getMinBufferSize(RATE,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             check(minimum > 0)
-            record = AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.MIC)
+            record = AudioRecord.Builder().setAudioSource(
+                if (probePathReady) MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                else MediaRecorder.AudioSource.MIC)
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(RATE)
                     .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
@@ -346,6 +417,7 @@ class RobotLockWakeService : Service() {
             }
             localRecord.startRecording()
             check(localRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            logProbeCapture(localRecord, "capture_ready")
             var routeId = localRecord.routedDevice?.id
             route = AudioRouting.OnRoutingChangedListener {
                 val id = localRecord.routedDevice?.id
@@ -469,7 +541,8 @@ class RobotLockWakeService : Service() {
 
     private fun bargeContext(): Boolean =
         BuildConfig.DEBUG && RobotLockWakeBridge.activityVisible &&
-            power.isInteractive && !keyguard.isKeyguardLocked
+            power.isInteractive && !keyguard.isKeyguardLocked &&
+            (!RobotLockWakeBridge.communicationProbe || probePathReady)
 
     private fun stopBargeCapture(notify: Boolean = false) {
         val wasEnabled = bargeCaptureEnabled
@@ -640,6 +713,7 @@ class RobotLockWakeService : Service() {
                 false
             } else {
                 bargeCaptureEnabled = true
+                recorder?.let { logProbeCapture(it, "capture_held") }
                 true
             }
         } catch (_: RuntimeException) {
@@ -728,6 +802,7 @@ class RobotLockWakeService : Service() {
     private fun finishIfStopped() {
         if (finished || !platformStopFinished || (worker != null && !workerStopped)) return
         finished = true
+        closeProbeRoute()
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         if (RobotLockWakeBridge.owner === this) RobotLockWakeBridge.owner = null

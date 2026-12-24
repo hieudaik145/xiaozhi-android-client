@@ -89,11 +89,14 @@ class AudioUtil {
     }
   }
 
-  static Future<void> initPlayer({VoiceDiagnostics? diagnostics}) async {
+  static Future<void> initPlayer({
+    VoiceDiagnostics? diagnostics,
+    bool communicationProbe = false,
+  }) async {
     if (_player != null) return;
     final player = FlutterPcmPlayer();
     try {
-      await player.initialize();
+      await player.initialize(communicationProbe: communicationProbe);
       await player.play();
       _player = player;
       diagnostics?.count(VoiceMetric.playerInitOk);
@@ -385,6 +388,7 @@ class AudioUtil {
     Uint8List opusData, {
     VoiceDiagnostics? diagnostics,
     void Function(int)? onPlayerFeed,
+    bool communicationProbe = false,
   }) {
     final epoch = _playEpoch;
     final play = _playback.then((_) async {
@@ -392,7 +396,10 @@ class AudioUtil {
         diagnostics?.count(VoiceMetric.playbackDiscarded);
         return;
       }
-      await initPlayer(diagnostics: diagnostics);
+      await initPlayer(
+        diagnostics: diagnostics,
+        communicationProbe: communicationProbe,
+      );
       if (epoch != _playEpoch) {
         diagnostics?.count(VoiceMetric.playbackDiscarded);
         return;

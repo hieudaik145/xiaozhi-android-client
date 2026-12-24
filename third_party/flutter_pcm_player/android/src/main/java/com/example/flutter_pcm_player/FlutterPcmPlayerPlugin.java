@@ -33,7 +33,7 @@ public class FlutterPcmPlayerPlugin implements FlutterPlugin, MethodCallHandler 
       int nChannels = (int)args.get("nChannels");
       int sampleRate = (int)args.get("sampleRate");
       int pcmType = (int)args.get("pcmType");
-      player.init(nChannels, sampleRate, pcmType);
+      player.init(nChannels, sampleRate, pcmType, Boolean.TRUE.equals(args.get("communicationProbe")));
       result.success(null);
     } else if (call.method.equals("release")) {
       player.release();

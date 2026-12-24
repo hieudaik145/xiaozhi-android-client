@@ -77,8 +77,12 @@ class AndroidLockWakeController extends ChangeNotifier {
   bool continuous = false;
   bool _bargeVisible = true;
   // Private debug trial only. Release builds retain tap interruption.
+  static const _commProbe =
+      kDebugMode && bool.fromEnvironment('ROBOTAI_COMM_AEC_PROBE');
   bool voiceBargeIn =
-      kDebugMode && const bool.fromEnvironment('ROBOTAI_EXPERIMENTAL_BARGE_IN');
+      _commProbe ||
+      (kDebugMode &&
+          const bool.fromEnvironment('ROBOTAI_EXPERIMENTAL_BARGE_IN'));
   Duration followupWindow = const Duration(seconds: 15);
   bool allowLocked = true;
   bool cueEnabled = true;
@@ -191,7 +195,11 @@ class AndroidLockWakeController extends ChangeNotifier {
     _changed('Đang bật $robotWakePhrase…');
     try {
       await _bridge.call(
-        allowLocked
+        _commProbe
+            ? (cueEnabled
+                ? 'startProbeForeground'
+                : 'startQuietProbeForeground')
+            : allowLocked
             ? (cueEnabled ? 'start' : 'startQuiet')
             : (cueEnabled ? 'startForeground' : 'startQuietForeground'),
       );
@@ -209,7 +217,7 @@ class AndroidLockWakeController extends ChangeNotifier {
       (_turn!.port as AndroidVoiceWakePort).cancelVoiceBargeIn();
     }
     _diag.mark(VoiceWakeDiagEvent.lifecycle, reason: reason);
-    if ((!allowLocked || _pendingManual != null) &&
+    if ((_commProbe || !allowLocked || _pendingManual != null) &&
         reason != VoiceWakeDiagReason.foreground &&
         active) {
       // stop() invalidates the generation synchronously before its first await.
@@ -341,7 +349,7 @@ class AndroidLockWakeController extends ChangeNotifier {
           _LockWakeOutput(turnDiagnostics, (reason) {
             if (current())
               unawaited(stop(reason: reason).catchError((Object _) {}));
-          }),
+          }, communicationProbe: _commProbe),
       isCurrent: current,
       experimentalBargeIn: voiceBargeIn,
       onAec:
@@ -371,6 +379,7 @@ class AndroidLockWakeController extends ChangeNotifier {
             isForeground: current,
             continuous: continuous,
             voiceBargeIn: voiceBargeIn,
+            bargeProbeOnly: _commProbe,
             canVoiceBargeIn: () => _bargeVisible,
             followupWindow: followupWindow,
             beforeFollowup: () async {
@@ -785,8 +794,12 @@ class _HeldWakePlayback
 }
 
 class _LockWakeOutput implements VoiceWakePlayback {
-  _LockWakeOutput(VoiceWakeDiagnostics diagnostics, this._interrupt)
-    : _queue = VoiceWakePlayerQueueDiagnostics(diagnostics);
+  _LockWakeOutput(
+    VoiceWakeDiagnostics diagnostics,
+    this._interrupt, {
+    this.communicationProbe = false,
+  }) : _queue = VoiceWakePlayerQueueDiagnostics(diagnostics);
+  final bool communicationProbe;
   final VoiceWakePlayerQueueDiagnostics _queue;
   final void Function(VoiceWakeDiagReason) _interrupt;
   StreamSubscription<AudioInterruptionEvent>? _interruptions;
@@ -803,7 +816,19 @@ class _LockWakeOutput implements VoiceWakePlayback {
     _noisy = session.becomingNoisyEventStream.listen(
       (_) => _interrupt(VoiceWakeDiagReason.routeChanged),
     );
-    await session.configure(const AudioSessionConfiguration.speech());
+    if (communicationProbe) {
+      await AudioUtil.stopPlaying();
+      await session.configure(
+        const AudioSessionConfiguration(
+          androidAudioAttributes: AndroidAudioAttributes(
+            contentType: AndroidAudioContentType.speech,
+            usage: AndroidAudioUsage.voiceCommunication,
+          ),
+        ),
+      );
+    } else {
+      await session.configure(const AudioSessionConfiguration.speech());
+    }
     return session.setActive(true);
   }
 
@@ -817,6 +842,7 @@ class _LockWakeOutput implements VoiceWakePlayback {
   Future<void> play(Uint8List packet) => AudioUtil.playOpusData(
     packet,
     onPlayerFeed: kDebugMode ? _queue.accepted : null,
+    communicationProbe: communicationProbe,
   );
   @override
   Future<void> stop() async {

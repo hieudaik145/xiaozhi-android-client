@@ -129,6 +129,7 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
     this.firstSpeechLimit,
     this.continuous = false,
     this.voiceBargeIn = false,
+    this.bargeProbeOnly = false,
     bool Function()? canVoiceBargeIn,
     this.followupWindow = const Duration(seconds: 15),
     this.beforeFollowup,
@@ -170,6 +171,7 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
   final Duration? firstSpeechLimit;
   final bool continuous;
   final bool voiceBargeIn;
+  final bool bargeProbeOnly;
   final bool Function() _canVoiceBargeIn;
   final Duration followupWindow;
   final Future<void> Function()? beforeFollowup;
@@ -186,6 +188,7 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
   final _bargeVotes = ListQueue<bool>();
   VoiceWakeDetector? _bargeVad;
   bool _voiceBargeFaulted = false;
+  bool _probeLatched = false;
   // Experimental: require 240 ms of direct VAD votes, usable AC and bounded
   // local pre-roll. Hardware AEC acknowledgement is a gate, not a guarantee
   // of acoustic performance. Never upload overlapping PCM on a VAD vote alone.
@@ -355,6 +358,17 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
       final direct =
           detector.classify(frame) == VoiceWakeDecision.speech &&
           _hasUsableSignal(frame, minimumRms: 200);
+      if (bargeProbeOnly) {
+        _bargeVotes.add(direct);
+        if (_bargeVotes.length > _bargeVoteFrames) _bargeVotes.removeFirst();
+        final votes = _bargeVotes.where((v) => v).length;
+        if (votes == 0) _probeLatched = false;
+        if (!_probeLatched && direct && votes >= _bargeDirectFrames) {
+          _probeLatched = true;
+          _diagnostics.mark(VoiceWakeDiagEvent.bargeCandidate, frames: votes);
+        }
+        return; // Measurement only: no PCM retention or interrupt.
+      }
       _bargeRing.add(Uint8List.fromList(frame));
       if (_bargeRing.length > _postKeywordMaxRing) {
         _wipe(_bargeRing.removeFirst());
@@ -407,6 +421,7 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
   }
 
   void _clearBargeDetector() {
+    _probeLatched = false;
     _bargeFramer.finish(flush: false);
     while (_bargeRing.isNotEmpty) {
       _wipe(_bargeRing.removeFirst());

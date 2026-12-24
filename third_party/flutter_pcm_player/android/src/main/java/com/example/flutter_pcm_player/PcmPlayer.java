@@ -2,6 +2,8 @@ package com.example.flutter_pcm_player;
 
  import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioAttributes;
+import android.os.SystemClock;
 import android.media.AudioTrack;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -36,6 +38,8 @@ public class PcmPlayer {
         long queuedBytes; // main/platform thread only
         volatile long writtenBytes;
         volatile boolean failed;
+        int lastRouteType = -2;
+        final long began = SystemClock.elapsedRealtime();
 
         Playback(AudioTrack track, int bufferSize, int bytesPerFrame) {
             this.track = track;
@@ -50,7 +54,7 @@ public class PcmPlayer {
         mHandler = new Handler(thread.getLooper());
     }
 
-    void init(final int nChannels, final int sampleRate, final int pcmType) {
+    void init(final int nChannels, final int sampleRate, final int pcmType, final boolean communicationProbe) {
         PCMType type = PCMType.values()[(int)pcmType];
         int format = type == PCMType.pcm8 ? AudioFormat.ENCODING_PCM_8BIT :
                 type == PCMType.pcm16 ? AudioFormat.ENCODING_PCM_16BIT : AudioFormat.ENCODING_PCM_FLOAT;
@@ -58,8 +62,19 @@ public class PcmPlayer {
         mBufferSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, format);
         mBytesPerFrame = nChannels * (type == PCMType.pcm8 ? 1 : type == PCMType.pcm16 ? 2 : 4);
 
-        mAudioTrack = new AudioTrack(AudioManager.STREAM_MUSIC, sampleRate,
-                channelConfig, format, mBufferSize, AudioTrack.MODE_STREAM);
+        if (communicationProbe) {
+            mAudioTrack = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setAudioFormat(new AudioFormat.Builder().setSampleRate(sampleRate)
+                            .setChannelMask(channelConfig).setEncoding(format).build())
+                    .setBufferSizeInBytes(mBufferSize)
+                    .setTransferMode(AudioTrack.MODE_STREAM).build();
+        } else {
+            mAudioTrack = new AudioTrack(AudioManager.STREAM_MUSIC, sampleRate,
+                    channelConfig, format, mBufferSize, AudioTrack.MODE_STREAM);
+        }
         Log.d(TAG, "init() channel:" + nChannels + ", sampleRate:" + sampleRate + ", type:" + type);
 
     }
@@ -116,6 +131,16 @@ public class PcmPlayer {
                     }
                     pos += wrote;
                     playback.writtenBytes += wrote;
+                    if (playback.track.getAudioAttributes().getUsage() == AudioAttributes.USAGE_VOICE_COMMUNICATION) {
+                        android.media.AudioDeviceInfo route = playback.track.getRoutedDevice();
+                        int routeType = route == null ? -1 : route.getType();
+                        if (routeType != playback.lastRouteType) {
+                            playback.lastRouteType = routeType;
+                            Log.d("RobotAIWake", "wake_diag scope=comm_probe_player event=render_route elapsed_ms="
+                                    + (SystemClock.elapsedRealtime() - playback.began)
+                                    + " route_type=" + routeType + " usage=2");
+                        }
+                    }
                 }
             } catch (IllegalStateException e) {
                 // Release/abort can invalidate the old track mid-write.
