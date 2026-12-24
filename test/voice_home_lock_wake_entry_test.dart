@@ -177,6 +177,40 @@ void main() {
   const channel = MethodChannel('flutter.baseflow.com/permissions/methods');
   final messenger = TestDefaultBinaryMessengerBinding.instance;
   testWidgets(
+    'direct probe face starts one native command without a keyword',
+    (tester) async {
+      messenger.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (m) async => 1,
+      );
+      addTearDown(
+        () => messenger.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      final entry = _Entry();
+      await entry.mount(tester, keywordEnabled: false);
+      expect(entry.native.starts, 0);
+      await tap(tester, 'voice-home-face');
+      expect(entry.native.starts, 1);
+      expect(entry.native.actions, contains('startQuietProbeForeground'));
+      expect(
+        entry.native.actions.where((a) => a == 'manualCommand'),
+        hasLength(1),
+      );
+      expect(entry.nativeTurns, hasLength(1));
+      expect(entry.manualPorts, isEmpty);
+      expect(entry.ordinaryStarts, 0);
+      await tap(tester, 'voice-home-controls');
+      await tap(tester, 'voice-home-stop');
+      expect(entry.nativeTurns.single.stops, 1);
+      expect(entry.lock.active, false);
+      await tester.pumpWidget(const SizedBox());
+    },
+    skip: !const bool.fromEnvironment('ROBOTAI_COMM_AEC_PROBE'),
+  );
+  testWidgets(
     'stale keyword callback cannot preempt a pending ordinary manual start',
     (tester) async {
       final entry = _Entry()..manualGate = Completer<void>();

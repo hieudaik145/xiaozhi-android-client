@@ -390,7 +390,7 @@ class RobotLockWakeService : Service() {
         val inputTotals = if (BuildConfig.DEBUG) RobotLockWakeInputTotals() else null
         var failureReason = Reason.MODEL_FAILED
         try {
-            detector = RobotKeywordDetector(this)
+            if (!RobotLockWakeBridge.communicationProbe) detector = RobotKeywordDetector(this)
             failureReason = Reason.RECORDER_FAILED
             if (mode == Mode.STOPPING) return
             armDenial(this)?.let {
@@ -462,16 +462,22 @@ class RobotLockWakeService : Service() {
                     continue
                 }
                 if (phase == Mode.ARMED) {
+                    if (RobotLockWakeBridge.communicationProbe) {
+                        // Manual probe: do not feed KWS or retain pre-trigger PCM.
+                        samples.fill(0)
+                        continue
+                    }
+                    val kws = detector ?: throw IllegalStateException("KWS missing")
                     failureReason = Reason.MODEL_FAILED
                     if (priorGeneration != at || !priorEligible) {
                         inputTotals?.contextReset()
-                        detector.reset()
+                        kws.reset()
                         priorGeneration = at
                         detected = false
                     }
                     if (!detected) {
                         inputTotals?.fed(samples, count)
-                        if (detector.accept(samples, count, inputTotals)) {
+                        if (kws.accept(samples, count, inputTotals)) {
                             detected = true
                             main.post {
                                 if (RobotManualCommandGuard.acceptsKeyword(mode == Mode.ARMED, at, generation)) keywordDetected()

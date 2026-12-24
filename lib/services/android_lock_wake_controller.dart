@@ -80,9 +80,10 @@ class AndroidLockWakeController extends ChangeNotifier {
   static const _commProbe =
       kDebugMode && bool.fromEnvironment('ROBOTAI_COMM_AEC_PROBE');
   bool voiceBargeIn =
-      _commProbe ||
-      (kDebugMode &&
-          const bool.fromEnvironment('ROBOTAI_EXPERIMENTAL_BARGE_IN'));
+      kDebugMode && const bool.fromEnvironment('ROBOTAI_EXPERIMENTAL_BARGE_IN');
+  bool _manualOnlySession = false;
+  bool _manualOnArmed = false;
+  bool get _probeSession => _commProbe && _manualOnlySession;
   Duration followupWindow = const Duration(seconds: 15);
   bool allowLocked = true;
   bool cueEnabled = true;
@@ -183,23 +184,30 @@ class AndroidLockWakeController extends ChangeNotifier {
     }
   }
 
-  Future<void> start(XiaozhiConfig profile) async {
+  Future<void> start(
+    XiaozhiConfig profile, {
+    bool manualOnArmed = false,
+  }) async {
     if (active || _disposed) return;
     final generation = ++_generation;
     _enabled = true;
+    _manualOnlySession = manualOnArmed;
+    _manualOnArmed = manualOnArmed;
     _mayAcceptKeyword = false;
     _profile = profile;
     _caption = null;
     _diag.begin();
     _diag.mark(VoiceWakeDiagEvent.armRequested);
-    _changed('Đang bật $robotWakePhrase…');
+    _changed(
+      manualOnArmed ? 'Đang mở microphone…' : 'Đang bật $robotWakePhrase…',
+    );
     try {
       await _bridge.call(
-        _commProbe
+        _probeSession
             ? (cueEnabled
                 ? 'startProbeForeground'
                 : 'startQuietProbeForeground')
-            : allowLocked
+            : (allowLocked && !manualOnArmed)
             ? (cueEnabled ? 'start' : 'startQuiet')
             : (cueEnabled ? 'startForeground' : 'startQuietForeground'),
       );
@@ -217,7 +225,7 @@ class AndroidLockWakeController extends ChangeNotifier {
       (_turn!.port as AndroidVoiceWakePort).cancelVoiceBargeIn();
     }
     _diag.mark(VoiceWakeDiagEvent.lifecycle, reason: reason);
-    if ((_commProbe || !allowLocked || _pendingManual != null) &&
+    if ((_manualOnlySession || !allowLocked || _pendingManual != null) &&
         reason != VoiceWakeDiagReason.foreground &&
         active) {
       // stop() invalidates the generation synchronously before its first await.
@@ -239,7 +247,12 @@ class AndroidLockWakeController extends ChangeNotifier {
             if (_turn == null && !_finishingTurn) {
               _mayAcceptKeyword = true;
               _diag.mark(VoiceWakeDiagEvent.rearmed);
-              _changed('Đang chờ $robotWakePhrase · tối đa 10 phút');
+              if (_manualOnArmed) {
+                _manualOnArmed = false;
+                unawaited(startManual());
+              } else {
+                _changed('Đang chờ $robotWakePhrase · tối đa 10 phút');
+              }
             }
           case 'cue':
             _diag.mark(VoiceWakeDiagEvent.cueStarted);
@@ -298,7 +311,7 @@ class AndroidLockWakeController extends ChangeNotifier {
         }
       case 'bargePcm':
         final turn = _turn;
-        if (voiceBargeIn &&
+        if ((voiceBargeIn || _probeSession) &&
             _bargeVisible &&
             turn != null &&
             data is Uint8List &&
@@ -349,9 +362,9 @@ class AndroidLockWakeController extends ChangeNotifier {
           _LockWakeOutput(turnDiagnostics, (reason) {
             if (current())
               unawaited(stop(reason: reason).catchError((Object _) {}));
-          }, communicationProbe: _commProbe),
+          }, communicationProbe: _probeSession),
       isCurrent: current,
-      experimentalBargeIn: voiceBargeIn,
+      experimentalBargeIn: voiceBargeIn || _probeSession,
       onAec:
           (ready) => turnDiagnostics.mark(
             ready
@@ -378,8 +391,8 @@ class AndroidLockWakeController extends ChangeNotifier {
             postKeyword: true,
             isForeground: current,
             continuous: continuous,
-            voiceBargeIn: voiceBargeIn,
-            bargeProbeOnly: _commProbe,
+            voiceBargeIn: voiceBargeIn || _probeSession,
+            bargeProbeOnly: _probeSession,
             canVoiceBargeIn: () => _bargeVisible,
             followupWindow: followupWindow,
             beforeFollowup: () async {
@@ -493,6 +506,10 @@ class AndroidLockWakeController extends ChangeNotifier {
               _finishingTurn = false;
               _diag.mark(VoiceWakeDiagEvent.commandRetired);
               if (!_current(turn.generation)) return;
+              if (_manualOnlySession) {
+                await stop(reason: VoiceWakeDiagReason.completed);
+                return;
+              }
               try {
                 // The wire has been retired before native KWS resumes. The native
                 // callback "armed", not the preceding command or hold, enables a hit.
@@ -521,6 +538,8 @@ class AndroidLockWakeController extends ChangeNotifier {
     _diag.mark(VoiceWakeDiagEvent.stopRequested, reason: reason);
     ++_generation;
     _enabled = false;
+    _manualOnlySession = false;
+    _manualOnArmed = false;
     _nativeState = '';
     if (_manualReady?.isCompleted == false) _manualReady!.complete();
     _pendingManual = null;

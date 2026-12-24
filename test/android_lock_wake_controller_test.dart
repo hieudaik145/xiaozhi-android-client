@@ -239,6 +239,25 @@ class _Fixture {
 
 void main() {
   test(
+    'manual-on-armed starts one command and stops instead of rearming',
+    () async {
+      final peer = await _Peer.bind();
+      final f = _Fixture(peer);
+      await f.controller.start(f.profile, manualOnArmed: true);
+      f.bridge.emit('state', 'armed');
+      await until(() => f.turns == 1);
+      f.bridge.emit('state', 'armed');
+      expect(f.bridge.actions.where((a) => a == 'manualCommand'), hasLength(1));
+      expect(f.turns, 1);
+      expect(peer.sockets, isEmpty);
+      f.bridge.emit('commandExpired');
+      await until(() => !f.controller.active);
+      expect(f.bridge.actions, isNot(contains('rearm')));
+      expect(f.bridge.actions, contains('stop'));
+    },
+  );
+
+  test(
     'communication probe logs candidate without cutting or uploading',
     () async {
       final peer = await _Peer.bind();

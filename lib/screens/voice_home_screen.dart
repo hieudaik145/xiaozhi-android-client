@@ -341,7 +341,10 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     }
   }
 
-  Future<void> _armLockWake() async {
+  static const _directProbe =
+      kDebugMode && bool.fromEnvironment('ROBOTAI_COMM_AEC_PROBE');
+
+  Future<void> _armLockWake({bool manualProbe = false}) async {
     final lockWake = _lockWake;
     final controller = _controller;
     final profile = controller?.profile;
@@ -349,7 +352,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         _manualStarting ||
         _opening ||
         lockWake == null ||
-        !_voicePreferences.keywordEnabled ||
+        (!manualProbe && !_voicePreferences.keywordEnabled) ||
         lockWake.active ||
         controller == null ||
         controller.wakeActive ||
@@ -373,7 +376,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     bool visible() =>
         mounted &&
         intent == _keywordIntent &&
-        _voicePreferences.keywordEnabled &&
+        (manualProbe || _voicePreferences.keywordEnabled) &&
         !_opening &&
         controller.foreground &&
         identical(controller.profile, profile) &&
@@ -423,9 +426,10 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
       lockWake.followupWindow = Duration(
         seconds: _voicePreferences.followupSeconds,
       );
-      lockWake.allowLocked = _voicePreferences.effectiveLockScreen;
-      lockWake.cueEnabled = _voicePreferences.cue;
-      await lockWake.start(profile);
+      lockWake.allowLocked =
+          !manualProbe && _voicePreferences.effectiveLockScreen;
+      lockWake.cueEnabled = !manualProbe && _voicePreferences.cue;
+      await lockWake.start(profile, manualOnArmed: manualProbe);
       outcome = VoiceWakeDiagReason.completed;
     } catch (_) {
       if (mounted) {
@@ -474,6 +478,15 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         ModalRoute.isCurrentOf(context) != true ||
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
       return;
+    if (_directProbe &&
+        _lockWake != null &&
+        !_lockWake!.active &&
+        controller.supportsWake &&
+        !controller.wakeActive &&
+        !controller.cleanupUncertain) {
+      await _armLockWake(manualProbe: true);
+      return;
+    }
     setState(() => _manualStarting = true);
     try {
       final lock = _lockWake;
