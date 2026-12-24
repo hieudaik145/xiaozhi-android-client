@@ -192,6 +192,17 @@ class RobotLockWakeService : Service() {
         }
         probeModeOwned = false
     }
+    private fun probeCaptureAecEffective(): Boolean = try {
+        if (!RobotLockWakeBridge.communicationProbe) true
+        else if (!probePathReady || Build.VERSION.SDK_INT < 29) false
+        else recorder?.activeRecordingConfiguration?.let { config ->
+            config.clientAudioSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION &&
+                config.audioSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION &&
+                !config.isClientSilenced &&
+                config.effects.any { it.type == AudioEffect.EFFECT_TYPE_AEC }
+        } == true
+    } catch (_: RuntimeException) { false }
+
     private fun logProbeCapture(record: AudioRecord, event: String) {
         if (!probePathReady || Build.VERSION.SDK_INT < 29) return
         val config = record.activeRecordingConfiguration
@@ -264,7 +275,10 @@ class RobotLockWakeService : Service() {
                 WakeDiag.emit(if (eligible) Event.CONTEXT_ALLOWED else Event.CONTEXT_SUSPENDED)
             }
             captureEligible = eligible
-            if (bargeCaptureEnabled && !bargeContext()) stopBargeCapture(notify = true)
+            if (bargeCaptureEnabled && (!bargeContext() || !probeCaptureAecEffective())) {
+                stopBargeCapture(notify = true)
+                probeLog("aec_path_lost")
+            }
             if (captureEligible) {
                 outsideContextSince = 0L
             } else {
@@ -718,9 +732,15 @@ class RobotLockWakeService : Service() {
                 stopBargeCapture()
                 false
             } else {
-                bargeCaptureEnabled = true
                 recorder?.let { logProbeCapture(it, "capture_held") }
-                true
+                if (!probeCaptureAecEffective()) {
+                    probeLog("aec_path_unverified")
+                    stopBargeCapture()
+                    false
+                } else {
+                    bargeCaptureEnabled = true
+                    true
+                }
             }
         } catch (_: RuntimeException) {
             stopBargeCapture()

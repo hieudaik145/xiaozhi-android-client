@@ -79,6 +79,8 @@ class AndroidLockWakeController extends ChangeNotifier {
   // Private debug trial only. Release builds retain tap interruption.
   static const _commProbe =
       kDebugMode && bool.fromEnvironment('ROBOTAI_COMM_AEC_PROBE');
+  static const _commAutoCut =
+      kDebugMode && bool.fromEnvironment('ROBOTAI_COMM_AEC_AUTO_CUT');
   bool voiceBargeIn =
       kDebugMode && const bool.fromEnvironment('ROBOTAI_EXPERIMENTAL_BARGE_IN');
   bool _manualOnlySession = false;
@@ -392,7 +394,8 @@ class AndroidLockWakeController extends ChangeNotifier {
             isForeground: current,
             continuous: continuous,
             voiceBargeIn: voiceBargeIn || _probeSession,
-            bargeProbeOnly: _probeSession,
+            bargeProbeOnly: _probeSession && !_commAutoCut,
+            playbackBargeOnly: _probeSession,
             canVoiceBargeIn: () => _bargeVisible,
             followupWindow: followupWindow,
             beforeFollowup: () async {

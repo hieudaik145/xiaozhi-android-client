@@ -130,6 +130,7 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
     this.continuous = false,
     this.voiceBargeIn = false,
     this.bargeProbeOnly = false,
+    this.playbackBargeOnly = false,
     bool Function()? canVoiceBargeIn,
     this.followupWindow = const Duration(seconds: 15),
     this.beforeFollowup,
@@ -172,6 +173,7 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
   final bool continuous;
   final bool voiceBargeIn;
   final bool bargeProbeOnly;
+  final bool playbackBargeOnly;
   final bool Function() _canVoiceBargeIn;
   final Duration followupWindow;
   final Future<void> Function()? beforeFollowup;
@@ -353,15 +355,15 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
     if (!voiceBargeIn ||
         !_canVoiceBargeIn() ||
         _voiceBargeFaulted ||
-        !canInterrupt)
+        !canInterrupt ||
+        (playbackBargeOnly && !wire.replying))
       return;
     try {
       final detector = _bargeVad ??= _createDetector();
       final direct =
           detector.classify(frame) == VoiceWakeDecision.speech &&
           _hasUsableSignal(frame, minimumRms: 200);
-      if (bargeProbeOnly) {
-        if (!wire.replying) return;
+      if ((bargeProbeOnly || playbackBargeOnly) && wire.replying) {
         _probeFrames++;
         if (direct) _probeDirectFrames++;
         if (_probeFrames % 50 == 0) {
@@ -374,6 +376,9 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
             frames: _probeDirectFrames,
           );
         }
+      }
+      if (bargeProbeOnly) {
+        if (!wire.replying) return;
         _bargeVotes.add(direct);
         if (_bargeVotes.length > _bargeVoteFrames) _bargeVotes.removeFirst();
         final votes = _bargeVotes.where((v) => v).length;
@@ -436,7 +441,7 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
   }
 
   void _clearBargeDetector() {
-    if (bargeProbeOnly && _probeFrames > 0) {
+    if ((bargeProbeOnly || playbackBargeOnly) && _probeFrames > 0) {
       _diagnostics.mark(
         VoiceWakeDiagEvent.bargeProbeFrames,
         frames: _probeFrames,

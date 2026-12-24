@@ -155,6 +155,7 @@ class _Fixture {
     XiaozhiSocketOpener? open,
     bool voiceBargeIn = false,
     bool bargeProbeOnly = false,
+    bool playbackBargeOnly = false,
   }) {
     controller = AndroidLockWakeController(
       bridge: bridge,
@@ -169,6 +170,7 @@ class _Fixture {
           postKeyword: true,
           voiceBargeIn: voiceBargeIn,
           bargeProbeOnly: bargeProbeOnly,
+          playbackBargeOnly: playbackBargeOnly,
           beforeFollowup: () async {
             await (playback as VoiceWakeInterruptPlayback).prepareForFollowup();
             await bridge.call('followup15');
@@ -238,6 +240,75 @@ class _Fixture {
 }
 
 void main() {
+  test(
+    'communication autocut ignores thinking and quiet output, then interrupts playback on speech',
+    () async {
+      final peer = await _Peer.bind();
+      final f = _Fixture(peer, voiceBargeIn: true, playbackBargeOnly: true);
+      await f.arm();
+      f.command();
+      await until(() => peer.audio.isNotEmpty);
+      for (var i = 0; i < 80; i++) {
+        f.bridge.pcm(0);
+      }
+      await until(
+        () => peer.controls.where((m) => m['state'] == 'stop').length == 1,
+      );
+      peer.send({'type': 'stt', 'text': 'old'});
+      final sent = peer.audio.length;
+      for (var i = 90; i < 108; i++) {
+        f.bridge.pcm(i);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(peer.controls.where((m) => m['type'] == 'abort'), isEmpty);
+      expect(
+        f.markers.where((m) => m.event == VoiceWakeDiagEvent.bargeCandidate),
+        isEmpty,
+      );
+      peer.send({'type': 'tts', 'state': 'start'});
+      peer.sockets.single.add(<int>[1, 2, 3]);
+      await until(() => f.output.played == 1);
+      for (var i = 0; i < 50; i++) {
+        f.bridge.pcm(0, barge: true);
+      }
+      expect(
+        f.markers.any(
+          (m) =>
+              m.event == VoiceWakeDiagEvent.bargeProbeFrames &&
+              (m.frames ?? 0) >= 50,
+        ),
+        isTrue,
+      );
+      expect(peer.controls.where((m) => m['type'] == 'abort'), isEmpty);
+      for (var i = 40; i < 58; i++) {
+        f.bridge.pcm(i, barge: true);
+      }
+      await until(() => f.bridge.actions.contains('followup15'));
+      await until(
+        () => peer.controls.where((m) => m['type'] == 'abort').length == 1,
+      );
+      expect(peer.audio.length, sent);
+      for (var i = 60; i < 75; i++) {
+        f.bridge.pcm(i);
+      }
+      await until(() => peer.audio.length > sent);
+      for (var i = 0; i < 80; i++) {
+        f.bridge.pcm(0);
+      }
+      await until(
+        () => peer.controls.where((m) => m['state'] == 'stop').length == 2,
+      );
+      expect(peer.sockets, hasLength(1));
+      final corrected = peer.audio.skip(sent).expand((x) => x).toList();
+      expect(corrected.any((v) => v >= 40 && v < 58), isTrue);
+      expect(corrected.any((v) => v >= 90 && v < 108), isFalse);
+      expect(
+        f.markers.any((m) => m.event == VoiceWakeDiagEvent.bargeConfirmed),
+        isTrue,
+      );
+    },
+  );
+
   test(
     'manual-on-armed starts one command and stops instead of rearming',
     () async {
