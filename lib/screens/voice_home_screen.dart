@@ -24,6 +24,7 @@ import '../services/xiaozhi_service.dart';
 import '../services/xiaozhi_websocket_manager.dart';
 import '../widgets/voice_home_view.dart';
 import 'home_screen.dart';
+import 'robot_skills_screen.dart';
 import 'settings_screen.dart';
 
 /// Keeps the launcher independent from navigation into existing conversations.
@@ -613,6 +614,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
                   _navigate((_) => const HomeScreen(voiceHomeEntry: true)),
                 ),
             onSettings: _showSettings,
+            onSkills: () => _run(_navigate((_) => const RobotSkillsScreen())),
             onSetup: () => _run(_selectProfile()),
             onManualSetup: () => _showSettings(manual: true),
             onAuthorizeMicrophone: () {

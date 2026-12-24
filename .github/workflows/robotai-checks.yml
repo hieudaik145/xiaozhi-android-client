@@ -42,6 +42,8 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test --exclude-tags live
+      - name: Native skills boundary checks (static)
+        run: python3 android/test_robot_skills_contract.py
       - name: Native voice-activity smoke
         run: |
           cmake -S android/app/src/main/cpp -B build/vad-host -DROBOTAI_VAD_HOST_SMOKE=ON -DCMAKE_BUILD_TYPE=Release

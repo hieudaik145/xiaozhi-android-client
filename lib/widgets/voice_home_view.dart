@@ -24,6 +24,7 @@ class VoiceHomeView extends StatelessWidget {
     required this.onManualSetup,
     required this.onAuthorizeMicrophone,
     this.microphonePermission,
+    this.onSkills,
     this.onArmWake,
     this.onStopWake,
     this.wakeActive = false,
@@ -53,7 +54,8 @@ class VoiceHomeView extends StatelessWidget {
       onManualSetup,
       onAuthorizeMicrophone;
   final PermissionStatus? microphonePermission;
-  final VoidCallback? onArmWake,
+  final VoidCallback? onSkills,
+      onArmWake,
       onStopWake,
       onArmLockWake,
       onStopLockWake,
@@ -500,6 +502,23 @@ class VoiceHomeView extends StatelessWidget {
                                                   ),
                                                 ],
                                               ),
+                                              if (onSkills != null)
+                                                SizedBox(
+                                                  width: double.infinity,
+                                                  child: OutlinedButton.icon(
+                                                    key: const Key(
+                                                      "voice-home-skills",
+                                                    ),
+                                                    onPressed: onSkills,
+                                                    icon: const Icon(
+                                                      Icons
+                                                          .auto_awesome_outlined,
+                                                    ),
+                                                    label: const Text(
+                                                      "Kỹ năng Robot",
+                                                    ),
+                                                  ),
+                                                ),
                                               if (active)
                                                 SizedBox(
                                                   width: double.infinity,
