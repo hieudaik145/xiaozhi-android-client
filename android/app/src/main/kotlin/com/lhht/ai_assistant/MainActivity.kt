@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
                 "speechStarted" -> result.success(RobotLockWakeBridge.owner?.speechStarted() == true)
                 "stop" -> RobotLockWakeBridge.stop(this, result)
                 "hold" -> result.success(RobotLockWakeBridge.owner?.hold() == true)
+                "holdBargeIn" -> result.success(RobotLockWakeBridge.owner?.holdBargeIn() == true)
                 "rearm" -> result.success(RobotLockWakeBridge.owner?.rearm() == true)
                 "state" -> result.success(RobotLockWakeBridge.owner?.state
                     ?: if (RobotLockWakeBridge.requested) "starting" else "off")

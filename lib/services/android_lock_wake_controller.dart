@@ -75,6 +75,10 @@ class AndroidLockWakeController extends ChangeNotifier {
   final LockWakeBridge _bridge;
   final LockWakeTurnFactory? _createTurn;
   bool continuous = false;
+  bool _bargeVisible = true;
+  // Private debug trial only. Release builds retain tap interruption.
+  bool voiceBargeIn =
+      kDebugMode && const bool.fromEnvironment('ROBOTAI_EXPERIMENTAL_BARGE_IN');
   Duration followupWindow = const Duration(seconds: 15);
   bool allowLocked = true;
   bool cueEnabled = true;
@@ -200,6 +204,10 @@ class AndroidLockWakeController extends ChangeNotifier {
   }
 
   void noteLifecycle(VoiceWakeDiagReason reason) {
+    _bargeVisible = reason == VoiceWakeDiagReason.foreground;
+    if (!_bargeVisible && _turn?.port is AndroidVoiceWakePort) {
+      (_turn!.port as AndroidVoiceWakePort).cancelVoiceBargeIn();
+    }
     _diag.mark(VoiceWakeDiagEvent.lifecycle, reason: reason);
     if ((!allowLocked || _pendingManual != null) &&
         reason != VoiceWakeDiagReason.foreground &&
@@ -280,6 +288,20 @@ class AndroidLockWakeController extends ChangeNotifier {
             );
           }
         }
+      case 'bargePcm':
+        final turn = _turn;
+        if (voiceBargeIn &&
+            _bargeVisible &&
+            turn != null &&
+            data is Uint8List &&
+            _current(turn.generation) &&
+            turn.port is AndroidVoiceWakePort) {
+          (turn.port as AndroidVoiceWakePort).acceptBargeInPcm(data);
+        }
+      case 'bargeUnavailable':
+        if (_turn?.port is AndroidVoiceWakePort) {
+          (_turn!.port as AndroidVoiceWakePort).cancelVoiceBargeIn();
+        }
       case 'commandExpired':
         _diag.mark(
           VoiceWakeDiagEvent.commandExpired,
@@ -321,6 +343,13 @@ class AndroidLockWakeController extends ChangeNotifier {
               unawaited(stop(reason: reason).catchError((Object _) {}));
           }),
       isCurrent: current,
+      experimentalBargeIn: voiceBargeIn,
+      onAec:
+          (ready) => turnDiagnostics.mark(
+            ready
+                ? VoiceWakeDiagEvent.bargeAecReady
+                : VoiceWakeDiagEvent.bargeAecUnavailable,
+          ),
       onHold: () => _diag.mark(VoiceWakeDiagEvent.holdConfirmed),
       unavailable: () {
         if (current())
@@ -341,6 +370,8 @@ class AndroidLockWakeController extends ChangeNotifier {
             postKeyword: true,
             isForeground: current,
             continuous: continuous,
+            voiceBargeIn: voiceBargeIn,
+            canVoiceBargeIn: () => _bargeVisible,
             followupWindow: followupWindow,
             beforeFollowup: () async {
               await playback.prepareForFollowup();
@@ -634,23 +665,33 @@ class _HeldWakePlayback
     required LockWakeBridge bridge,
     required VoiceWakePlayback delegate,
     required bool Function() isCurrent,
+    required bool experimentalBargeIn,
+    required void Function(bool) onAec,
     required VoidCallback onHold,
     required VoidCallback unavailable,
   }) : _bridge = bridge,
        _delegate = delegate,
        _isCurrent = isCurrent,
+       _experimentalBargeIn = experimentalBargeIn,
+       _onAec = onAec,
        _onHold = onHold,
        _unavailable = unavailable;
 
   final LockWakeBridge _bridge;
   final VoiceWakePlayback _delegate;
   final bool Function() _isCurrent;
+  final bool _experimentalBargeIn;
+  final void Function(bool) _onAec;
   final VoidCallback _onHold;
   final VoidCallback _unavailable;
   bool _stopped = false;
   bool _focus = false;
   Future<void>? _prepared;
   int _playRevision = 0;
+  bool _aecReady = false;
+  bool _bargeReady = false;
+  @override
+  bool get bargeInReady => _current && _bargeReady;
   bool get _current => !_stopped && _isCurrent();
 
   @override
@@ -658,6 +699,8 @@ class _HeldWakePlayback
 
   @override
   Future<void> prepareForFollowup() async {
+    _bargeReady = false;
+    _aecReady = false;
     await _prepared;
     if (!_current) throw StateError('Lượt đã kết thúc.');
     await release();
@@ -666,7 +709,19 @@ class _HeldWakePlayback
 
   Future<void> _prepare() async {
     if (!_current) return;
-    await _bridge.call('hold');
+    if (_experimentalBargeIn) {
+      try {
+        await _bridge.call('holdBargeIn');
+        _aecReady = true;
+        _onAec(true);
+      } catch (_) {
+        _onAec(false);
+        // No hardware AEC / foreground route: retain existing half-duplex.
+        await _bridge.call('hold');
+      }
+    } else {
+      await _bridge.call('hold');
+    }
     if (!_current) return;
     _onHold();
     _focus = await _delegate.acquire();
@@ -680,6 +735,7 @@ class _HeldWakePlayback
       await (_prepared ??= _prepare());
       if (_current && _focus && revision == _playRevision) {
         await _delegate.play(packet);
+        if (_current && revision == _playRevision) _bargeReady = _aecReady;
       }
     } catch (_) {
       if (_current) _unavailable();
@@ -703,6 +759,8 @@ class _HeldWakePlayback
   @override
   Future<void> stop() async {
     _playRevision++;
+    _bargeReady = false;
+    _aecReady = false;
     _stopped = true;
     try {
       await _prepared;

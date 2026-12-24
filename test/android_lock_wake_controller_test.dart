@@ -29,6 +29,7 @@ class _Bridge implements LockWakeBridge {
   Completer<void>? held;
   Completer<void>? stopped;
   bool failStop = false;
+  bool failBargeHold = false;
   Completer<void>? manualAck;
   bool manualEvent = true;
   int? manualRequest;
@@ -39,7 +40,7 @@ class _Bridge implements LockWakeBridge {
   void detach() => _receiver = null;
 
   void emit(String event, [Object? data]) => _receiver?.call(event, data);
-  void pcm(int value, {bool dcOnly = false}) {
+  void pcm(int value, {bool dcOnly = false, bool barge = false}) {
     final frame = Uint8List(640);
     if (dcOnly) {
       frame.fillRange(0, 640, value);
@@ -50,7 +51,7 @@ class _Bridge implements LockWakeBridge {
         samples.setInt16(i * 2, i.isOdd ? 512 : -512, Endian.little);
       }
     }
-    emit('pcm', frame);
+    emit(barge ? 'bargePcm' : 'pcm', frame);
   }
 
   @override
@@ -64,6 +65,9 @@ class _Bridge implements LockWakeBridge {
           emit('manualCommand', manualRequest);
         }
         await manualAck?.future;
+      case 'holdBargeIn':
+        if (failBargeHold) throw StateError('No AEC');
+        await held?.future;
       case 'hold':
         await held?.future;
       case 'stop':
@@ -146,7 +150,7 @@ class _Peer {
 }
 
 class _Fixture {
-  _Fixture(this.peer, {XiaozhiSocketOpener? open}) {
+  _Fixture(this.peer, {XiaozhiSocketOpener? open, bool voiceBargeIn = false}) {
     controller = AndroidLockWakeController(
       bridge: bridge,
       output: output,
@@ -158,6 +162,7 @@ class _Fixture {
           capture: capture,
           playback: playback,
           postKeyword: true,
+          voiceBargeIn: voiceBargeIn,
           beforeFollowup: () async {
             await (playback as VoiceWakeInterruptPlayback).prepareForFollowup();
             await bridge.call('followup15');
@@ -176,6 +181,7 @@ class _Fixture {
         return result;
       },
     );
+    controller.voiceBargeIn = voiceBargeIn;
     addTearDown(() async {
       bridge.failStop = false;
       await controller.stop();
@@ -226,6 +232,175 @@ class _Fixture {
 }
 
 void main() {
+  test(
+    'AEC loss during an overlap candidate discards it before the next utterance',
+    () async {
+      final peer = await _Peer.bind();
+      final f = _Fixture(peer, voiceBargeIn: true);
+      await f.arm();
+      f.command();
+      await until(() => peer.audio.isNotEmpty);
+      for (var i = 0; i < 80; i++) {
+        f.bridge.pcm(0);
+      }
+      await until(
+        () => peer.controls.where((m) => m['state'] == 'stop').length == 1,
+      );
+      peer.send({'type': 'stt', 'text': 'old'});
+      peer.send({'type': 'tts', 'state': 'start'});
+      peer.sockets.single.add(<int>[1, 2, 3]);
+      await until(() => f.output.played == 1);
+      final sent = peer.audio.length;
+      for (var i = 40; i < 54; i++) {
+        f.bridge.pcm(i, barge: true);
+      }
+      f.bridge.emit('bargeUnavailable');
+      await until(() => f.bridge.actions.contains('followup15'));
+      for (var i = 60; i < 75; i++) {
+        f.bridge.pcm(i);
+      }
+      await until(() => peer.audio.length > sent);
+      for (var i = 0; i < 80; i++) {
+        f.bridge.pcm(0);
+      }
+      await until(
+        () => peer.controls.where((m) => m['state'] == 'stop').length == 2,
+      );
+      expect(
+        peer.audio.skip(sent).expand((p) => p).any((v) => v >= 40 && v < 54),
+        isFalse,
+      );
+    },
+  );
+
+  for (final acousticAck in [false, true]) {
+    test(
+      'experimental voice barge-in AEC ack=$acousticAck gates overlap and waits for fresh speech',
+      () async {
+        final peer = await _Peer.bind();
+        final f = _Fixture(peer, voiceBargeIn: true);
+        f.bridge.failBargeHold = !acousticAck;
+        await f.arm();
+        f.command();
+        await until(() => peer.audio.isNotEmpty);
+        for (var i = 0; i < 80; i++) {
+          f.bridge.pcm(0);
+        }
+        await until(
+          () => peer.controls.where((m) => m['state'] == 'stop').length == 1,
+        );
+        peer.send({'type': 'stt', 'text': 'old'});
+        peer.send({'type': 'tts', 'state': 'start'});
+        peer.sockets.single.add(<int>[1, 2, 3]);
+        await until(() => f.output.played == 1);
+        final sent = peer.audio.length;
+        expect(f.bridge.actions.contains('holdBargeIn'), isTrue);
+        // Hangover, silence, and DC alone must not trigger.
+        for (var i = 0; i < 20; i++) {
+          f.bridge.pcm(79, barge: true);
+        }
+        for (var i = 0; i < 20; i++) {
+          f.bridge.pcm(9, barge: true, dcOnly: true);
+        }
+        expect(peer.controls.where((m) => m['type'] == 'abort'), isEmpty);
+        for (var i = 40; i < 54; i++) {
+          f.bridge.pcm(i, barge: true);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(peer.audio.length, sent);
+        if (!acousticAck) {
+          expect(peer.controls.where((m) => m['type'] == 'abort'), isEmpty);
+          expect(f.bridge.actions.contains('hold'), isTrue);
+          return;
+        }
+        await until(() => f.bridge.actions.contains('followup15'));
+        await until(
+          () => peer.controls.where((m) => m['type'] == 'abort').length == 1,
+        );
+        expect(peer.audio.length, sent);
+        // AEC-confirmed overlap itself never uploads; ongoing local speech
+        // after the acoustic fence confirms it and preserves the onset.
+        for (var i = 60; i < 75; i++) {
+          f.bridge.pcm(i);
+        }
+        await until(() => peer.audio.length > sent);
+        for (var i = 0; i < 80; i++) {
+          f.bridge.pcm(0);
+        }
+        await until(
+          () => peer.controls.where((m) => m['state'] == 'stop').length == 2,
+        );
+        expect(peer.sockets, hasLength(1));
+        final corrected = peer.audio.skip(sent).expand((p) => p).toList();
+        expect(corrected.any((v) => v >= 40 && v < 54), isTrue);
+        expect(corrected.any((v) => v >= 60 && v < 75), isTrue);
+      },
+    );
+  }
+  test(
+    'experimental voice candidate with no continued speech never uploads old overlap',
+    () async {
+      final peer = await _Peer.bind();
+      final f = _Fixture(peer, voiceBargeIn: true);
+      await f.arm();
+      f.command();
+      await until(() => peer.audio.isNotEmpty);
+      for (var i = 0; i < 80; i++) {
+        f.bridge.pcm(0);
+      }
+      await until(
+        () => peer.controls.where((m) => m['state'] == 'stop').length == 1,
+      );
+      peer.send({'type': 'stt', 'text': 'old'});
+      peer.send({'type': 'tts', 'state': 'start'});
+      peer.sockets.single.add(<int>[1, 2, 3]);
+      await until(() => f.output.played == 1);
+      final sent = peer.audio.length;
+      for (var i = 40; i < 54; i++) {
+        f.bridge.pcm(i, barge: true);
+      }
+      await until(() => f.bridge.actions.contains('followup15'));
+      await Future<void>.delayed(const Duration(milliseconds: 1400));
+      expect(peer.audio.length, sent);
+      for (var i = 60; i < 75; i++) {
+        f.bridge.pcm(i);
+      }
+      await until(() => peer.audio.length > sent);
+      for (var i = 0; i < 80; i++) {
+        f.bridge.pcm(0);
+      }
+      await until(
+        () => peer.controls.where((m) => m['state'] == 'stop').length == 2,
+      );
+      expect(
+        peer.audio.skip(sent).expand((p) => p).any((v) => v >= 40 && v < 54),
+        isFalse,
+      );
+    },
+  );
+  test('experimental voice while thinking needs no playback or AEC', () async {
+    final peer = await _Peer.bind();
+    final f = _Fixture(peer, voiceBargeIn: true);
+    await f.arm();
+    f.command();
+    await until(() => peer.audio.isNotEmpty);
+    for (var i = 0; i < 80; i++) {
+      f.bridge.pcm(0);
+    }
+    await until(
+      () => peer.controls.where((m) => m['state'] == 'stop').length == 1,
+    );
+    peer.send({'type': 'stt', 'text': 'old'});
+    final sent = peer.audio.length;
+    for (var i = 40; i < 54; i++) {
+      f.bridge.pcm(i);
+    }
+    await until(() => f.bridge.actions.contains('followup15'));
+    expect(peer.audio.length, sent);
+    expect(f.output.played, 0);
+    expect(peer.controls.where((m) => m['type'] == 'abort'), hasLength(1));
+  });
+
   for (final speaking in [false, true]) {
     test(
       'lock-service interrupt speaking=$speaking returns native mic to followup',

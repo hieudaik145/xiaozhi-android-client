@@ -109,6 +109,11 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
                   ? (profile) => AndroidVoiceWakePort(
                     profile,
                     continuous: _voicePreferences.continuous,
+                    voiceBargeIn:
+                        kDebugMode &&
+                        const bool.fromEnvironment(
+                          'ROBOTAI_EXPERIMENTAL_BARGE_IN',
+                        ),
                     followupWindow: Duration(
                       seconds: _voicePreferences.followupSeconds,
                     ),

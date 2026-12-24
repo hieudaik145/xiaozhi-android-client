@@ -392,6 +392,7 @@ class VoiceHomeController extends ChangeNotifier {
         await port.arm((phase) {
           if (!_isCurrent(epoch) || !identical(_live, live)) return;
           if (phase == VoiceHomePhase.wakeStandby ||
+              phase == VoiceHomePhase.interrupted ||
               phase == VoiceHomePhase.wakeReturning) {
             _caption = null;
           }

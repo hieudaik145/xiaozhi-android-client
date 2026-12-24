@@ -19,6 +19,8 @@ import android.media.AudioRecord
 import android.media.AudioRouting
 import android.media.MediaRecorder
 import android.media.ToneGenerator
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -139,6 +141,10 @@ class RobotLockWakeService : Service() {
     @Volatile private var generation = 0
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var captureEligible = false
+    // Foreground debug trial only. AEC is attached to the existing recorder
+    // session; no second mic and no overlapping frames on the command channel.
+    @Volatile private var bargeCaptureEnabled = false
+    private var bargeEcho: AcousticEchoCanceler? = null
     private var worker: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var tone: ToneGenerator? = null
@@ -193,6 +199,7 @@ class RobotLockWakeService : Service() {
                 WakeDiag.emit(if (eligible) Event.CONTEXT_ALLOWED else Event.CONTEXT_SUSPENDED)
             }
             captureEligible = eligible
+            if (bargeCaptureEnabled && !bargeContext()) stopBargeCapture(notify = true)
             if (captureEligible) {
                 outsideContextSince = 0L
             } else {
@@ -296,6 +303,8 @@ class RobotLockWakeService : Service() {
     }
 
     private fun transition(next: Mode) {
+        // Re-arm, command handoff, and stop all invalidate held PCM/effects.
+        if (mode == Mode.HELD) stopBargeCapture()
         if (mode == Mode.COMMAND && next != Mode.COMMAND) WakeDiag.commandEnded()
         generation++
         mode = next
@@ -397,9 +406,18 @@ class RobotLockWakeService : Service() {
                             }
                         }
                     }
-                } else if (phase == Mode.COMMAND) {
+                } else if (phase == Mode.COMMAND ||
+                    (phase == Mode.HELD && bargeCaptureEnabled && bargeContext())) {
+                    val barge = phase == Mode.HELD
                     if (queued.incrementAndGet() > MAX_PENDING) {
                         queued.decrementAndGet()
+                        if (barge) {
+                            // A gap invalidates the overlap candidate; fall back
+                            // to tap interruption, without breaking playback.
+                            main.post { if (at == generation) stopBargeCapture(notify = true) }
+                            samples.fill(0)
+                            continue
+                        }
                         failureReason = Reason.BRIDGE_FAILED
                         throw IllegalStateException("PCM bridge stalled")
                     }
@@ -408,7 +426,7 @@ class RobotLockWakeService : Service() {
                         pcm[i * 2] = samples[i].toByte()
                         pcm[i * 2 + 1] = (samples[i].toInt() shr 8).toByte()
                     }
-                    main.post { sendCommandFrame(at, pcm) }
+                    main.post { if (barge) sendBargeFrame(at, pcm) else sendCommandFrame(at, pcm) }
                 }
                 priorEligible = true
                 samples.fill(0)
@@ -447,6 +465,50 @@ class RobotLockWakeService : Service() {
                 else finishIfStopped()
             }
         }
+    }
+
+    private fun bargeContext(): Boolean =
+        BuildConfig.DEBUG && RobotLockWakeBridge.activityVisible &&
+            power.isInteractive && !keyguard.isKeyguardLocked
+
+    private fun stopBargeCapture(notify: Boolean = false) {
+        val wasEnabled = bargeCaptureEnabled
+        bargeCaptureEnabled = false
+        val effect = bargeEcho
+        bargeEcho = null
+        try { effect?.release() } catch (_: RuntimeException) {}
+        if (notify && wasEnabled) RobotLockWakeBridge.emit("bargeUnavailable")
+    }
+
+    private fun sendBargeFrame(at: Int, pcm: ByteArray) {
+        val bridge = RobotLockWakeBridge.channel
+        val valid = try {
+            mode == Mode.HELD && at == generation && bargeCaptureEnabled &&
+                bargeContext() && bridge != null && bargeEcho?.enabled == true &&
+                bargeEcho?.hasControl() == true
+        } catch (_: RuntimeException) { false }
+        if (!valid) {
+            if (mode == Mode.HELD && at == generation) stopBargeCapture(notify = true)
+            pcm.fill(0)
+            queued.decrementAndGet()
+            return
+        }
+        try {
+            bridge!!.invokeMethod("bargePcm", pcm, object : MethodChannel.Result {
+                override fun success(result: Any?) { queued.decrementAndGet() }
+                override fun error(code: String, message: String?, details: Any?) {
+                    queued.decrementAndGet()
+                    if (at == generation) stopBargeCapture(notify = true)
+                }
+                override fun notImplemented() {
+                    queued.decrementAndGet()
+                    if (at == generation) stopBargeCapture(notify = true)
+                }
+            })
+        } catch (_: RuntimeException) {
+            queued.decrementAndGet()
+            if (at == generation) stopBargeCapture(notify = true)
+        } finally { pcm.fill(0) }
     }
 
     private fun sendCommandFrame(at: Int, pcm: ByteArray) {
@@ -559,6 +621,29 @@ class RobotLockWakeService : Service() {
             true
         } catch (_: RuntimeException) {
             requestStop(true, Reason.FOREGROUND_FAILED)
+            false
+        }
+    }
+
+    // Positive ACK certifies only that the AEC effect is enabled on this
+    // AudioRecord session, not that speaker echo is adequately cancelled.
+    internal fun holdBargeIn(): Boolean {
+        if (!hold() || !bargeContext()) return false
+        val session = recorder?.audioSessionId ?: return false
+        return try {
+            if (!AcousticEchoCanceler.isAvailable()) return false
+            val effect = AcousticEchoCanceler.create(session) ?: return false
+            bargeEcho = effect
+            if (!effect.hasControl() ||
+                effect.setEnabled(true) != AudioEffect.SUCCESS || !effect.enabled) {
+                stopBargeCapture()
+                false
+            } else {
+                bargeCaptureEnabled = true
+                true
+            }
+        } catch (_: RuntimeException) {
+            stopBargeCapture()
             false
         }
     }
