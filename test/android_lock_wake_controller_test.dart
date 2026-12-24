@@ -572,9 +572,18 @@ void main() {
       hold.complete();
       await until(() => f.output.played == 1);
       expect(f.controller.caption?.text, 'Phản hồi giả');
+      // Strong speech-like PCM and stale experimental callbacks must not
+      // terminate the robot's answer while the held mic is playing.
       for (var i = 0; i < 25; i++) {
         f.bridge.pcm(255);
+        f.bridge.emit('bargePcm', Uint8List(640)..fillRange(0, 640, 255));
       }
+      await Future<void>.delayed(const Duration(milliseconds: 35));
+      expect(peer.controls.where((m) => m['type'] == 'abort'), isEmpty);
+      expect(peer.audio.length, 4);
+      expect(f.bridge.actions, isNot(contains('followup15')));
+      peer.sockets.last.add(<int>[112]);
+      await until(() => f.output.played == 2);
       peer.send({'type': 'tts', 'state': 'stop'});
       await Future<void>.delayed(const Duration(milliseconds: 35));
       expect(peer.audio.length, 4);
