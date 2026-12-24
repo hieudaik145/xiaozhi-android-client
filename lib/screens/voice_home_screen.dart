@@ -600,10 +600,21 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
                 controller?.supportsWake == true ? () => _run(_pause()) : null,
             wakeActive: controller?.wakeActive ?? false,
             wakeError: controller?.wakeError ?? false,
+            canInterrupt:
+                !_opening &&
+                (_lockWake?.active == true
+                    ? _lockWake!.canInterrupt
+                    : controller?.canInterrupt == true),
             onFaceTap: () {
-              // Both face and background only reveal/hide controls. Never call
-              // the legacy controller.tapFace() capture shortcut from this UI.
-              if (!_opening) controller?.tapBackground();
+              if (_opening) return;
+              final lock = _lockWake;
+              if (lock?.active == true && lock!.canInterrupt) {
+                _run(lock.interruptReply());
+              } else if (controller?.canInterrupt == true) {
+                _run(controller!.interruptReply());
+              } else {
+                controller?.tapBackground();
+              }
             },
             onBackgroundTap: () {
               if (!_opening) controller?.tapBackground();

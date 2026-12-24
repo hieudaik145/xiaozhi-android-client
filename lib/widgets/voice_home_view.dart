@@ -9,7 +9,7 @@ import '../utils/app_theme.dart';
 import 'robotai_boot_view.dart';
 import 'signal_face.dart';
 
-/// A pure projection of capture state. Face taps reveal controls, never record.
+/// Face taps reveal controls, or interrupt an active reply.
 class VoiceHomeView extends StatelessWidget {
   const VoiceHomeView({
     super.key,
@@ -33,6 +33,7 @@ class VoiceHomeView extends StatelessWidget {
     this.lockWakeStatus,
     this.onPrimary,
     this.keywordEnabled = true,
+    this.canInterrupt = false,
     this.onStop,
     this.stopFocusNode,
     this.captionsEnabled = true,
@@ -63,7 +64,8 @@ class VoiceHomeView extends StatelessWidget {
       wakeError,
       keywordEnabled,
       captionsEnabled,
-      reduceMotion;
+      reduceMotion,
+      canInterrupt;
   final String? lockWakeStatus;
   final String keywordName;
   bool get active =>
@@ -303,7 +305,9 @@ class VoiceHomeView extends StatelessWidget {
                                       const SizedBox(width: 7),
                                       Flexible(
                                         child: Text(
-                                          a.mic,
+                                          canInterrupt
+                                              ? 'Chạm robot để ngắt lời'
+                                              : a.mic,
                                           textAlign: TextAlign.center,
                                           style: TextStyle(
                                             fontSize: 12,
@@ -326,13 +330,18 @@ class VoiceHomeView extends StatelessWidget {
                                     child: Semantics(
                                       button: true,
                                       label:
-                                          trayVisible
+                                          canInterrupt
+                                              ? 'Ngắt lời để nói tiếp'
+                                              : trayVisible
                                               ? 'Ẩn điều khiển'
                                               : 'Hiện Tin nhắn và Cài đặt',
                                       child: InkWell(
                                         key: const Key('voice-home-face'),
                                         focusNode: faceFocusNode,
-                                        onTap: onBackgroundTap,
+                                        onTap:
+                                            canInterrupt
+                                                ? onFaceTap
+                                                : onBackgroundTap,
                                         borderRadius: BorderRadius.circular(24),
                                         child: Center(
                                           child: SizedBox(

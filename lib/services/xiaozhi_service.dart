@@ -110,6 +110,7 @@ class _AutoVoiceTurn {
   bool draining = false;
   bool interrupting = false;
   bool captionWaitingForSpeech = false;
+  bool suppressAbortedReply = false;
   bool warned = false;
   int revision = 0;
   int? verifiedDrainRevision;
@@ -567,6 +568,21 @@ class XiaozhiService {
     if (turn != null && turn.result.isCompleted && turn.retireSocket) return;
     final auto = _autoVoice;
     if (_discardLateAutoReply || auto?.interrupting == true) return;
+    // Xiaozhi has no per-turn IDs. Suppress old output until fresh, submitted
+    // speech is recognized. A same-wire late STT after submission remains
+    // indistinguishable without server-side turn IDs.
+    if (auto?.suppressAbortedReply == true) {
+      if (packet is! Map<String, dynamic> ||
+          packet['type'] != 'stt' ||
+          packet['text'] is! String ||
+          (packet['text'] as String).trim().isEmpty ||
+          auto!.gated ||
+          !auto.inputEnded ||
+          !auto.hasUplink) {
+        return;
+      }
+      auto.suppressAbortedReply = false;
+    }
     if (packet is List<int>) {
       if (auto != null) {
         if (_isCurrentAuto(auto)) {
@@ -1126,6 +1142,56 @@ class XiaozhiService {
     );
     // Filtering occurs locally before a frame reaches the socket. Server-side
     // notification is optional and is not relied on for privacy.
+  }
+
+  /// Cancel a client-endpointed reply but leave its authenticated channel
+  /// idle. The Home port resumes only when local VAD accepts fresh speech.
+  Future<bool> abortEndpointedAutoReply(
+    Future<void> Function() stopOutput,
+  ) async {
+    final call = _autoVoice;
+    if (!clientEndpointedAutoVoice ||
+        call == null ||
+        !_isCurrentAuto(call) ||
+        call.interrupting ||
+        (!call.gated && !call.inputEnded)) {
+      return false;
+    }
+    call.interrupting = true;
+    call.suppressAbortedReply = true;
+    call.captionWaitingForSpeech = true;
+    call.revision++;
+    call.terminal = false;
+    call.verifiedDrainRevision = null;
+    call.watchdog?.cancel();
+    call.gated = true;
+    _audio.setMuted(true);
+    try {
+      // Start local silence before the socket write. Never wait for a server
+      // response to stop audio. Stop errors keep the input gate closed.
+      final stopping = Future<void>.sync(stopOutput);
+      bool abortQueued = false;
+      try {
+        _writeVoiceControl(
+          {'type': 'abort', 'session_id': call.sessionId},
+          _activeVoiceDiagnostics,
+          VoiceMetric.abortQueued,
+        );
+        abortQueued = true;
+      } finally {
+        await stopping.timeout(_autoDrainLimit);
+      }
+      if (!abortQueued || !_isCurrentAuto(call)) return false;
+      await Future<void>.delayed(_interruptTail);
+      if (!_isCurrentAuto(call)) return false;
+      call.terminal = true;
+      call.verifiedDrainRevision = call.revision;
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      call.interrupting = false;
+    }
   }
 
   Future<void> sendAbortMessage() async {

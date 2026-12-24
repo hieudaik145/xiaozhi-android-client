@@ -42,6 +42,11 @@ abstract interface class HomeWakePort implements HomeVoicePort {
   Future<void> arm(void Function(VoiceHomePhase) onPhase);
 }
 
+abstract interface class HomeInterruptPort {
+  bool get canInterrupt;
+  Future<void> interruptReply();
+}
+
 class _LiveVoice {
   _LiveVoice(this.port);
   final HomeVoicePort port;
@@ -109,6 +114,22 @@ class VoiceHomeController extends ChangeNotifier {
       _live?.port is HomeWakePort ||
       _unsafePort is HomeWakePort;
   bool get wakeError => _wakeError;
+
+  bool get canInterrupt {
+    final port = _live?.port;
+    return _foreground &&
+        !_disposed &&
+        port is HomeInterruptPort &&
+        (port as HomeInterruptPort).canInterrupt;
+  }
+
+  Future<void> interruptReply() async {
+    final port = _live?.port;
+    if (!canInterrupt || port is! HomeInterruptPort) return;
+    _caption = null;
+    notifyListeners();
+    await (port as HomeInterruptPort).interruptReply();
+  }
 
   /// On a teardown error the UI must not claim the microphone is off.
   bool get cleanupUncertain => _unsafePort != null;

@@ -158,6 +158,10 @@ class _Fixture {
           capture: capture,
           playback: playback,
           postKeyword: true,
+          beforeFollowup: () async {
+            await (playback as VoiceWakeInterruptPlayback).prepareForFollowup();
+            await bridge.call('followup15');
+          },
           diagnostics: VoiceWakeDiagnostics(
             VoiceWakeDiagScope.lockTurn,
             markers.add,
@@ -222,6 +226,59 @@ class _Fixture {
 }
 
 void main() {
+  for (final speaking in [false, true]) {
+    test(
+      'lock-service interrupt speaking=$speaking returns native mic to followup',
+      () async {
+        final peer = await _Peer.bind();
+        final f = _Fixture(peer);
+        await f.arm();
+        f.command();
+        await until(() => peer.audio.isNotEmpty);
+        for (var i = 0; i < 80; i++) {
+          f.bridge.pcm(0);
+        }
+        await until(
+          () => peer.controls.where((m) => m['state'] == 'stop').length == 1,
+        );
+        peer.send({'type': 'stt', 'text': 'old'});
+        await until(() => f.controller.canInterrupt);
+        if (speaking) {
+          peer.send({'type': 'tts', 'state': 'start'});
+          peer.sockets.single.add(<int>[1, 2, 3]);
+          await until(() => f.output.played == 1);
+        }
+        await f.controller.interruptReply();
+        await until(() => f.bridge.actions.contains('followup15'));
+        expect(f.bridge.actions.where((a) => a == 'hold'), hasLength(1));
+        expect(f.controller.status, 'Mời bạn nói tiếp');
+        expect(peer.controls.where((c) => c['type'] == 'abort'), hasLength(1));
+        final sent = peer.audio.length;
+        for (var i = 0; i < 20; i++) {
+          f.bridge.pcm(0);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(peer.audio.length, sent);
+        for (var i = 10; i < 25; i++) {
+          f.bridge.pcm(i);
+        }
+        await until(() => peer.audio.length > sent);
+        for (var i = 0; i < 80; i++) {
+          f.bridge.pcm(0);
+        }
+        await until(
+          () => peer.controls.where((m) => m['state'] == 'stop').length == 2,
+        );
+        peer.send({'type': 'stt', 'text': 'correct'});
+        peer.send({'type': 'tts', 'state': 'start'});
+        peer.sockets.single.add(<int>[1, 2, 3]);
+        await until(() => f.output.played == (speaking ? 2 : 1));
+        expect(peer.sockets, hasLength(1));
+        expect(f.turns, 1);
+      },
+    );
+  }
+
   test(
     'post-cue hangover and DC never open a wire; fresh speech still does',
     () async {

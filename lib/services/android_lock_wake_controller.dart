@@ -104,6 +104,23 @@ class AndroidLockWakeController extends ChangeNotifier {
       !_finishingTurn &&
       _pendingManual == null;
 
+  bool get canInterrupt {
+    final port = _turn?.port;
+    return active &&
+        !_disposed &&
+        !_finishingTurn &&
+        port is HomeInterruptPort &&
+        (port as HomeInterruptPort).canInterrupt;
+  }
+
+  Future<void> interruptReply() async {
+    final port = _turn?.port;
+    if (!canInterrupt || port is! HomeInterruptPort) return;
+    _caption = null;
+    notifyListeners();
+    await (port as HomeInterruptPort).interruptReply();
+  }
+
   /// Bypass KWS on the already-owned native recorder. Never open a second mic.
   Future<void> startManual() async {
     if (!canStartManual) return;
@@ -378,6 +395,9 @@ class AndroidLockWakeController extends ChangeNotifier {
                     : 'Mời bạn nói câu hỏi',
               );
             }
+          case VoiceHomePhase.interrupted:
+            _caption = null;
+            _changed('Đang ngắt lời…');
           case VoiceHomePhase.awaitingFollowup:
             _caption = null;
             _changed('Mời bạn nói tiếp');
@@ -608,7 +628,8 @@ class _PostCueCapture implements VoiceWakeCapture {
 
 /// Do not play a downlink packet until native has synchronously closed its
 /// microphone command gate and promoted the explicitly started service.
-class _HeldWakePlayback implements VoiceWakePlayback {
+class _HeldWakePlayback
+    implements VoiceWakePlayback, VoiceWakeInterruptPlayback {
   _HeldWakePlayback({
     required LockWakeBridge bridge,
     required VoiceWakePlayback delegate,
@@ -629,11 +650,13 @@ class _HeldWakePlayback implements VoiceWakePlayback {
   bool _stopped = false;
   bool _focus = false;
   Future<void>? _prepared;
+  int _playRevision = 0;
   bool get _current => !_stopped && _isCurrent();
 
   @override
   Future<bool> acquire() async => _current;
 
+  @override
   Future<void> prepareForFollowup() async {
     await _prepared;
     if (!_current) throw StateError('Lượt đã kết thúc.');
@@ -652,9 +675,12 @@ class _HeldWakePlayback implements VoiceWakePlayback {
 
   @override
   Future<void> play(Uint8List packet) async {
+    final revision = _playRevision;
     try {
       await (_prepared ??= _prepare());
-      if (_current && _focus) await _delegate.play(packet);
+      if (_current && _focus && revision == _playRevision) {
+        await _delegate.play(packet);
+      }
     } catch (_) {
       if (_current) _unavailable();
       rethrow;
@@ -662,7 +688,21 @@ class _HeldWakePlayback implements VoiceWakePlayback {
   }
 
   @override
+  Future<void> interruptForFollowup() async {
+    _playRevision++;
+    final prepared = _prepared;
+    if (prepared != null) {
+      await prepared;
+    } else {
+      await _bridge.call('hold');
+    }
+    if (!_current) throw StateError('Lượt đã kết thúc.');
+    await _delegate.stop();
+  }
+
+  @override
   Future<void> stop() async {
+    _playRevision++;
     _stopped = true;
     try {
       await _prepared;

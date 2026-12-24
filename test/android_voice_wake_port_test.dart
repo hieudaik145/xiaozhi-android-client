@@ -113,6 +113,8 @@ class _Playback implements VoiceWakePlayback {
   int acquisitions = 0;
   int releases = 0;
   int played = 0;
+  int stopped = 0;
+  Completer<void>? stopGate;
   void Function(int)? onFakePcmAccepted;
   var drain = Completer<bool>();
   Completer<bool>? focus;
@@ -132,7 +134,11 @@ class _Playback implements VoiceWakePlayback {
   }
 
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async {
+    stopped++;
+    await stopGate?.future;
+  }
+
   @override
   Future<bool> waitForPlaybackDrain() => drain.future;
 }
@@ -265,6 +271,81 @@ class _Fixture {
 }
 
 void main() {
+  for (final speaking in [false, true]) {
+    test(
+      'interrupt while speaking=$speaking keeps the wire and rejects stale output',
+      () async {
+        final peer = await _Peer.start(automaticHello: true);
+        final f = _Fixture(peer, continuous: true);
+        await f.initialize();
+        await f.controller.armWake();
+        f.capture.settle();
+        f.capture.wake();
+        await until(() => peer.audio.isNotEmpty);
+        for (var i = 0; i < 80; i++) {
+          f.capture.feed(0);
+        }
+        await until(
+          () => peer.json.where((m) => m['state'] == 'stop').length == 1,
+        );
+        peer.sockets.single.add('{"type":"stt","text":"Wrong question"}');
+        await until(() => f.controller.phase == VoiceHomePhase.wakeProcessing);
+        if (speaking) {
+          peer.tts('start');
+          peer.sockets.single.add(<int>[123]);
+          await until(() => f.playback.played == 1);
+        }
+        expect(f.controller.canInterrupt, isTrue);
+        final beforeAudio = peer.audio.length;
+        final cutting = f.controller.interruptReply();
+        await f.controller.interruptReply();
+        await until(
+          () => peer.json.where((m) => m['type'] == 'abort').length == 1,
+        );
+        await cutting;
+        expect(f.playback.stopped, 1);
+        expect(f.controller.phase, VoiceHomePhase.awaitingFollowup);
+        expect(f.controller.canInterrupt, isFalse);
+        // Old output and recognition from the cancelled turn must be ignored.
+        peer.sockets.single.add('{"type":"stt","text":"Stale old STT"}');
+        peer.tts('start');
+        peer.sockets.single.add(<int>[122]);
+        peer.tts('stop');
+        for (var i = 0; i < 35; i++) {
+          f.capture.feed(0);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(f.playback.played, speaking ? 1 : 0);
+        expect(peer.audio.length, beforeAudio);
+        expect(f.controller.phase, VoiceHomePhase.awaitingFollowup);
+        // New speech -> one start/stop on exactly the same authenticated channel.
+        f.capture.wake();
+        await until(() => peer.audio.length > beforeAudio);
+        peer.sockets.single.add(<int>[124]);
+        for (var i = 0; i < 80; i++) {
+          f.capture.feed(0);
+        }
+        await until(
+          () => peer.json.where((m) => m['state'] == 'stop').length == 2,
+        );
+        expect(f.playback.played, speaking ? 1 : 0);
+        expect(peer.sockets, hasLength(1));
+        expect(f.capture.opens, 1);
+        peer.sockets.single.add('{"type":"stt","text":"Corrected question"}');
+        await until(() => f.controller.phase == VoiceHomePhase.wakeProcessing);
+        peer.tts('start');
+        peer.sockets.single.add(<int>[125]);
+        await until(() => f.playback.played == (speaking ? 2 : 1));
+        peer.tts('stop');
+        f.playback.drain.complete(true);
+        await until(
+          () => f.controller.phase == VoiceHomePhase.awaitingFollowup,
+        );
+        expect(peer.json.where((m) => m['type'] == 'abort'), hasLength(1));
+      },
+    );
+  }
+
   test(
     'sealed input without STT returns to waiting without holding a socket',
     () async {

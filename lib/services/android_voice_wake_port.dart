@@ -105,7 +105,12 @@ class _DeviceWakeDetector implements VoiceWakeDetector {
 /// A foreground-only port. Captures once, then switches from local VAD to
 /// one isolated wire turn without reopening the recorder or replaying a
 /// cancelled candidate. The controller owns lifecycle and final teardown.
-class AndroidVoiceWakePort implements HomeWakePort {
+abstract interface class VoiceWakeInterruptPlayback {
+  Future<void> interruptForFollowup();
+  Future<void> prepareForFollowup();
+}
+
+class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
   AndroidVoiceWakePort(
     this.profile, {
     VoiceWakeCapture? capture,
@@ -294,6 +299,48 @@ class AndroidVoiceWakePort implements HomeWakePort {
     }
   }
 
+  @override
+  bool get canInterrupt {
+    final wire = _wire;
+    return _current &&
+        wire != null &&
+        !wire.interrupting &&
+        !wire.awaitingFollowup &&
+        (wire.replying || wire.audio.inputDrained);
+  }
+
+  @override
+  Future<void> interruptReply() async {
+    final wire = _wire;
+    if (!canInterrupt || wire == null) return;
+    wire.interrupting = true;
+    wire.followupRevision++;
+    _deadline?.cancel();
+    wire.recognitionDeadline?.cancel();
+    _clearLocalBuffers();
+    wire.audio.setMuted(true);
+    _phase?.call(VoiceHomePhase.interrupted);
+    try {
+      final output = _playback;
+      final stopped = await wire.engine.abortEndpointedAutoReply(
+        output is VoiceWakeInterruptPlayback
+            ? (output as VoiceWakeInterruptPlayback).interruptForFollowup
+            : output.stop,
+      );
+      if (!_owns(wire)) return;
+      if (!stopped) {
+        _fail(VoiceWakeDiagReason.replyInterrupted);
+        return;
+      }
+      _diagnostics.endVoiceTurn();
+      await _beginFollowup(wire);
+    } catch (_) {
+      if (_owns(wire)) _fail(VoiceWakeDiagReason.replyInterrupted);
+    } finally {
+      wire.interrupting = false;
+    }
+  }
+
   void _onPcm(Uint8List pcm) {
     if (!_current || !_armed) return;
     try {
@@ -301,6 +348,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
         if (!_current || !_armed) return;
         // Own only exact frames, not subviews retaining the plugin's chunk.
         final wire = _wire;
+        if (wire?.interrupting == true) continue;
         if (wire != null && !wire.awaitingFollowup) {
           if (wire.audio.muted || wire.sealed) continue;
           // Continue local VAD during upload. Retain a bounded silence tail
@@ -436,7 +484,7 @@ class AndroidVoiceWakePort implements HomeWakePort {
       requestMicInAudio: false,
       clientEndpointedAutoVoice: true,
       onAutoReplyDrained: () {
-        if (_owns(wire)) {
+        if (_owns(wire) && !wire.interrupting) {
           _diagnostics.mark(VoiceWakeDiagEvent.replyDrained);
           _diagnostics.endVoiceTurn();
           if (continuous) {
@@ -791,6 +839,7 @@ class _WakeWire {
   bool deadlineGraceUsed = false;
   int followupRevision = 0;
   bool replying = false;
+  bool interrupting = false;
   bool sealed = false;
   bool recognized = false;
   Timer? recognitionDeadline;
