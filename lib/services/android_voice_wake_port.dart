@@ -198,6 +198,11 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
   // of acoustic performance. Never upload overlapping PCM on a VAD vote alone.
   static const _bargeVoteFrames = 18;
   static const _bargeDirectFrames = 12;
+  // Communication-playback trial: reject isolated noise bursts before cutting.
+  // 24 direct 20ms frames within a 32-frame window; retain the onset.
+  static const _commBargeVoteFrames = 32;
+  static const _commBargeDirectFrames = 24;
+  static const _commBargeRingFrames = 38;
   static const _bargePreFrames = 60;
   static const _bargeConfirmWindow = Duration(milliseconds: 1200);
   // Retention ceilings, not behavior promises. 20ms PCM frames at 16kHz.
@@ -358,6 +363,12 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
         !canInterrupt ||
         (playbackBargeOnly && !wire.replying))
       return;
+    final voteLimit =
+        playbackBargeOnly ? _commBargeVoteFrames : _bargeVoteFrames;
+    final requiredDirect =
+        playbackBargeOnly ? _commBargeDirectFrames : _bargeDirectFrames;
+    final ringLimit =
+        playbackBargeOnly ? _commBargeRingFrames : _postKeywordMaxRing;
     try {
       final detector = _bargeVad ??= _createDetector();
       final direct =
@@ -380,22 +391,22 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
       if (bargeProbeOnly) {
         if (!wire.replying) return;
         _bargeVotes.add(direct);
-        if (_bargeVotes.length > _bargeVoteFrames) _bargeVotes.removeFirst();
+        if (_bargeVotes.length > voteLimit) _bargeVotes.removeFirst();
         final votes = _bargeVotes.where((v) => v).length;
         if (votes == 0) _probeLatched = false;
-        if (!_probeLatched && direct && votes >= _bargeDirectFrames) {
+        if (!_probeLatched && direct && votes >= requiredDirect) {
           _probeLatched = true;
           _diagnostics.mark(VoiceWakeDiagEvent.bargeCandidate, frames: votes);
         }
         return; // Measurement only: no PCM retention or interrupt.
       }
       _bargeRing.add(Uint8List.fromList(frame));
-      if (_bargeRing.length > _postKeywordMaxRing) {
+      if (_bargeRing.length > ringLimit) {
         _wipe(_bargeRing.removeFirst());
       }
       _bargeVotes.add(direct);
-      if (_bargeVotes.length > _bargeVoteFrames) _bargeVotes.removeFirst();
-      if (direct && _bargeVotes.where((v) => v).length >= _bargeDirectFrames) {
+      if (_bargeVotes.length > voteLimit) _bargeVotes.removeFirst();
+      if (direct && _bargeVotes.where((v) => v).length >= requiredDirect) {
         while (_bargeRing.isNotEmpty) {
           wire.bargePreRoll.add(_bargeRing.removeFirst());
         }

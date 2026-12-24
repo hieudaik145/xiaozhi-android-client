@@ -280,7 +280,19 @@ void main() {
         isTrue,
       );
       expect(peer.controls.where((m) => m['type'] == 'abort'), isEmpty);
-      for (var i = 40; i < 58; i++) {
+      // A 280ms speech-like chair scrape must not interrupt.
+      for (var i = 20; i < 34; i++) {
+        f.bridge.pcm(i, barge: true);
+      }
+      for (var i = 0; i < 35; i++) {
+        f.bridge.pcm(0, barge: true);
+      }
+      expect(peer.controls.where((m) => m['type'] == 'abort'), isEmpty);
+      expect(
+        f.markers.where((m) => m.event == VoiceWakeDiagEvent.bargeCandidate),
+        isEmpty,
+      );
+      for (var i = 40; i < 70; i++) {
         f.bridge.pcm(i, barge: true);
       }
       await until(() => f.bridge.actions.contains('followup15'));
@@ -300,7 +312,7 @@ void main() {
       );
       expect(peer.sockets, hasLength(1));
       final corrected = peer.audio.skip(sent).expand((x) => x).toList();
-      expect(corrected.any((v) => v >= 40 && v < 58), isTrue);
+      expect(corrected.any((v) => v == 40), isTrue);
       expect(corrected.any((v) => v >= 90 && v < 108), isFalse);
       expect(
         f.markers.any((m) => m.event == VoiceWakeDiagEvent.bargeConfirmed),
