@@ -22,8 +22,6 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.sin
 
 /** Typed local-only bridge. No reflection, arbitrary URLs, shell, or cloud ASR. */
 internal class RobotSkillsBridge(private val activity: Activity, private val channel: MethodChannel) {
@@ -34,7 +32,6 @@ internal class RobotSkillsBridge(private val activity: Activity, private val cha
     private var timeout: Runnable? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var track: AudioTrack? = null
     private var steps: SensorEventListener? = null
     private var stepsBase: Float? = null
     private var stepCount = 0
@@ -127,11 +124,11 @@ internal class RobotSkillsBridge(private val activity: Activity, private val cha
                     Uri.parse("https://github.com/hieudaik145/xiaozhi-android-client/releases"))))
                 "stepsStart" -> result.success(startSteps())
                 "stepsStop" -> { stopSteps(); result.success(true) }
-                "melody" -> { check(foreground()); result.success(melody()) }
+
                 else -> result.notImplemented()
             }
         } catch (_: Exception) {
-            if(method=="melody") stopPlayback()
+
             result.error("skill_unavailable", "Không thực hiện được thao tác tại máy.", null) }
     }
 
@@ -320,38 +317,11 @@ internal class RobotSkillsBridge(private val activity: Activity, private val cha
         } catch(_: Exception) { cancelSpeech() }
     }
 
-    private fun melody(): Boolean {
-        cancelSpeech()
-        if(!captureAllowed() || microphoneBusy || !acquirePlayback(AudioAttributes.CONTENT_TYPE_MUSIC)) return false
-        val rate=16000; val seconds=3; val pcm=ShortArray(rate*seconds)
-        val notes=doubleArrayOf(440.0,554.37,659.25,554.37,493.88,587.33,739.99,659.25)
-        for(i in pcm.indices) {
-            val segment = i * notes.size / pcm.size
-            val within=(i % (pcm.size / notes.size)).toDouble()/(pcm.size / notes.size)
-            val envelope=sin(PI*within)
-            pcm[i]=(sin(2*PI*notes[segment]*i/rate)*envelope*2500).toInt().toShort()
-        }
-        val t=AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.size*2).build()
-        track=t
-        val n=t.write(pcm,0,pcm.size);pcm.fill(0)
-        if(n != rate*seconds){stopPlayback();return false}
-        t.play()
-        playbackTimeout=Runnable { if(track === t) stopPlayback() }
-            .also { main.postDelayed(it,3300) }
-        return true
-    }
-
     private fun stopPlayback() {
         playbackGeneration++
         playbackTimeout?.let(main::removeCallbacks); playbackTimeout=null
         try { tts?.stop() } catch(_: Exception) {}
-        val oldTrack=track; track=null
-        try { oldTrack?.stop() } catch(_: Exception) {}
-        try { oldTrack?.release() } catch(_: Exception) {}
+
         try { if(Build.VERSION.SDK_INT >= 26) focus?.let { audio.abandonAudioFocusRequest(it) } } catch(_: Exception) {}
         focus=null
         try { legacyFocus?.let { audio.abandonAudioFocus(it) } } catch(_: Exception) {}

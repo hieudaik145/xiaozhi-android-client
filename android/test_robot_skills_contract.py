@@ -26,9 +26,13 @@ class BoundaryTests(unittest.TestCase):
         self.assertEqual(methods, {
             "listen", "stop", "speak", "load", "save", "battery", "volume",
             "timer", "alarm", "maps", "camera", "photos", "music",
-            "updates", "stepsStart", "stepsStop", "melody",
+            "updates", "stepsStart", "stepsStop",
         })
         self.assertNotRegex(BRIDGE, r"Runtime\.getRuntime|ProcessBuilder|Class\.forName|DexClassLoader")
+
+    def test_music_is_external_handoff_only(self):
+        self.assertIn('Intent.CATEGORY_APP_MUSIC', BRIDGE)
+        self.assertNotRegex(BRIDGE, r"AudioTrack|CONTENT_TYPE_MUSIC|fun melody|kotlin\.math\.sin")
 
     def test_asr_does_not_fallback_to_network_or_download_model(self):
         self.assertIn("SpeechRecognizer.createOnDeviceSpeechRecognizer(activity)", BRIDGE)

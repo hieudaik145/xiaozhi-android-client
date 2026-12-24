@@ -337,14 +337,9 @@ class RobotSkillController extends ChangeNotifier {
               'Hít vào chậm, thở ra nhẹ. Theo vòng tròn nếu thấy thoải mái; dừng bất cứ lúc nào.';
         case RobotSkill.dance:
           effect = 'dance';
-          reply = 'Robot nhảy trên màn hình! Không có chuyển động cơ khí.';
-        case RobotSkill.melody:
-          effect = 'music';
-          final accepted = await platform.call('melody');
           reply =
-              accepted == true
-                  ? 'Đã bắt đầu giai điệu robot tổng hợp.'
-                  : 'Chưa phát được giai điệu.';
+              'Robot nhảy trên màn hình, không phát nhạc và không có chuyển động cơ khí.';
+
         case RobotSkill.animal:
           effect = 'cat';
           reply = 'Meo meo! Đây là màn đóng vai mèo.';

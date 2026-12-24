@@ -64,7 +64,13 @@ void main() {
   test(
     'unknown/low confidence/unsupported replaces old pending action',
     () async {
-      for (final phrase in ['Mua đồ', 'Đừng mở nhạc', 'Tắt nguồn']) {
+      for (final phrase in [
+        'Mua đồ',
+        'Đừng mở nhạc',
+        'Tắt nguồn',
+        'Hát một bài',
+        'Hộp nhạc',
+      ]) {
         controller.propose('Chụp ảnh');
         controller.propose(phrase);
         expect(controller.pending, isNull);

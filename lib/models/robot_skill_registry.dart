@@ -25,7 +25,6 @@ enum RobotSkill {
   rockPaperScissors,
   breathe,
   dance,
-  melody,
   animal,
   trick,
   food,
@@ -186,7 +185,6 @@ class RobotSkillRegistry {
       'lets dance',
       'show me some moves',
     ],
-    RobotSkill.melody: ['hat mot bai', 'hop nhac', 'sing a song', 'music box'],
     RobotSkill.animal: [
       'tieng dong vat',
       'gia tieng meo',
@@ -320,6 +318,13 @@ class RobotSkillRegistry {
     final n = normalize(raw);
     for (final e in _exact.entries) {
       if (e.value.contains(n)) return SkillIntent(e.key);
+    }
+    if (['hat mot bai', 'hop nhac', 'sing a song', 'music box'].contains(n)) {
+      return const SkillIntent(
+        RobotSkill.unsupported,
+        value:
+            'Chưa hỗ trợ hát hoặc hộp nhạc. Bạn có thể nói “Mở nhạc” để mở ứng dụng nhạc.',
+      );
     }
     // Original spelling is retained as data, never interpolated into code/URIs.
     final rawNote = RegExp(
@@ -549,14 +554,9 @@ class RobotSkillRegistry {
       'Nhảy',
       'Nhảy đi',
       'Bạn đồng hành',
-      'Mặt robot chuyển động trên màn hình, không motor',
+      'Mặt robot chuyển động không nhạc trên màn hình, không motor',
     ),
-    SkillExample(
-      'Hộp nhạc',
-      'Hộp nhạc',
-      'Bạn đồng hành',
-      'Giai điệu tổng hợp nguyên bản, không bài hát thương mại',
-    ),
+
     SkillExample(
       'Động vật',
       'Tiếng động vật',

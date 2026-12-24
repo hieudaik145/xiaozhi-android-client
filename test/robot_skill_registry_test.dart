@@ -139,6 +139,10 @@ void main() {
       'Add new friend',
       'Bạn thấy gì',
       'Do you know me',
+      'Hát một bài',
+      'Hộp nhạc',
+      'Sing a song',
+      'Music box',
     ]) {
       expect(RobotSkillRegistry.parse(text)?.skill, RobotSkill.unsupported);
     }

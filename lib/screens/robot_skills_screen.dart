@@ -757,7 +757,7 @@ class _SkillStageState extends State<SkillStage>
   );
   bool get animated =>
       !widget.reduceMotion &&
-      ['dance', 'breathe', 'sparkle', 'music', 'food'].contains(widget.effect);
+      ['dance', 'breathe', 'sparkle', 'food'].contains(widget.effect);
   @override
   void initState() {
     super.initState();
