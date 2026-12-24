@@ -35,7 +35,7 @@ const _iconsPath = String.fromEnvironment('ROBOTAI_HOME_EVIDENCE_ICONS');
 const _font = 'RobotAIHomeEvidence';
 const _profile = 'fixture-voice-home-profile';
 
-const _face = Key('voice-home-face');
+const _face = Key('voice-home-controls');
 const _tray = Key('voice-home-tray');
 const _messages = Key('voice-home-messages');
 const _settings = Key('voice-home-settings');

@@ -9,7 +9,7 @@ import '../utils/app_theme.dart';
 import 'robotai_boot_view.dart';
 import 'signal_face.dart';
 
-/// Face taps reveal controls, or interrupt an active reply.
+/// Tap the face to speak or interrupt; tap the background for controls.
 class VoiceHomeView extends StatelessWidget {
   const VoiceHomeView({
     super.key,
@@ -40,9 +40,8 @@ class VoiceHomeView extends StatelessWidget {
     this.reduceMotion = false,
     this.keywordName = robotWakePhrase,
     this.faceFocusNode,
-    this.primaryFocusNode,
   });
-  final FocusNode? faceFocusNode, primaryFocusNode, stopFocusNode;
+  final FocusNode? faceFocusNode, stopFocusNode;
   final VoiceHomePhase phase;
   final bool trayVisible;
   final XiaozhiVoiceCaption? caption;
@@ -231,6 +230,15 @@ class VoiceHomeView extends StatelessWidget {
     final visibleCaption = captionsEnabled ? caption : null;
     final primary = onPrimary ?? (!active ? onArmWake : null);
     final stop = onStop ?? onStopLockWake ?? onStopWake;
+    final canTalk =
+        primary != null &&
+        (lockWakeStatus?.startsWith('Đang chờ') == true ||
+            (lockWakeStatus == null &&
+                {
+                  VoiceHomePhase.standby,
+                  VoiceHomePhase.interrupted,
+                  VoiceHomePhase.error,
+                }.contains(phase)));
     return Theme(
       data: AppTheme.darkTheme.copyWith(
         textTheme: AppTheme.darkTheme.textTheme.apply(
@@ -274,19 +282,31 @@ class VoiceHomeView extends StatelessWidget {
                             padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
                             child: Column(
                               children: [
-                                const Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    RobotMark(size: 28),
-                                    SizedBox(width: 8),
-                                    Text(
-                                      'RobotAI',
-                                      style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                Semantics(
+                                  button: true,
+                                  label:
+                                      trayVisible
+                                          ? 'Ẩn điều khiển'
+                                          : 'Hiện Tin nhắn và Cài đặt',
+                                  child: InkWell(
+                                    key: const Key('voice-home-controls'),
+                                    onTap: onBackgroundTap,
+                                    child: const Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        RobotMark(size: 28),
+                                        SizedBox(width: 8),
+                                        Text(
+                                          'RobotAI',
+                                          style: TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
+                                  ),
                                 ),
                                 const SizedBox(height: 12),
                                 Semantics(
@@ -327,25 +347,29 @@ class VoiceHomeView extends StatelessWidget {
                                         bounds.maxHeight - 265,
                                       ),
                                     ),
-                                    child: Semantics(
-                                      button: true,
-                                      label:
-                                          canInterrupt
-                                              ? 'Ngắt lời để nói tiếp'
-                                              : trayVisible
-                                              ? 'Ẩn điều khiển'
-                                              : 'Hiện Tin nhắn và Cài đặt',
-                                      child: InkWell(
-                                        key: const Key('voice-home-face'),
-                                        focusNode: faceFocusNode,
-                                        onTap:
-                                            canInterrupt
-                                                ? onFaceTap
-                                                : onBackgroundTap,
-                                        borderRadius: BorderRadius.circular(24),
-                                        child: Center(
-                                          child: SizedBox(
-                                            width: 320,
+                                    child: Center(
+                                      child: SizedBox(
+                                        width: 320,
+                                        child: Semantics(
+                                          button: canInterrupt || canTalk,
+                                          label:
+                                              canInterrupt
+                                                  ? 'Ngắt lời để nói tiếp'
+                                                  : canTalk
+                                                  ? 'Chạm để nói'
+                                                  : 'RobotAI',
+                                          child: InkWell(
+                                            key: const Key('voice-home-face'),
+                                            focusNode: faceFocusNode,
+                                            onTap:
+                                                canInterrupt
+                                                    ? onFaceTap
+                                                    : canTalk
+                                                    ? primary
+                                                    : null,
+                                            borderRadius: BorderRadius.circular(
+                                              24,
+                                            ),
                                             child: SignalFace(mood: a.mood),
                                           ),
                                         ),
@@ -451,14 +475,13 @@ class VoiceHomeView extends StatelessWidget {
                                             ),
                                           ),
                                         ),
-                                      if (phase == VoiceHomePhase.standby &&
-                                          lockWakeStatus == null)
+                                      if (canTalk)
                                         Padding(
                                           padding: const EdgeInsets.only(
                                             top: 8,
                                           ),
                                           child: Text(
-                                            'Chạm vào robot để mở điều khiển.',
+                                            'Chạm robot để nói · chạm nền để mở điều khiển.',
                                             style: TextStyle(
                                               fontSize: 14,
                                               color: c.muted,
@@ -496,16 +519,6 @@ class VoiceHomeView extends StatelessWidget {
                                                     const Key(
                                                       'voice-home-settings',
                                                     ),
-                                                  ),
-                                                  _action(
-                                                    'Chạm để nói',
-                                                    Icons.touch_app_outlined,
-                                                    primary,
-                                                    const Key(
-                                                      'voice-home-primary',
-                                                    ),
-                                                    accent: true,
-                                                    focusNode: primaryFocusNode,
                                                   ),
                                                 ],
                                               ),

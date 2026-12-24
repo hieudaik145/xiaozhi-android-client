@@ -512,15 +512,13 @@ Future<void> _render(
   await t.pump(const Duration(milliseconds: 400));
   await t.pump();
   if (route == 'home' && variant.endsWith('-controls')) {
-    expect(find.text('Chạm để nói'), findsOneWidget);
+    expect(find.byKey(const Key('voice-home-primary')), findsNothing);
     expect(
       find.byKey(const Key('voice-home-stop')),
       variant == 'off-controls' ? findsNothing : findsOneWidget,
     );
     expect(
-      t
-          .widget<TextButton>(find.byKey(const Key('voice-home-primary')))
-          .onPressed,
+      t.widget<InkWell>(find.byKey(const Key('voice-home-face'))).onTap,
       variant == 'speaking-controls' ? isNull : isNotNull,
     );
   }

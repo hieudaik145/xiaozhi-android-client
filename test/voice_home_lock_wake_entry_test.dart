@@ -181,17 +181,17 @@ void main() {
     (tester) async {
       final entry = _Entry()..manualGate = Completer<void>();
       await entry.mount(tester);
-      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-controls');
       final oldKeyword =
           tester
               .widget<OutlinedButton>(
                 find.byKey(const Key('voice-home-keyword')),
               )
               .onPressed!;
-      await tap(tester, 'voice-home-primary');
+      await tap(tester, 'voice-home-face');
       expect(entry.manualPorts, hasLength(1));
       for (var i = 0; i < 4; i++) {
-        await tap(tester, 'voice-home-face');
+        await tap(tester, 'voice-home-controls');
       }
       expect(entry.ordinaryStarts, 0);
       expect(entry.manualPorts, hasLength(1));
@@ -202,7 +202,7 @@ void main() {
       entry.manualGate!.complete();
       await tester.pumpAndSettle();
       if (find.byKey(const Key('voice-home-tray')).evaluate().isEmpty)
-        await tap(tester, 'voice-home-face');
+        await tap(tester, 'voice-home-controls');
       await tap(tester, 'voice-home-stop');
       await tester.pumpWidget(const SizedBox());
     },
@@ -216,21 +216,22 @@ void main() {
       await entry.mount(tester, keywordEnabled: enabled);
       expect(entry.manualPorts, isEmpty);
       expect(entry.native.starts, 0);
-      await tap(tester, 'voice-home-face');
+      expect(find.byKey(const Key('voice-home-primary')), findsNothing);
+      await tap(tester, 'voice-home-controls');
       expect(entry.manualPorts, isEmpty);
       expect(
         find.byKey(const Key('voice-home-keyword')),
         enabled ? findsOneWidget : findsNothing,
       );
-      await tap(tester, 'voice-home-primary');
+      await tap(tester, 'voice-home-controls');
+      expect(find.byKey(const Key('voice-home-tray')), findsNothing);
+      await tap(tester, 'voice-home-face');
       expect(entry.manualPorts, hasLength(1));
       expect(entry.native.starts, 0);
       if (find.byKey(const Key('voice-home-tray')).evaluate().isEmpty)
-        await tap(tester, 'voice-home-face');
+        await tap(tester, 'voice-home-controls');
       expect(
-        tester
-            .widget<TextButton>(find.byKey(const Key('voice-home-primary')))
-            .onPressed,
+        tester.widget<InkWell>(find.byKey(const Key('voice-home-face'))).onTap,
         isNull,
       );
       await tap(tester, 'voice-home-stop');
@@ -239,47 +240,44 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
   }
-  testWidgets(
-    'armed manual uses native recorder and distinct stop without activating on face tap',
-    (tester) async {
-      messenger.defaultBinaryMessenger.setMockMethodCallHandler(
+  testWidgets('armed face tap uses native recorder and distinct stop', (
+    tester,
+  ) async {
+    messenger.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (m) async => 1,
+    );
+    addTearDown(
+      () => messenger.defaultBinaryMessenger.setMockMethodCallHandler(
         channel,
-        (m) async => 1,
-      );
-      addTearDown(
-        () => messenger.defaultBinaryMessenger.setMockMethodCallHandler(
-          channel,
-          null,
-        ),
-      );
-      final entry = _Entry();
-      await entry.mount(tester);
-      await tap(tester, 'voice-home-face');
-      await tap(tester, 'voice-home-keyword');
-      expect(entry.native.starts, 1);
-      expect(entry.nativeTurns, isEmpty);
-      await tap(tester, 'voice-home-face');
-      expect(entry.nativeTurns, isEmpty);
-      expect(entry.manualPorts, isEmpty);
-      await tap(tester, 'voice-home-primary');
-      expect(entry.native.actions, contains('manualCommand'));
-      expect(entry.nativeTurns, hasLength(1));
-      expect(entry.manualPorts, isEmpty);
-      expect(entry.ordinaryStarts, 0);
-      expect(find.text('Mời bạn nói'), findsOneWidget);
-      expect(
-        tester
-            .widget<TextButton>(find.byKey(const Key('voice-home-primary')))
-            .onPressed,
-        isNull,
-      );
-      await tap(tester, 'voice-home-stop');
-      expect(entry.nativeTurns.single.stops, 1);
-      expect(entry.lock.active, false);
-      expect(entry.native.starts, 1);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+        null,
+      ),
+    );
+    final entry = _Entry();
+    await entry.mount(tester);
+    await tap(tester, 'voice-home-controls');
+    await tap(tester, 'voice-home-keyword');
+    expect(entry.native.starts, 1);
+    expect(entry.nativeTurns, isEmpty);
+    await tap(tester, 'voice-home-controls');
+    expect(entry.nativeTurns, isEmpty);
+    expect(entry.manualPorts, isEmpty);
+    await tap(tester, 'voice-home-face');
+    expect(entry.native.actions, contains('manualCommand'));
+    expect(entry.nativeTurns, hasLength(1));
+    expect(entry.manualPorts, isEmpty);
+    expect(entry.ordinaryStarts, 0);
+    expect(find.text('Mời bạn nói'), findsOneWidget);
+    expect(
+      tester.widget<InkWell>(find.byKey(const Key('voice-home-face'))).onTap,
+      isNull,
+    );
+    await tap(tester, 'voice-home-stop');
+    expect(entry.nativeTurns.single.stops, 1);
+    expect(entry.lock.active, false);
+    expect(entry.native.starts, 1);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'late notification consent after navigation never arms native mic',
@@ -305,20 +303,18 @@ void main() {
       );
       final entry = _Entry();
       await entry.mount(tester);
-      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-controls');
       await tap(tester, 'voice-home-keyword');
       expect(requests, 1);
       expect(entry.native.starts, 0);
-      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-controls');
       expect(
-        tester
-            .widget<TextButton>(find.byKey(const Key('voice-home-primary')))
-            .onPressed,
+        tester.widget<InkWell>(find.byKey(const Key('voice-home-face'))).onTap,
         isNull,
       );
       expect(entry.manualPorts, isEmpty);
       for (var i = 0; i < 2; i++) {
-        await tap(tester, 'voice-home-face');
+        await tap(tester, 'voice-home-controls');
       }
       expect(entry.ordinaryStarts, 0);
       expect(entry.manualPorts, isEmpty);
@@ -350,11 +346,11 @@ void main() {
       );
       final entry = _Entry();
       await entry.mount(tester);
-      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-controls');
       await tap(tester, 'voice-home-keyword');
       expect(entry.native.starts, 1);
       expect(entry.native.actions.last, 'start');
-      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-controls');
       await tap(tester, 'voice-home-settings');
       expect(entry.lock.active, false);
       expect(entry.native.stops, 2);
@@ -385,7 +381,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-controls');
       await tap(tester, 'voice-home-keyword');
       expect(entry.native.starts, 2);
       expect(entry.native.actions.last, 'startForeground');
@@ -425,17 +421,15 @@ void main() {
       await entry.mount(tester);
       expect(entry.native.starts, 0);
       expect(entry.native.stops, 1); // startup safety check
-      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-controls');
       expect(entry.native.starts, 0);
       await tap(tester, 'voice-home-keyword');
       expect(requests, 0);
       expect(entry.native.starts, 0); // blocked Android notification permission
       if (find.byKey(const Key('voice-home-tray')).evaluate().isEmpty)
-        await tap(tester, 'voice-home-face');
+        await tap(tester, 'voice-home-controls');
       expect(
-        tester
-            .widget<TextButton>(find.byKey(const Key('voice-home-primary')))
-            .onPressed,
+        tester.widget<InkWell>(find.byKey(const Key('voice-home-face'))).onTap,
         isNotNull,
       );
       expect(
@@ -444,7 +438,7 @@ void main() {
       ); // failed keyword does not implicitly start manual.
       notifyGranted = true;
       if (find.byKey(const Key('voice-home-tray')).evaluate().isEmpty)
-        await tap(tester, 'voice-home-face');
+        await tap(tester, 'voice-home-controls');
       await tap(tester, 'voice-home-keyword');
       expect(entry.native.starts, 1);
       expect(entry.ordinaryStarts, 0);
@@ -456,7 +450,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(entry.native.starts, 1);
-      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-controls');
       await tap(tester, 'voice-home-messages');
       expect(entry.native.stops, 2);
       expect(entry.lock.active, false);
@@ -475,7 +469,7 @@ void main() {
       expect(entry.lock.status, contains('Chưa xác nhận'));
       expect(find.byKey(const Key('voice-home-tray')), findsNothing);
       entry.native.stopUnsafe = false;
-      await tap(tester, 'voice-home-face');
+      await tap(tester, 'voice-home-controls');
       await tap(tester, 'voice-home-stop');
       expect(entry.ordinaryStarts, 0);
       expect(entry.lock.active, false);

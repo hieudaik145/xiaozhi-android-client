@@ -56,8 +56,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
   bool _askingLockWake = false;
   bool _manualStarting = false;
   int _keywordIntent = 0;
-  final _faceFocus = FocusNode(debugLabel: 'Robot controls');
-  final _primaryFocus = FocusNode(debugLabel: 'Manual microphone control');
+  final _faceFocus = FocusNode(debugLabel: 'Robot voice action');
   final _stopFocus = FocusNode(debugLabel: 'Stop microphone');
   final _lockEntryDiag = VoiceWakeDiagnostics(VoiceWakeDiagScope.lockEntry);
   SharedPreferences? _prefs;
@@ -254,7 +253,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
   }
 
   Future<void> _stopFromControls() async {
-    final restoreFocus = _primaryFocus.hasFocus || _stopFocus.hasFocus;
+    final restoreFocus = _stopFocus.hasFocus;
     await _pause();
     if (mounted && restoreFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -290,7 +289,6 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
   @override
   void dispose() {
     _faceFocus.dispose();
-    _primaryFocus.dispose();
     _stopFocus.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _voicePreferences.removeListener(_changed);
@@ -554,7 +552,6 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
           color: _surface,
           child: VoiceHomeView(
             faceFocusNode: _faceFocus,
-            primaryFocusNode: _primaryFocus,
             stopFocusNode: _stopFocus,
             phase:
                 _loadFailed

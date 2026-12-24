@@ -144,14 +144,15 @@ class _EntryWakePort implements HomeWakePort {
 }
 
 Future<void> _primary(WidgetTester tester) async {
-  if (find.byKey(_tray).evaluate().isEmpty)
+  final active =
+      tester.widget<VoiceHomeView>(find.byType(VoiceHomeView)).active;
+  if (active) {
+    if (find.byKey(_tray).evaluate().isEmpty)
+      await _tap(tester, const Key('voice-home-controls'));
+    await _tap(tester, const Key('voice-home-stop'));
+  } else {
     await _tap(tester, const Key('voice-home-face'));
-  await _tap(
-    tester,
-    find.byKey(const Key('voice-home-stop')).evaluate().isNotEmpty
-        ? const Key('voice-home-stop')
-        : const Key('voice-home-primary'),
-  );
+  }
 }
 
 void main() {
@@ -221,13 +222,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(ports, isEmpty);
       expect(requests, 0);
-      await _tap(tester, const Key('voice-home-face'));
+      await _tap(tester, const Key('voice-home-controls'));
       expect(ports, isEmpty);
-      await _tap(tester, const Key('voice-home-primary'));
+      await _tap(tester, const Key('voice-home-face'));
       expect(ports.single.arms, 1);
       expect(controller.phase, VoiceHomePhase.wakeStandby);
       if (find.byKey(_tray).evaluate().isEmpty)
-        await _tap(tester, const Key('voice-home-face'));
+        await _tap(tester, const Key('voice-home-controls'));
       final stopControl = tester.widget<OutlinedButton>(
         find.byKey(const Key('voice-home-stop')),
       );
@@ -267,7 +268,7 @@ void main() {
       await _primary(tester);
       final retired = ports.last;
       if (find.byKey(_tray).evaluate().isEmpty)
-        await _tap(tester, const Key('voice-home-face'));
+        await _tap(tester, const Key('voice-home-controls'));
       await _tap(tester, const Key('voice-home-messages'));
       await tester.pumpAndSettle();
       expect(find.byType(HomeScreen), findsOneWidget);
@@ -295,7 +296,7 @@ void main() {
     await tester.tapAt(const Offset(15, 25));
     await tester.pump();
     expect(arms, 0);
-    await _tap(tester, const Key('voice-home-face'));
+    await _tap(tester, const Key('voice-home-controls'));
     expect(arms, 0);
     expect(find.byKey(_tray), findsNothing);
     await _primary(tester);
@@ -343,14 +344,12 @@ void main() {
     );
     expect(find.byKey(_tray), findsNothing);
     expect(find.text('Mic đã tắt.'), findsOneWidget);
-    await _tap(tester, const Key('voice-home-face'));
+    await _tap(tester, const Key('voice-home-controls'));
     expect(
-      tester
-          .widget<TextButton>(find.byKey(const Key('voice-home-primary')))
-          .onPressed,
+      tester.widget<InkWell>(find.byKey(const Key('voice-home-face'))).onTap,
       isNull,
     );
-    expect(find.text('Chạm để nói'), findsOneWidget);
+    expect(find.byKey(const Key('voice-home-primary')), findsNothing);
     expect(find.text('Bật chờ gọi'), findsNothing);
     expect(tester.takeException(), isNull);
   });
