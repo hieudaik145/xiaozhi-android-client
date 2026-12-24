@@ -257,7 +257,7 @@ void main() {
       peer.sockets.single.add(<int>[1, 2, 3]);
       await until(() => f.output.played == 1);
       final sent = peer.audio.length;
-      for (var i = 40; i < 58; i++) {
+      for (var i = 40; i < 94; i++) {
         f.bridge.pcm(i, barge: true);
       }
       await until(
@@ -266,6 +266,14 @@ void main() {
       );
       await Future<void>.delayed(const Duration(milliseconds: 80));
       expect(peer.controls.where((m) => m['type'] == 'abort'), isEmpty);
+      expect(
+        f.markers.any(
+          (m) =>
+              m.event == VoiceWakeDiagEvent.bargeProbeFrames &&
+              (m.frames ?? 0) >= 50,
+        ),
+        isTrue,
+      );
       expect(peer.audio.length, sent);
       expect(f.bridge.actions, isNot(contains('followup15')));
       peer.sockets.single.add(<int>[4, 5, 6]);

@@ -54,6 +54,8 @@ enum VoiceWakeDiagEvent {
   bargeAecReady,
   bargeAecUnavailable,
   bargeCandidate,
+  bargeProbeFrames,
+  bargeProbeDirect,
   bargeAbortReady,
   bargeConfirmed,
   bargeExpired,

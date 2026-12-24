@@ -783,6 +783,7 @@ class RobotLockWakeService : Service() {
         if (mode == Mode.STOPPING) return
         WakeDiag.emit(Event.STOP_REQUESTED, reason)
         transition(Mode.STOPPING)
+        closeProbeRoute()
         main.removeCallbacks(watchdog)
         releaseCue()
         val source = recorder

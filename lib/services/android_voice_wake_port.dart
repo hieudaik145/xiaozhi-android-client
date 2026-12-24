@@ -189,6 +189,8 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
   VoiceWakeDetector? _bargeVad;
   bool _voiceBargeFaulted = false;
   bool _probeLatched = false;
+  int _probeFrames = 0;
+  int _probeDirectFrames = 0;
   // Experimental: require 240 ms of direct VAD votes, usable AC and bounded
   // local pre-roll. Hardware AEC acknowledgement is a gate, not a guarantee
   // of acoustic performance. Never upload overlapping PCM on a VAD vote alone.
@@ -359,6 +361,19 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
           detector.classify(frame) == VoiceWakeDecision.speech &&
           _hasUsableSignal(frame, minimumRms: 200);
       if (bargeProbeOnly) {
+        if (!wire.replying) return;
+        _probeFrames++;
+        if (direct) _probeDirectFrames++;
+        if (_probeFrames % 50 == 0) {
+          _diagnostics.mark(
+            VoiceWakeDiagEvent.bargeProbeFrames,
+            frames: _probeFrames,
+          );
+          _diagnostics.mark(
+            VoiceWakeDiagEvent.bargeProbeDirect,
+            frames: _probeDirectFrames,
+          );
+        }
         _bargeVotes.add(direct);
         if (_bargeVotes.length > _bargeVoteFrames) _bargeVotes.removeFirst();
         final votes = _bargeVotes.where((v) => v).length;
@@ -421,6 +436,18 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
   }
 
   void _clearBargeDetector() {
+    if (bargeProbeOnly && _probeFrames > 0) {
+      _diagnostics.mark(
+        VoiceWakeDiagEvent.bargeProbeFrames,
+        frames: _probeFrames,
+      );
+      _diagnostics.mark(
+        VoiceWakeDiagEvent.bargeProbeDirect,
+        frames: _probeDirectFrames,
+      );
+    }
+    _probeFrames = 0;
+    _probeDirectFrames = 0;
     _probeLatched = false;
     _bargeFramer.finish(flush: false);
     while (_bargeRing.isNotEmpty) {
