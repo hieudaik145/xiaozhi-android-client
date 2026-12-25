@@ -56,6 +56,8 @@ public class FlutterPcmPlayerPlugin implements FlutterPlugin, MethodCallHandler 
       result.success(player.getPlayState());
     } else if (call.method.equals("pendingPcmFrames")) {
       result.success(player.pendingPcmFrames());
+    } else if (call.method.equals("bargeDuck")) {
+      result.success(player.setBargeDuck(Boolean.TRUE.equals(call.arguments)));
     } else if (call.method.equals("setVolume")) {
       Map args = (Map)call.arguments;
       player.setVolume((double)args.get("volume"));

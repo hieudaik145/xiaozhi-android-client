@@ -105,6 +105,15 @@ class _DeviceWakeDetector implements VoiceWakeDetector {
 /// A foreground-only port. Captures once, then switches from local VAD to
 /// one isolated wire turn without reopening the recorder or replaying a
 /// cancelled candidate. The controller owns lifecycle and final teardown.
+abstract interface class VoiceWakeBargeVerifier {
+  Future<bool> prepare();
+  Future<bool> verify(Uint8List capturedPcm);
+}
+
+abstract interface class VoiceWakeDuckPlayback {
+  Future<bool> setBargeDuck(bool enabled);
+}
+
 abstract interface class VoiceWakeInterruptPlayback {
   Future<void> interruptForFollowup();
   Future<void> prepareForFollowup();
@@ -132,6 +141,7 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
     this.bargeProbeOnly = false,
     this.playbackBargeOnly = false,
     bool Function()? canVoiceBargeIn,
+    VoiceWakeBargeVerifier? bargeVerifier,
     this.followupWindow = const Duration(seconds: 15),
     this.beforeFollowup,
     this.followupHandshakeLimit = const Duration(seconds: 2),
@@ -141,6 +151,7 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
   }) : _capture = capture ?? _DeviceWakeCapture(),
        _createDetector = detector ?? _DeviceWakeDetector.new,
        _canVoiceBargeIn = canVoiceBargeIn ?? (() => true),
+       _bargeVerifier = bargeVerifier,
        _isForeground =
            isForeground ??
            (() =>
@@ -175,6 +186,14 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
   final bool bargeProbeOnly;
   final bool playbackBargeOnly;
   final bool Function() _canVoiceBargeIn;
+  final VoiceWakeBargeVerifier? _bargeVerifier;
+  bool _verificationReady = false;
+  _BargeCandidate? _candidate;
+  bool _verificationLatched = false;
+  int _verificationQuiet = 0;
+  static const _candidateFrames = 70; // 1.4 s, aligned to the near-end onset.
+  static const _candidateCap = 110; // 2.2 s total retained PCM, 70,400 bytes.
+  static const _candidateDeadline = Duration(milliseconds: 1800);
   final Duration followupWindow;
   final Future<void> Function()? beforeFollowup;
   final Duration followupHandshakeLimit;
@@ -269,7 +288,26 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
     if (_boot != null || !_current) throw StateError('Không mở được mic.');
     _diagnostics.begin();
     _phase = onPhase;
+    if (playbackBargeOnly && !bargeProbeOnly) {
+      unawaited(_prepareBargeVerifier());
+    }
     return _boot = _open();
+  }
+
+  Future<void> _prepareBargeVerifier() async {
+    try {
+      final ready = await _bargeVerifier?.prepare() ?? false;
+      if (!_current) return;
+      _verificationReady = ready;
+      _diagnostics.mark(
+        ready
+            ? VoiceWakeDiagEvent.bargeVerifierReady
+            : VoiceWakeDiagEvent.bargeVerifierUnavailable,
+      );
+    } catch (_) {
+      if (_current)
+        _diagnostics.mark(VoiceWakeDiagEvent.bargeVerifierUnavailable);
+    }
   }
 
   Future<void> _open() async {
@@ -363,10 +401,16 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
         !canInterrupt ||
         (playbackBargeOnly && !wire.replying))
       return;
+    if (playbackBargeOnly && !bargeProbeOnly && !_verificationReady) return;
     final voteLimit =
         playbackBargeOnly ? _commBargeVoteFrames : _bargeVoteFrames;
+    // The verifier replaces the duration-only destructive gate in B49.
     final requiredDirect =
-        playbackBargeOnly ? _commBargeDirectFrames : _bargeDirectFrames;
+        playbackBargeOnly && !bargeProbeOnly
+            ? _bargeDirectFrames
+            : playbackBargeOnly
+            ? _commBargeDirectFrames
+            : _bargeDirectFrames;
     final ringLimit =
         playbackBargeOnly ? _commBargeRingFrames : _postKeywordMaxRing;
     try {
@@ -400,6 +444,25 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
         }
         return; // Measurement only: no PCM retention or interrupt.
       }
+      if (playbackBargeOnly) {
+        final candidate = _candidate;
+        if (candidate != null) {
+          if (wire.bargePreRoll.length >= _candidateCap) {
+            _endCandidate(candidate, accepted: false);
+          } else {
+            wire.bargePreRoll.add(Uint8List.fromList(frame));
+            _tryVerify(candidate);
+          }
+          return;
+        }
+        if (_verificationLatched) {
+          _verificationQuiet = direct ? 0 : _verificationQuiet + 1;
+          if (_verificationQuiet < 12) return;
+          _verificationLatched = false;
+          _verificationQuiet = 0;
+          _bargeVotes.clear();
+        }
+      }
       _bargeRing.add(Uint8List.fromList(frame));
       if (_bargeRing.length > ringLimit) {
         _wipe(_bargeRing.removeFirst());
@@ -407,6 +470,15 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
       _bargeVotes.add(direct);
       if (_bargeVotes.length > voteLimit) _bargeVotes.removeFirst();
       if (direct && _bargeVotes.where((v) => v).length >= requiredDirect) {
+        if (playbackBargeOnly) {
+          // Votes describe the tail of the ring. Keep 100 ms before the
+          // first direct vote, not hundreds of ms of unrelated quiet.
+          final firstDirect = _bargeVotes.toList().indexOf(true);
+          final trim = _bargeRing.length - _bargeVotes.length + firstDirect - 5;
+          for (var i = 0; i < trim; i++) {
+            _wipe(_bargeRing.removeFirst());
+          }
+        }
         while (_bargeRing.isNotEmpty) {
           wire.bargePreRoll.add(_bargeRing.removeFirst());
         }
@@ -415,7 +487,11 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
           VoiceWakeDiagEvent.bargeCandidate,
           frames: wire.bargePreRoll.length,
         );
-        unawaited(interruptReply());
+        if (playbackBargeOnly) {
+          _beginCandidate(wire);
+        } else {
+          unawaited(interruptReply());
+        }
       }
     } catch (_) {
       // Experimental detector failure must not degrade manual Home.
@@ -425,7 +501,116 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
     }
   }
 
+  void _beginCandidate(_WakeWire wire) {
+    final output = _playback;
+    if (output is! VoiceWakeDuckPlayback || _bargeVerifier == null) {
+      _discardBargePreRoll(wire);
+      _verificationReady = false;
+      return;
+    }
+    final candidate = _BargeCandidate(wire);
+    _candidate = candidate;
+    _verificationLatched = true;
+    _verificationQuiet = 0;
+    candidate.deadline = Timer(
+      _candidateDeadline,
+      () => _endCandidate(candidate, accepted: false),
+    );
+    unawaited(_duckCandidate(candidate, output as VoiceWakeDuckPlayback));
+  }
+
+  bool _candidateCurrent(_BargeCandidate candidate) =>
+      identical(_candidate, candidate) &&
+      _owns(candidate.wire) &&
+      candidate.wire.replying &&
+      !candidate.wire.interrupting &&
+      !candidate.wire.awaitingFollowup &&
+      _canVoiceBargeIn() &&
+      (_playback as VoiceWakeInterruptPlayback).bargeInReady;
+
+  Future<void> _duckCandidate(
+    _BargeCandidate candidate,
+    VoiceWakeDuckPlayback output,
+  ) async {
+    try {
+      final ok = await output.setBargeDuck(true);
+      if (!_candidateCurrent(candidate) || !ok) {
+        _endCandidate(candidate, accepted: false);
+        return;
+      }
+      candidate.ducked = true;
+      _diagnostics.mark(VoiceWakeDiagEvent.bargeDucked);
+      _tryVerify(candidate);
+    } catch (_) {
+      _endCandidate(candidate, accepted: false);
+    }
+  }
+
+  void _tryVerify(_BargeCandidate candidate) {
+    if (!_candidateCurrent(candidate) ||
+        !candidate.ducked ||
+        candidate.verifying ||
+        candidate.wire.bargePreRoll.length < _candidateFrames)
+      return;
+    candidate.verifying = true;
+    final pcm = Uint8List(_candidateFrames * 640);
+    var offset = 0;
+    for (final frame in candidate.wire.bargePreRoll.take(_candidateFrames)) {
+      pcm.setRange(offset, offset + 640, frame);
+      offset += 640;
+    }
+    candidate.snapshot = pcm;
+    unawaited(_verifyCandidate(candidate, pcm));
+  }
+
+  Future<void> _verifyCandidate(
+    _BargeCandidate candidate,
+    Uint8List pcm,
+  ) async {
+    bool accepted = false;
+    try {
+      accepted = await _bargeVerifier!.verify(pcm);
+    } catch (_) {
+      // An exception or missing verifier can never permit destructive abort.
+    } finally {
+      _wipe(pcm);
+    }
+    _endCandidate(
+      candidate,
+      accepted: accepted && _candidateCurrent(candidate),
+    );
+  }
+
+  void _endCandidate(_BargeCandidate candidate, {required bool accepted}) {
+    if (!identical(_candidate, candidate)) return;
+    final valid = accepted && _candidateCurrent(candidate);
+    _candidate = null;
+    candidate.deadline?.cancel();
+    if (candidate.snapshot case final bytes?) _wipe(bytes);
+    candidate.snapshot = null;
+    final playback = _playback;
+    if (playback is VoiceWakeDuckPlayback) {
+      unawaited(
+        (playback as VoiceWakeDuckPlayback)
+            .setBargeDuck(false)
+            .catchError((Object _) => false),
+      );
+    }
+    _diagnostics.mark(
+      valid
+          ? VoiceWakeDiagEvent.bargeLexicalAccepted
+          : VoiceWakeDiagEvent.bargeLexicalRejected,
+    );
+    if (!valid) {
+      _discardBargePreRoll(candidate.wire);
+      return;
+    }
+    candidate.wire.bargeVerified = true;
+    unawaited(interruptReply());
+  }
+
   void cancelVoiceBargeIn() {
+    if (playbackBargeOnly) _verificationReady = false;
     _clearBargeDetector();
     if (_wire case final wire?) _discardBargePreRoll(wire);
   }
@@ -435,7 +620,8 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
       _discardBargePreRoll(wire);
       return;
     }
-    if (wire.bargePreRoll.length >= _bargePreFrames) {
+    if (wire.bargePreRoll.length >=
+        (wire.bargeVerified ? _candidateCap : _bargePreFrames)) {
       // An overly slow abort is not a reliable contiguous onset.
       _discardBargePreRoll(wire);
       return;
@@ -444,6 +630,7 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
   }
 
   void _discardBargePreRoll(_WakeWire wire) {
+    wire.bargeVerified = false;
     wire.bargeConfirmDeadline?.cancel();
     wire.bargeConfirmDeadline = null;
     while (wire.bargePreRoll.isNotEmpty) {
@@ -452,6 +639,9 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
   }
 
   void _clearBargeDetector() {
+    if (_candidate case final pending?) _endCandidate(pending, accepted: false);
+    _verificationLatched = false;
+    _verificationQuiet = 0;
     if ((bargeProbeOnly || playbackBargeOnly) && _probeFrames > 0) {
       _diagnostics.mark(
         VoiceWakeDiagEvent.bargeProbeFrames,
@@ -827,6 +1017,7 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
 
   Future<void> _beginFollowup(_WakeWire wire) async {
     if (!_owns(wire) || wire.awaitingFollowup) return;
+    if (_candidate case final pending?) _endCandidate(pending, accepted: false);
     final revision = ++wire.followupRevision;
     _deadline?.cancel();
     wire.audio.setMuted(true);
@@ -850,6 +1041,12 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
       _diagnostics.mark(VoiceWakeDiagEvent.followupOpened);
       _phase?.call(VoiceHomePhase.awaitingFollowup);
       _deadline = Timer(followupWindow, () => _expireFollowup(wire));
+      // Offline-confirmed short correction may have ended before the flush.
+      // Commit exactly the verified onset once; do not require extra speech.
+      if (wire.bargeVerified &&
+          wire.bargePreRoll.isNotEmpty &&
+          _canVoiceBargeIn())
+        _resumeFollowup(wire);
     } catch (_) {
       if (_owns(wire)) _fail(VoiceWakeDiagReason.playbackUnavailable);
     }
@@ -900,6 +1097,7 @@ class AndroidVoiceWakePort implements HomeWakePort, HomeInterruptPort {
         frames: wire.bargePreRoll.length,
       );
     }
+    wire.bargeVerified = false;
     while (wire.bargePreRoll.isNotEmpty) {
       if (!wire.audio.enqueue(wire.bargePreRoll.removeFirst(), _maxQueue)) {
         _discardBargePreRoll(wire);
@@ -1070,11 +1268,21 @@ class _WakeWire {
   bool interrupting = false;
   final bargePreRoll = ListQueue<Uint8List>();
   Timer? bargeConfirmDeadline;
+  bool bargeVerified = false;
   bool sealed = false;
   bool recognized = false;
   Timer? recognitionDeadline;
   int quietFrames = 0;
   int inputFrames = 0;
+}
+
+class _BargeCandidate {
+  _BargeCandidate(this.wire);
+  final _WakeWire wire;
+  Timer? deadline;
+  bool ducked = false;
+  bool verifying = false;
+  Uint8List? snapshot;
 }
 
 void _wipe(Uint8List bytes) => bytes.fillRange(0, bytes.length, 0);

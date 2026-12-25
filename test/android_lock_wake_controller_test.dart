@@ -94,7 +94,32 @@ class _Vad implements VoiceWakeDetector {
   void reset() {}
 }
 
-class _Output implements VoiceWakePlayback {
+class _Verifier implements VoiceWakeBargeVerifier {
+  bool ready = true;
+  int calls = 0;
+  final answers = <Completer<bool>>[];
+  final firstFrames = <int>[];
+  @override
+  Future<bool> prepare() async => ready;
+  @override
+  Future<bool> verify(Uint8List pcm) {
+    calls++;
+    firstFrames.addAll([for (var n = 0; n < pcm.length; n += 640) pcm[n]]);
+    final future = Completer<bool>();
+    answers.add(future);
+    return future.future;
+  }
+}
+
+class _Output implements VoiceWakePlayback, VoiceWakeDuckPlayback {
+  final ducks = <bool>[];
+  bool allowDuck = true;
+  @override
+  Future<bool> setBargeDuck(bool enabled) async {
+    ducks.add(enabled);
+    return !enabled || allowDuck;
+  }
+
   int played = 0;
   int acquired = 0;
   int released = 0;
@@ -156,6 +181,7 @@ class _Fixture {
     bool voiceBargeIn = false,
     bool bargeProbeOnly = false,
     bool playbackBargeOnly = false,
+    VoiceWakeBargeVerifier? bargeVerifier,
   }) {
     controller = AndroidLockWakeController(
       bridge: bridge,
@@ -171,6 +197,7 @@ class _Fixture {
           voiceBargeIn: voiceBargeIn,
           bargeProbeOnly: bargeProbeOnly,
           playbackBargeOnly: playbackBargeOnly,
+          bargeVerifier: bargeVerifier,
           beforeFollowup: () async {
             await (playback as VoiceWakeInterruptPlayback).prepareForFollowup();
             await bridge.call('followup15');
@@ -240,70 +267,98 @@ class _Fixture {
 }
 
 void main() {
+  Future<int> replying(_Peer peer, _Fixture f) async {
+    await f.arm();
+    f.command();
+    await until(() => peer.audio.isNotEmpty);
+    for (var i = 0; i < 80; i++) {
+      f.bridge.pcm(0);
+    }
+    await until(
+      () => peer.controls.where((m) => m['state'] == 'stop').length == 1,
+    );
+    peer.send({'type': 'stt', 'text': 'old'});
+    // Speaking-like input while thinking must not nominate a candidate.
+    for (var i = 90; i < 108; i++) {
+      f.bridge.pcm(i);
+    }
+    expect(
+      f.markers.where((m) => m.event == VoiceWakeDiagEvent.bargeCandidate),
+      isEmpty,
+    );
+    peer.send({'type': 'tts', 'state': 'start'});
+    peer.sockets.single.add(<int>[1, 2, 3]);
+    await until(() => f.output.played == 1);
+    return peer.audio.length;
+  }
+
+  void candidate(_Fixture f, {bool short = false}) {
+    for (var i = 0; i < 10; i++) {
+      f.bridge.pcm(0, barge: true);
+    }
+    for (var i = 0; i < 85; i++) {
+      f.bridge.pcm(short && i >= 15 ? 0 : 40, barge: true);
+    }
+  }
+
+  Iterable<Map<String, dynamic>> aborts(_Peer peer) =>
+      peer.controls.where((m) => m['type'] == 'abort');
+
   test(
-    'communication autocut ignores thinking and quiet output, then interrupts playback on speech',
+    'B49 long sustained noise rejected, ducks once, no abort nor upload',
     () async {
       final peer = await _Peer.bind();
-      final f = _Fixture(peer, voiceBargeIn: true, playbackBargeOnly: true);
-      await f.arm();
-      f.command();
-      await until(() => peer.audio.isNotEmpty);
-      for (var i = 0; i < 80; i++) {
-        f.bridge.pcm(0);
-      }
-      await until(
-        () => peer.controls.where((m) => m['state'] == 'stop').length == 1,
+      final verifier = _Verifier();
+      final f = _Fixture(
+        peer,
+        voiceBargeIn: true,
+        playbackBargeOnly: true,
+        bargeVerifier: verifier,
       );
-      peer.send({'type': 'stt', 'text': 'old'});
-      final sent = peer.audio.length;
-      for (var i = 90; i < 108; i++) {
-        f.bridge.pcm(i);
+      final sent = await replying(peer, f);
+      candidate(f);
+      await until(() => verifier.calls == 1);
+      expect(f.output.ducks, [true]);
+      expect(aborts(peer), isEmpty);
+      verifier.answers.single.complete(false);
+      await until(() => f.output.ducks.length == 2);
+      expect(f.output.ducks, [true, false]);
+      for (var i = 0; i < 200; i++) {
+        f.bridge.pcm(50, barge: true);
       }
-      await Future<void>.delayed(const Duration(milliseconds: 60));
-      expect(peer.controls.where((m) => m['type'] == 'abort'), isEmpty);
-      expect(
-        f.markers.where((m) => m.event == VoiceWakeDiagEvent.bargeCandidate),
-        isEmpty,
-      );
-      peer.send({'type': 'tts', 'state': 'start'});
-      peer.sockets.single.add(<int>[1, 2, 3]);
-      await until(() => f.output.played == 1);
-      for (var i = 0; i < 50; i++) {
-        f.bridge.pcm(0, barge: true);
-      }
-      expect(
-        f.markers.any(
-          (m) =>
-              m.event == VoiceWakeDiagEvent.bargeProbeFrames &&
-              (m.frames ?? 0) >= 50,
-        ),
-        isTrue,
-      );
-      expect(peer.controls.where((m) => m['type'] == 'abort'), isEmpty);
-      // A 280ms speech-like chair scrape must not interrupt.
-      for (var i = 20; i < 34; i++) {
-        f.bridge.pcm(i, barge: true);
-      }
-      for (var i = 0; i < 35; i++) {
-        f.bridge.pcm(0, barge: true);
-      }
-      expect(peer.controls.where((m) => m['type'] == 'abort'), isEmpty);
-      expect(
-        f.markers.where((m) => m.event == VoiceWakeDiagEvent.bargeCandidate),
-        isEmpty,
-      );
-      for (var i = 40; i < 70; i++) {
-        f.bridge.pcm(i, barge: true);
-      }
-      await until(() => f.bridge.actions.contains('followup15'));
-      await until(
-        () => peer.controls.where((m) => m['type'] == 'abort').length == 1,
-      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(verifier.calls, 1);
+      expect(aborts(peer), isEmpty);
       expect(peer.audio.length, sent);
-      for (var i = 60; i < 75; i++) {
-        f.bridge.pcm(i);
-      }
+      peer.sockets.single.add(<int>[4, 5, 6]);
+      await until(() => f.output.played == 2);
+    },
+  );
+
+  test(
+    'B49 short offline-confirmed correction retains onset, same wire no extra speech',
+    () async {
+      final peer = await _Peer.bind();
+      final verifier = _Verifier();
+      final f = _Fixture(
+        peer,
+        voiceBargeIn: true,
+        playbackBargeOnly: true,
+        bargeVerifier: verifier,
+      );
+      final sent = await replying(peer, f);
+      candidate(f, short: true);
+      await until(() => verifier.calls == 1);
+      expect(verifier.firstFrames, contains(40));
+      expect(aborts(peer), isEmpty);
+      expect(peer.audio.length, sent);
+      verifier.answers.single.complete(true);
+      await until(
+        () =>
+            aborts(peer).length == 1 && f.bridge.actions.contains('followup15'),
+      );
       await until(() => peer.audio.length > sent);
+      expect(f.output.ducks, [true, false]);
       for (var i = 0; i < 80; i++) {
         f.bridge.pcm(0);
       }
@@ -311,15 +366,89 @@ void main() {
         () => peer.controls.where((m) => m['state'] == 'stop').length == 2,
       );
       expect(peer.sockets, hasLength(1));
-      final corrected = peer.audio.skip(sent).expand((x) => x).toList();
-      expect(corrected.any((v) => v == 40), isTrue);
-      expect(corrected.any((v) => v >= 90 && v < 108), isFalse);
+      expect(peer.audio.skip(sent).expand((p) => p), contains(40));
       expect(
-        f.markers.any((m) => m.event == VoiceWakeDiagEvent.bargeConfirmed),
+        f.markers.any(
+          (m) => m.event == VoiceWakeDiagEvent.bargeLexicalAccepted,
+        ),
         isTrue,
       );
     },
   );
+
+  for (final reason in ['aec_loss', 'timeout', 'tap', 'drain', 'stop']) {
+    test('B49 stale verifier result cannot abort after $reason', () async {
+      final peer = await _Peer.bind();
+      final verifier = _Verifier();
+      final f = _Fixture(
+        peer,
+        voiceBargeIn: true,
+        playbackBargeOnly: true,
+        bargeVerifier: verifier,
+      );
+      await replying(peer, f);
+      candidate(f);
+      await until(() => verifier.calls == 1);
+      expect(aborts(peer), isEmpty);
+      if (reason == 'aec_loss') {
+        f.bridge.emit('bargeUnavailable');
+      } else if (reason == 'tap') {
+        await f.controller.interruptReply();
+      } else if (reason == 'drain') {
+        peer.send({'type': 'tts', 'state': 'stop'});
+        f.output.drain.complete(true);
+      } else if (reason == 'stop') {
+        await f.controller.stop();
+      } else {
+        await Future<void>.delayed(const Duration(milliseconds: 1900));
+      }
+      await until(() => f.output.ducks.contains(false));
+      verifier.answers.single.complete(true);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(aborts(peer), hasLength(reason == 'tap' ? 1 : 0));
+      expect(
+        f.markers.where(
+          (m) => m.event == VoiceWakeDiagEvent.bargeLexicalAccepted,
+        ),
+        isEmpty,
+      );
+    });
+  }
+
+  test('B49 verifier unavailable is fail closed, tap still works', () async {
+    final peer = await _Peer.bind();
+    final verifier = _Verifier()..ready = false;
+    final f = _Fixture(
+      peer,
+      voiceBargeIn: true,
+      playbackBargeOnly: true,
+      bargeVerifier: verifier,
+    );
+    await replying(peer, f);
+    candidate(f);
+    expect(verifier.calls, 0);
+    expect(f.output.ducks, isEmpty);
+    expect(aborts(peer), isEmpty);
+    await f.controller.interruptReply();
+    await until(() => aborts(peer).length == 1);
+  });
+
+  test('B49 duck refused is fail closed', () async {
+    final peer = await _Peer.bind();
+    final verifier = _Verifier();
+    final f = _Fixture(
+      peer,
+      voiceBargeIn: true,
+      playbackBargeOnly: true,
+      bargeVerifier: verifier,
+    );
+    f.output.allowDuck = false;
+    await replying(peer, f);
+    candidate(f);
+    await until(() => f.output.ducks.length == 2);
+    expect(verifier.calls, 0);
+    expect(aborts(peer), isEmpty);
+  });
 
   test(
     'manual-on-armed starts one command and stops instead of rearming',

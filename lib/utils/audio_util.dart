@@ -474,6 +474,12 @@ class AudioUtil {
     return false;
   }
 
+  static Future<bool> setBargeDuck(bool enabled) async {
+    final player = _player;
+    if (player == null) return !enabled;
+    return player.bargeDuck(enabled);
+  }
+
   static Future<void> stopPlaying() async {
     ++_playEpoch;
     await _playback;

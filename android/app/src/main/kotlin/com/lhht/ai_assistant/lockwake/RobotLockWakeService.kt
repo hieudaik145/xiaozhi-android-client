@@ -50,6 +50,10 @@ internal object RobotLockWakeBridge {
 
     fun start(context: Context, lock: Boolean = true, cue: Boolean = true, probe: Boolean = false): Boolean {
         if (probe && (!BuildConfig.DEBUG || lock || Build.VERSION.SDK_INT < 31)) return false
+        if (!probe && !BuildConfig.ROBOTAI_LOCAL_KWS) {
+            WakeDiag.reject(Reason.MODEL_FAILED)
+            return false
+        }
         val denial = when {
             unsafeCapture -> Reason.CAPTURE_UNCERTAIN
             !activityVisible -> Reason.INVALID_CONTEXT

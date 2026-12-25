@@ -13,3 +13,8 @@ key.properties
 **/*.keystore
 **/*.jks
 /app/local-deps/
+
+# Private research artifacts (never stage). Use local-deps/ for opt-in debug assets.
+/app/src/main/assets/robot-barge-asr/
+/app/src/main/assets/robot-keyword-vi-research/
+/app/libs/sherpa-onnx-b49.aar

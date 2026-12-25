@@ -163,9 +163,7 @@ class FlutterPcmPlayer {
   Future<void> feed(Uint8List data) async {
     _ensureInited();
 
-    var state = await await _channel.invokeMethod("feed", {
-      'data': data,
-    });
+    var state = await await _channel.invokeMethod("feed", {'data': data});
     _playState = PlayState.values[state];
   }
 
@@ -173,6 +171,12 @@ class FlutterPcmPlayer {
   Future<int> pendingPcmFrames() async {
     _ensureInited();
     return (await _channel.invokeMethod<int>('pendingPcmFrames')) ?? -1;
+  }
+
+  /// Temporary local AudioTrack duck (Android communication trial only).
+  Future<bool> bargeDuck(bool enabled) async {
+    if (!_isInited) return !enabled;
+    return await _channel.invokeMethod<bool>('bargeDuck', enabled) == true;
   }
 
   /// Sets the [volume]

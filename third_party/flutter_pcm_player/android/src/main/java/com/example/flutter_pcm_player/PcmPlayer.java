@@ -29,6 +29,10 @@ public class PcmPlayer {
     private int mBytesPerFrame = 0;
     private final Handler mHandler;
     private volatile Playback mPlayback;
+    private final Handler mDuckHandler = new Handler(android.os.Looper.getMainLooper());
+    private int duckRevision = 0;
+    private boolean ducked = false;
+
 
     // A queued runnable from an aborted player cannot write to the next track.
     private static final class Playback {
@@ -80,6 +84,7 @@ public class PcmPlayer {
     }
 
     private void cancelWrites() {
+        setBargeDuck(false);
         mPlayback = null;
         mHandler.removeCallbacksAndMessages(null);
     }
@@ -183,6 +188,41 @@ public class PcmPlayer {
             case AudioTrack.PLAYSTATE_STOPPED:
                 return PlayState.stopped.ordinal();
         }
+    }
+
+    boolean setBargeDuck(boolean enabled) {
+        final AudioTrack track = mAudioTrack;
+        final int rev = ++duckRevision;
+        mDuckHandler.removeCallbacksAndMessages(null);
+        if (track == null) { ducked = false; return !enabled; }
+        if (!enabled) return !ducked || restoreBargeGain(track, rev, 0);
+        if (mPlayback == null ||
+                track.getAudioAttributes().getUsage() != AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            return false;
+        try {
+            if (track.setVolume(0.30f) != AudioTrack.SUCCESS) return false;
+            ducked = true;
+            mDuckHandler.postDelayed(() -> {
+                if (duckRevision == rev && mAudioTrack == track) setBargeDuck(false);
+            }, 1900);
+            return true;
+        } catch (IllegalStateException e) { return false; }
+    }
+
+    // A late retry is scoped to the exact AudioTrack and gain revision.
+    // A replaced player always starts at its own default gain.
+    private boolean restoreBargeGain(AudioTrack track, int rev, int attempt) {
+        if (mAudioTrack != track || duckRevision != rev) return true;
+        try {
+            if (track.setVolume(1f) == AudioTrack.SUCCESS) {
+                ducked = false;
+                return true;
+            }
+        } catch (IllegalStateException ignored) {}
+        if (attempt < 3) mDuckHandler.postDelayed(
+                () -> restoreBargeGain(track, rev, attempt + 1), 50);
+        else Log.w("RobotAIWake", "wake_diag scope=comm_probe_player event=duck_restore_failed elapsed_ms=0");
+        return false;
     }
 
     void setVolume(double gain) {

@@ -48,6 +48,16 @@ class AndroidLockWakeBridge implements LockWakeBridge {
   }
 }
 
+class _OfflineBargeVerifier implements VoiceWakeBargeVerifier {
+  static const _channel = MethodChannel('robotai/barge-verifier');
+  @override
+  Future<bool> prepare() async =>
+      await _channel.invokeMethod<bool>('prepare') == true;
+  @override
+  Future<bool> verify(Uint8List capturedPcm) async =>
+      await _channel.invokeMethod<bool>('verify', capturedPcm) == true;
+}
+
 typedef LockWakeTurnFactory =
     HomeWakePort Function(
       XiaozhiConfig profile,
@@ -396,6 +406,8 @@ class AndroidLockWakeController extends ChangeNotifier {
             voiceBargeIn: voiceBargeIn || _probeSession,
             bargeProbeOnly: _probeSession && !_commAutoCut,
             playbackBargeOnly: _probeSession,
+            bargeVerifier:
+                _probeSession && _commAutoCut ? _OfflineBargeVerifier() : null,
             canVoiceBargeIn: () => _bargeVisible,
             followupWindow: followupWindow,
             beforeFollowup: () async {
@@ -691,7 +703,10 @@ class _PostCueCapture implements VoiceWakeCapture {
 /// Do not play a downlink packet until native has synchronously closed its
 /// microphone command gate and promoted the explicitly started service.
 class _HeldWakePlayback
-    implements VoiceWakePlayback, VoiceWakeInterruptPlayback {
+    implements
+        VoiceWakePlayback,
+        VoiceWakeInterruptPlayback,
+        VoiceWakeDuckPlayback {
   _HeldWakePlayback({
     required LockWakeBridge bridge,
     required VoiceWakePlayback delegate,
@@ -727,6 +742,14 @@ class _HeldWakePlayback
 
   @override
   Future<bool> acquire() async => _current;
+
+  @override
+  Future<bool> setBargeDuck(bool enabled) async {
+    final delegate = _delegate;
+    if (enabled && !bargeInReady) return false;
+    if (delegate is! VoiceWakeDuckPlayback) return !enabled;
+    return (delegate as VoiceWakeDuckPlayback).setBargeDuck(enabled);
+  }
 
   @override
   Future<void> prepareForFollowup() async {
@@ -815,7 +838,7 @@ class _HeldWakePlayback
   }
 }
 
-class _LockWakeOutput implements VoiceWakePlayback {
+class _LockWakeOutput implements VoiceWakePlayback, VoiceWakeDuckPlayback {
   _LockWakeOutput(
     VoiceWakeDiagnostics diagnostics,
     this._interrupt, {
@@ -878,6 +901,9 @@ class _LockWakeOutput implements VoiceWakePlayback {
       _queue.finish();
     }
   }
+
+  @override
+  Future<bool> setBargeDuck(bool enabled) => AudioUtil.setBargeDuck(enabled);
 
   @override
   Future<bool> waitForPlaybackDrain() => AudioUtil.waitForPlaybackDrain();

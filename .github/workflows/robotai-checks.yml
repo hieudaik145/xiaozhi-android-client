@@ -47,6 +47,13 @@ jobs:
           cmake -S android/app/src/main/cpp -B build/vad-host -DROBOTAI_VAD_HOST_SMOKE=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build build/vad-host --parallel 2
           ctest --test-dir build/vad-host --output-on-failure
+      - name: Local lexical gate smoke (no Android or ASR dependency)
+        run: |
+          mkdir -p build/barge-lexical
+          javac -d build/barge-lexical android/app/src/main/java/com/lhht/ai_assistant/lockwake/RobotBargeLexical.java android/host-tests/RobotBargeLexicalSmoke.java
+          java -cp build/barge-lexical com.lhht.ai_assistant.lockwake.RobotBargeLexicalSmoke
+      - name: Build Android debug without optional local dependencies
+        run: flutter build apk --debug --no-pub
       - name: Prepare pinned KWS-only debug dependency
         run: python3 android/prepare_lock_wake_kws.py --download
       - run: flutter build apk --debug --no-pub
