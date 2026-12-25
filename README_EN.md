@@ -1,130 +1,36 @@
-<div align="center">
-  <a href="./README.md">中文</a> | 
-  <a href="./README_EN.md">English</a> | 
-  <a href="./README_VI.md">Tiếng Việt</a>
-</div>
+# RobotAI Mobile — English quick start
 
-# Xiaozhi AI Assistant Android / iOS Client
-<p align="center">
-  <a href="https://github.com/TOM88812/xiaozhi-android-client/releases/latest">
-    <img src="https://img.shields.io/github/v/release/TOM88812/xiaozhi-android-client?style=flat-square&logo=github&color=blue" alt="Release"/>
-  </a>
-  <a href="https://opensource.org/licenses/Apache-2.0">
-    <img src="https://img.shields.io/badge/License-Apache_2.0-green.svg?style=flat-square" alt="License: Apache-2.0"/>
-  </a>
-  <a href="https://github.com/TOM88812/xiaozhi-android-client/stargazers">
-    <img src="https://img.shields.io/github/stars/TOM88812/xiaozhi-android-client?style=flat-square&logo=github" alt="Stars"/>
-  </a>
-  <a href="https://github.com/TOM88812/xiaozhi-android-client/releases/latest">
-    <img src="https://img.shields.io/github/downloads/TOM88812/xiaozhi-android-client/total?style=flat-square&logo=github&color=52c41a1&maxAge=86400" alt="Download"/>
-  </a>
-  <a href="https://wiki.lhht.cc">
-    <img src="https://img.shields.io/badge/Docs-Wiki-yellow?logo=wikipedia">
-  </a>
+[Canonical Vietnamese documentation](README.md) · [Mobile architecture (Vietnamese HTML)](docs/robotai-mobile-architecture.vi.html)
 
-</p>
+RobotAI is a voice-first Flutter client forked from [TOM88812/xiaozhi-android-client](https://github.com/TOM88812/xiaozhi-android-client). A Xiaozhi server you control provides speech recognition, LLM and speech synthesis. This repository is a client, not the server.
 
-> The new version has been released, please experience it! Echo cancellation for Flutter iOS and Android has been implemented. ~~PRs are welcome~~.
-> If you find this project useful, feel free to donate. Every donation is my motivation to move forward.
-> Dify supports sending image interactions. Multiple Xiaozhi agents can be added to the chat list.
+**Scope:** public B49 source checkpoint (PR #10 to develop); Android-first, not a production release. Public debug supports touch-to-talk, touch interruption, text chat, local history search, multiple profiles, OTA activation and connection diagnostics. Automatic voice interruption and wake require separate debug runtime preparation. The private Vietnamese wake model and experimental ASR binaries are excluded. iOS parity, battery behavior and whole-APK 16 KiB support are not verified.
 
-Xiaozhi AI Assistant developed based on the Flutter framework, supporting multi-platform (iOS, Android, Web, Windows, macOS, Linux) deployment, providing real-time voice interaction and text conversation functions.
+## Build and install Android
 
-<table>
-  <tr>
-    <td align="center" valign="bottom" height="500">
-      <table>
-        <tr>
-          <td align="center">
-            <a href="https://www.bilibili.com/video/BV178EqzAEFf" target="_blank">
-              <img src="1234.jpg" alt="New Version"  width="200" height="430"/>
-            </a>
-          </td>
-        </tr>
-        <tr>
-          <td align="center">
-            <small>
-  New Version iOS, Android Client (Web and PC versions can be built manually)<br>
-  <a href="https://www.bilibili.com/video/BV1fgXvYqE61" style="color: red; text-decoration: none;">Click to watch demo video</a>
-</small>
-          </td>
-        </tr>
-      </table>
-    </td>
-  </tr>
-</table>
+Install Flutter 3.29.2 (Dart 3.7.x), JDK 17, Android SDK Platform 35 / Build Tools 35.0.0 / platform-tools, NDK 27.0.12077973 and CMake 3.22.1. See [the pinned build instructions](README.md) and [CI workflow](.github/workflows/robotai-checks.yml). Use a clean checkout without local experimental dependencies.
 
-### V3 Commercial Version Features (Deeply Adapted to Self-developed Server) 💼 
-| Feature Module | Status | Description |
-|---------|------|------|
-| **Adaptive Theme** | ✅ | Dark/Light theme adaptation/Follows device theme |
-| **AI Service Provider** | ✅ | Supports OpenAI services, using LLMs on mobile |
-| **Thinking Mode** | ✅ | Supports OpenAI Thinking Mode |
-| **HTML Code Preview** | ✅ | Models write simple HTML code for preview, AI programming on mobile |
-| **MCP_Client** | ✅ | Supports MCP capability calls, interface data can be DIYed |
-| **OpenAI Interface Online Search** | ✅ | Supports OpenAI interface service online search |
-| **Video Playback** | ✅ | Supports playing videos returned by models |
-| **OpenAI Speed Test** | ✅ | OpenAI interface response speed test, service speed at a glance |
-| **Live2D** | ✅ | Multi-model switching, supports importing your favorite model characters |
-| **IoT** | ✅ | Supports calling phone functions, navigation, music listening, etc. |
-| **Innovative Mood Mode** | ✅ | Supports real-time interruption mode |
-| **MQTT-UDP** | ✅ | Supports MQTT protocol service, long connection |
-| **WS** | ✅ | Supports WS protocol service |
-| **Real-time Voice Interruption** | ✅ | Interrupt at will while Xiaozhi is speaking, say what you want unstoppable |
-| **Multiple Xiaozhi Services** | ✅ | Add multiple Xiaozhi services, easily implement multiple assistants per person |
-| **Hardware Integration** | ✅ | Interconnect with hardware, separate memories |
-| **Deep Adaptation to Server** | ✅ | Adapted to commercial version server |
-| **User Information** | ✅ | Display membership expiration time, conversation count, bound device count, voiceprint count, quota usage, recent active devices |
-| **Device Management** | ✅ | Supports mobile viewing of all devices for the current logged-in user, adding new devices |
-| **Role Management** | ✅ | Supports mobile management of your current role, creating new roles |
-| **Voiceprint Management** | ✅ | Supports mobile voiceprint recording, making your AI understand you better |
-| **Conversation History** | ✅ | Supports displaying recent conversation records |
-| **Memory Management** | ✅ | Supports displaying memories |
-| **Reserved Pages** | ✅ | Reserved pages for bookkeeping, todo, diary, etc. UI, can integrate Xiaozhi backend capabilities extension, collaborate with Xiaozhi to build an assistant that understands you |
+```bash
+git clone -b experiment/robotai-b49-source-checkpoint https://github.com/hieudaik145/xiaozhi-android-client.git
+cd xiaozhi-android-client
+flutter doctor -v
+flutter pub get --enforce-lockfile
+flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+flutter test --no-pub --exclude-tags live
+flutter build apk --debug --no-pub --target-platform=android-arm64 --build-name=2.0.10 --build-number=49
+adb devices
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+```
 
-### Server Commercial Version Features 💼 
-| Feature Module | Status | Description |
-|---------|------|------|
-| **First Sentence Response** | ✅ | Wake word response time <1s, extreme speed response experience |
-| **Average Response Speed** | ✅ | Average conversation response time <2s (Public CDN network) (Local intranet limit within 800ms), smooth conversation experience |
-| **MQTT Protocol** | ✅ | Supports MQTT communication protocol, long connection, server active wake-up |
-| **Voice Cloning** | ✅ | Supports Volcengine voice cloning, realizing personalized voice customization |
-| **Voiceprint Recognition** | ✅ | Supports voiceprint recognition function, realizing personalized voice assistant |
-| **Bi-directional Streaming Interaction** | ✅ | Supports Volcano streaming playback, real-time voice input and reply output |
-| **User Client** | ✅ | Friendly user client operation interface, native card-style device management page |
-| **MCP Access Point** | ✅ | Role-based MCP tool access point, extension function access (Sync Xiage Service) |
-| **MCP Hub Service** | ✅ | SSE/HTTP MCP Hub support for more third-party service integration |
-| **ESP32 Device Theme Customization** | ✅ | Supports online configuration of ESP32 device themes and sticker packs |
-| **Function Call** | ✅ | Tool calling, improving user experience |
-| **Long-term Memory** | ✅ | Extract key information records based on user dialogue, intelligent memory management |
-| **Monitoring Panel** | ✅ | Monitor Token, conversation duration, device activity, etc. data in day, week, month dimensions |
-| **OTA Firmware Upgrade** | ✅ | Firmware upload, automatic upgrade, remote device management |
-| **Chat Data Visualization** | ✅ | Chat frequency statistical charts and other data visualization functions, monitoring conversation data trends |
-| **User Membership System** | ✅ | Supports setting Token count based on membership level, supports monthly/yearly subscription, online payment (Alipay, WeChat, PayPal) |
+After integration, use develop or the corresponding commit. Enable USB debugging and authorize your host on a test Android device. Debug package: `com.lhht.ai_assistant.robotai.debug`. Do not uninstall an existing app or erase its data to resolve a signing mismatch. Android release builds are disabled.
 
+## Connect and validate
 
-## Contact Information
-- ## **email**
-> tang@lhht.cc
+1. Obtain your server's HTTPS OTA endpoint and access to its administration console. Configure its STT, LLM and TTS providers. No personal server address or token is preconfigured.
+2. Open the app; tap the background → **Cài đặt** (Settings) → **Hồ sơ Xiaozhi** (profiles) → **Kích hoạt qua OTA**. Enter the actual HTTPS OTA URL and press **Bắt đầu kích hoạt**. If a code appears, enter it in the Xiaozhi console and assign the device to your agent; keep the app page open. Select **Dùng trên màn robot** after success. OTA requires a secure same-host/port WSS response and valid token.
+3. Alternatively, choose **Cấu hình thủ công**; enter the WSS URL and authorized Device ID, Client ID and token as required. Save and select the profile for Home.
+4. Open the profile and press **Kiểm tra kết nối**. A valid WebSocket hello is only transport verification.
+5. Use **Tin nhắn** (Messages) to send a short text, then hold **Giữ để nói** (hold-to-talk). Confirm the actual reply and audio. Return to Home, tap the face and speak; verify captions and response. Ask a long question, tap the face to interrupt, then ask a follow-up. Tap background → **Dừng mic** to stop. Search local history with **Tìm trong tin nhắn**.
+6. Real conversation tests use your server and may incur provider charges. Only share redacted timing/state logs, not credentials, transcripts or raw audio.
 
-- **wechat**
-> Tang_xs-xk
-
-# For customized client development support, please contact WeChat
-
-## Server Graphical Deployment Tool
-- https://space.bilibili.com/298384872
-- https://znhblog.com/
-
-## 🌟 Support
-
-Your every star⭐ or donation💖 is our motivation to keep moving forward🛸.
-<div style="display: flex;">
-<img src="zsm.jpg" width="260" height="280" alt="Donate" style="border-radius: 12px;" />
-</div>
-
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/V7V71I0TE0)
-
-## Star History
-
-[![Star History Chart](https://api.star-history.com/svg?repos=TOM88812/xiaozhi-android-client&type=Date)](https://star-history.com/#TOM88812/xiaozhi-android-client&Date)
+For troubleshooting, optional English keyword wake, B49 voice-interruption experiments and platform boundaries, follow the [canonical Vietnamese README](README.md). See [B49 verification and artifact restrictions](ROBOTAI-B49-BARGE-VERIFY.vi.md) and [license notices](ROBOTAI-NOTICES.md). Original project attribution and [Apache-2.0 license](LICENSE) are preserved.
