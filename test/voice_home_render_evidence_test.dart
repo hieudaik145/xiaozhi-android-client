@@ -30,7 +30,7 @@ const _iconsPath = String.fromEnvironment('ROBOTAI_HOME_EVIDENCE_ICONS');
 const _font = 'RobotAIHomeEvidence';
 const _profile = 'fixture-voice-home-profile';
 
-const _face = Key('voice-home-face');
+const _face = Key('voice-home-controls');
 const _tray = Key('voice-home-tray');
 const _messages = Key('voice-home-messages');
 const _settings = Key('voice-home-settings');
@@ -205,6 +205,24 @@ Future<_Fixture> _mount(
           ? base.copyWith(
             textTheme: base.textTheme.apply(fontFamily: _font),
             primaryTextTheme: base.primaryTextTheme.apply(fontFamily: _font),
+            appBarTheme: base.appBarTheme.copyWith(
+              titleTextStyle: TextStyle(
+                fontFamily: _font,
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+                color: base.colorScheme.onSurface,
+              ),
+              toolbarTextStyle: TextStyle(
+                fontFamily: _font,
+                color: base.colorScheme.onSurface,
+              ),
+            ),
+            snackBarTheme: base.snackBarTheme.copyWith(
+              contentTextStyle: TextStyle(
+                fontFamily: _font,
+                color: base.colorScheme.onInverseSurface,
+              ),
+            ),
           )
           : base;
   await tester.pumpWidget(
@@ -256,6 +274,8 @@ Future<void> _reveal(WidgetTester tester, _Fixture fixture) async {
   expect(fixture.port.starts, starts);
   expect(fixture.port.stops, stops);
   expect(find.byKey(_tray), findsOneWidget);
+  await tester.ensureVisible(find.byKey(_messages));
+  await tester.pumpAndSettle();
   expect(find.byKey(_messages).hitTestable(), findsOneWidget);
   expect(find.byKey(_settings).hitTestable(), findsOneWidget);
 }
@@ -310,6 +330,12 @@ void main() {
       final f = await _mount(tester);
       final semantics = tester.ensureSemantics();
       expect(find.byType(VoiceHomeView), findsOneWidget);
+      expect(f.controller.phase, VoiceHomePhase.standby);
+      expect(f.port.starts, 0);
+      f.controller.tapBackground();
+      await f.controller.tapFace();
+      f.controller.hideTray();
+      await tester.pump();
       expect(f.controller.phase, VoiceHomePhase.listening);
       expect(f.port.connects, 1);
       expect(f.port.starts, 1);
@@ -361,7 +387,7 @@ void main() {
       expect(f.port.connects, 0);
       expect(f.port.starts, 0);
       expect(f.conversations.conversations, isEmpty);
-      expect(find.textContaining('Thiết lập Xiaozhi'), findsWidgets);
+      expect(find.textContaining('Chọn hồ sơ Xiaozhi'), findsWidgets);
       _hiddenTray();
       await _reveal(tester, f);
       expect(f.controller.phase, VoiceHomePhase.noProfile);
@@ -378,6 +404,11 @@ void main() {
       final stop = Completer<void>();
       final port = _OfflinePort(connectGate: dial, stopGate: stop);
       final f = await _mount(tester, fakePort: port);
+      expect(f.controller.phase, VoiceHomePhase.standby);
+      f.controller.tapBackground();
+      unawaited(f.controller.tapFace());
+      f.controller.hideTray();
+      await tester.pump();
       expect(f.controller.phase, VoiceHomePhase.connecting);
       expect(port.connects, 1);
       expect(port.starts, 0);
@@ -411,6 +442,12 @@ void main() {
     (tester) async {
       await _loadEvidenceFonts(tester);
       final f = await _mount(tester, sampleChats: true, readableFonts: true);
+      expect(f.controller.phase, VoiceHomePhase.standby);
+      expect(f.port.starts, 0);
+      f.controller.tapBackground();
+      await f.controller.tapFace();
+      f.controller.hideTray();
+      await tester.pump();
       expect(f.controller.phase, VoiceHomePhase.listening);
       expect(f.port.starts, 1);
       _hiddenTray();

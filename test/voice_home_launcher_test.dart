@@ -42,7 +42,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(VoiceHomeScreen), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
-    expect(find.text('Thiết lập Xiaozhi'), findsOneWidget);
+    expect(find.text('Chọn hồ sơ Xiaozhi'), findsOneWidget);
     expect(find.text('Tin nhắn'), findsNothing);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getStringList('conversations'), isNull);

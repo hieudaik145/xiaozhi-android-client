@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 
 import 'package:ai_assistant/models/conversation.dart';
@@ -137,17 +138,39 @@ Future<void> _tap(WidgetTester tester, Key key) async {
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+  testWidgets(
+    'call error closes capture and rejects late caption without auto-retry',
+    (tester) async {
+      final service = _LocalService();
+      await _open(tester, service);
+      service.emit(XiaozhiServiceEventType.error, 'synthetic');
+      await tester.pump();
+      expect(service.stops, 1);
+      expect(service.starts, 1);
+      service.caption(XiaozhiCaptionSpeaker.assistant, 'stale');
+      service.phase(XiaozhiAutoVoicePhase.listening);
+      await tester.pump();
+      expect(find.text('stale'), findsNothing);
+      expect(find.text('Không thể tiếp tục cuộc gọi'), findsOneWidget);
+      expect(service.starts, 1);
+      await _tap(tester, _action);
+      expect(service.starts, 2);
+      expect(find.text('Mời bạn nói'), findsOneWidget);
+    },
+  );
+
   testWidgets('phase, mute and recovery stay distinct across rearm', (
     tester,
   ) async {
     final service = _LocalService();
     await _open(tester, service);
-    expect(find.text('Đang nghe'), findsOneWidget);
+    expect(find.text('Mời bạn nói'), findsOneWidget);
     await _tap(tester, _mute);
     expect(find.text('Không gửi tiếng'), findsOneWidget);
     service.phase(XiaozhiAutoVoicePhase.playing);
     await tester.pump();
-    expect(find.text('AI đang trả lời'), findsOneWidget);
+    expect(find.text('Đang trả lời'), findsOneWidget);
     expect(find.text('Bật tiếng'), findsOneWidget);
     service.phase(XiaozhiAutoVoicePhase.interrupted);
     await tester.pump();
@@ -165,8 +188,8 @@ void main() {
     (tester) async {
       final service = _LocalService();
       await _open(tester, service);
-      expect(find.text('Bạn'), findsNothing);
-      expect(find.text('Xiaozhi'), findsNothing);
+      expect(find.text('BẠN'), findsNothing);
+      expect(find.text('ROBOTAI'), findsNothing);
       service.phase(XiaozhiAutoVoicePhase.playing);
       service.emit(XiaozhiServiceEventType.textMessage, 'Không phải phụ đề');
       await tester.pump();
@@ -174,15 +197,20 @@ void main() {
       service.phase(XiaozhiAutoVoicePhase.listening);
       service.caption(XiaozhiCaptionSpeaker.user, 'Bạn vừa nói');
       await tester.pump();
-      expect(find.text('Bạn'), findsOneWidget);
+      expect(find.text('BẠN'), findsOneWidget);
       expect(find.text('Bạn vừa nói'), findsOneWidget);
+      expect(find.text('Đang xử lý câu hỏi'), findsOneWidget);
       service.phase(XiaozhiAutoVoicePhase.playing);
       service.caption(XiaozhiCaptionSpeaker.assistant, 'AI vừa nói');
       await tester.pump();
-      expect(find.text('Bạn'), findsNothing);
-      expect(find.text('Xiaozhi'), findsOneWidget);
+      expect(find.text('BẠN'), findsNothing);
+      expect(find.text('ROBOTAI'), findsOneWidget);
       expect(find.text('Bạn vừa nói'), findsNothing);
       expect(find.text('AI vừa nói'), findsOneWidget);
+      service.phase(XiaozhiAutoVoicePhase.listening);
+      await tester.pump();
+      expect(find.text('AI vừa nói'), findsNothing);
+      expect(find.text('Mời bạn nói'), findsOneWidget);
       await _tap(tester, _cc);
       expect(find.text('Bạn vừa nói'), findsNothing);
       service.caption(XiaozhiCaptionSpeaker.assistant, 'Không hiện lại');
@@ -209,7 +237,7 @@ void main() {
       expect(tester.widget<TextButton>(find.byKey(_action)).onPressed, isNull);
       service.interruptBarrier!.complete();
       await tester.pump();
-      expect(find.text('Đang nghe'), findsOneWidget);
+      expect(find.text('Mời bạn nói'), findsOneWidget);
     },
   );
 
@@ -263,7 +291,7 @@ void main() {
     expect(find.byKey(_end).hitTestable(), findsOneWidget);
     service.failStart = false;
     await _tap(tester, _action);
-    expect(find.text('Đang nghe'), findsOneWidget);
+    expect(find.text('Mời bạn nói'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

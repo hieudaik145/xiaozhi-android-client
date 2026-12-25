@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _outputDir = String.fromEnvironment('ROBOTAI_CALL_EVIDENCE_DIR');
 const _fontPath = String.fromEnvironment('ROBOTAI_CALL_EVIDENCE_FONT');
@@ -87,6 +88,7 @@ void main() {
   testWidgets(
     'capture actual call UI with synthetic phases and captions',
     (tester) async {
+      SharedPreferences.setMockInitialValues({});
       final loader = FontLoader(_font);
       final icons = FontLoader('MaterialIcons');
       await tester.runAsync(() async {
@@ -114,6 +116,13 @@ void main() {
           child: MaterialApp(
             debugShowCheckedModeBanner: false,
             theme: ThemeData.dark().copyWith(
+              appBarTheme: const AppBarTheme(
+                titleTextStyle: TextStyle(
+                  fontFamily: _font,
+                  color: Colors.white,
+                  fontSize: 20,
+                ),
+              ),
               textTheme: ThemeData.dark().textTheme.apply(fontFamily: _font),
               primaryTextTheme: ThemeData.dark().primaryTextTheme.apply(
                 fontFamily: _font,
@@ -140,14 +149,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Đang nghe'), findsOneWidget);
+      expect(find.text('Mời bạn nói'), findsOneWidget);
       service.caption(
         XiaozhiCaptionSpeaker.user,
         'Lên kế hoạch cho buổi sáng nhé.',
       );
       await tester.pump();
-      expect(find.text('Bạn'), findsOneWidget);
-      await _capture(tester, key, '01-dang-nghe');
+      expect(find.text('BẠN'), findsOneWidget);
+      expect(find.text('Đang xử lý câu hỏi'), findsOneWidget);
+      await _capture(tester, key, '01-dang-xu-ly');
 
       service.phase(XiaozhiAutoVoicePhase.playing);
       service.caption(
@@ -155,13 +165,13 @@ void main() {
         'Được. Mình sẽ bắt đầu với ba việc quan trọng nhất.',
       );
       await tester.pump();
-      expect(find.text('Xiaozhi'), findsOneWidget);
+      expect(find.text('ROBOTAI'), findsOneWidget);
       await _capture(tester, key, '02-ai-tra-loi');
 
       await tester.tap(find.text('Ngắt phản hồi'));
       await tester.pumpAndSettle();
       expect(find.text('Tiếp tục'), findsOneWidget);
-      expect(find.text('Xiaozhi'), findsNothing);
+      expect(find.text('ROBOTAI'), findsNothing);
       await _capture(tester, key, '03-tiep-tuc');
 
       service.phase(XiaozhiAutoVoicePhase.listening);

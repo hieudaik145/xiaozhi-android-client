@@ -33,7 +33,7 @@ public class FlutterPcmPlayerPlugin implements FlutterPlugin, MethodCallHandler 
       int nChannels = (int)args.get("nChannels");
       int sampleRate = (int)args.get("sampleRate");
       int pcmType = (int)args.get("pcmType");
-      player.init(nChannels, sampleRate, pcmType);
+      player.init(nChannels, sampleRate, pcmType, Boolean.TRUE.equals(args.get("communicationProbe")));
       result.success(null);
     } else if (call.method.equals("release")) {
       player.release();
@@ -56,6 +56,8 @@ public class FlutterPcmPlayerPlugin implements FlutterPlugin, MethodCallHandler 
       result.success(player.getPlayState());
     } else if (call.method.equals("pendingPcmFrames")) {
       result.success(player.pendingPcmFrames());
+    } else if (call.method.equals("bargeDuck")) {
+      result.success(player.setBargeDuck(Boolean.TRUE.equals(call.arguments)));
     } else if (call.method.equals("setVolume")) {
       Map args = (Map)call.arguments;
       player.setVolume((double)args.get("volume"));

@@ -142,143 +142,188 @@ Future<void> shot(WidgetTester t, GlobalKey k, String name) async {
 Color textColor(WidgetTester t, Finder f) =>
     t.renderObject<RenderParagraph>(f).text.style!.color!;
 Future<void> openDialog(WidgetTester t, String name) async {
-  final button = find.byTooltip(name);
+  if (find.byType(XiaozhiProfileDetailScreen).evaluate().isEmpty) {
+    await t.tap(find.text('Hồ sơ thử nghiệm'));
+    await t.pumpAndSettle();
+  }
+  final button = find.text(name);
+  if (button.evaluate().isEmpty)
+    await t.scrollUntilVisible(
+      button,
+      180,
+      scrollable:
+          find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+    );
   await t.ensureVisible(button);
+  await t.pumpAndSettle();
+  expect(button.hitTestable(), findsOneWidget);
   await t.tap(button);
   await t.pumpAndSettle();
 }
 
 void main() {
-  testWidgets('Signal empty Settings contrast is readable under Light', (
+  testWidgets(
+    'permission platform failures are visible and retryable without starting mic',
+    (t) async {
+      const channel = MethodChannel('flutter.baseflow.com/permissions/methods');
+      var fail = true, requests = 0;
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'requestPermissions') {
+          requests++;
+          if (fail) throw PlatformException(code: 'fixture');
+          return <int, int>{7: 1, 17: 1};
+        }
+        return fail ? 0 : 1;
+      });
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      await mount(t, home: const RobotPermissionsScreen());
+      await t.tap(find.text('Microphone'));
+      await t.pumpAndSettle();
+      expect(requests, 1);
+      expect(
+        find.text('Không đổi được quyền. Thử lại hoặc mở Cài đặt Android.'),
+        findsOneWidget,
+      );
+      expect(t.takeException(), isNull);
+      fail = false;
+      await t.tap(find.text('Microphone'));
+      await t.pumpAndSettle();
+      expect(requests, 2);
+      expect(find.text('Đã cho phép'), findsNWidgets(2));
+      expect(find.text('Chưa kiểm tra được quyền'), findsNothing);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('Shared empty Settings contrast is readable under Light', (
     t,
   ) async {
     final k = await mount(t, dark: false, profile: false);
-    final f = find.text(
-      'Chưa có dịch vụ Xiaozhi. Bấm nút thêm ở góc trên bên phải.',
-    );
-    expect(
-      ratio(textColor(t, f), const Color(0xff142339)),
-      greaterThanOrEqualTo(4.5),
-    );
+    final f = find.text('Chưa có hồ sơ');
+    final c = Theme.of(t.element(f)).colorScheme;
+    expect(ratio(textColor(t, f), c.surface), greaterThanOrEqualTo(4.5));
     await shot(t, k, '01-default-light-empty-settings');
     await t.pumpWidget(const SizedBox());
   });
-  for (final signal in [true, false]) {
-    testWidgets('Edit fields and close stay accessible, Signal=$signal', (
-      t,
-    ) async {
-      final k = await mount(
-        t,
-        home: SettingsScreen(openXiaozhi: true, voiceHomeEntry: signal),
-        dark: signal,
-      );
-      await openDialog(t, 'Chỉnh sửa hồ sơ');
-      final dialog = t.widget<Dialog>(find.byType(Dialog));
-      final surface = dialog.backgroundColor!;
-      for (final label in [
-        'Sửa dịch vụ Xiaozhi',
-        'Tên dịch vụ',
-        'Địa chỉ WebSocket',
-        'Địa chỉ MAC',
-        'Token xác thực',
-      ]) {
+  for (final dark in [true, false]) {
+    testWidgets(
+      'Fullscreen edit fields, secret masking and Back accessible dark=$dark',
+      (t) async {
+        final k = await mount(t, dark: dark);
+        await openDialog(t, 'Chỉnh sửa hồ sơ');
+        expect(find.byType(Dialog), findsNothing);
+        expect(find.byType(XiaozhiProfileFormScreen), findsOneWidget);
+        final theme = Theme.of(
+              t.element(find.byType(XiaozhiProfileFormScreen)),
+            ),
+            c = theme.colorScheme;
+        expect(ratio(c.onSurface, c.surface), greaterThanOrEqualTo(4.5));
+        expect(ratio(c.onSurfaceVariant, c.surface), greaterThanOrEqualTo(4.5));
+        expect(find.byType(TextFormField), findsNWidgets(5));
         expect(
-          ratio(textColor(t, find.text(label)), surface),
-          greaterThanOrEqualTo(4.5),
+          t.widget<TextField>(find.byType(TextField).last).obscureText,
+          true,
         );
-      }
-      final fields = find.byType(TextField);
-      expect(fields, findsNWidgets(4));
-      for (var i = 0; i < 4; i++) {
-        final input = t.widget<TextField>(fields.at(i));
-        final wrapper = t.widget<Container>(
-          find
-              .ancestor(of: fields.at(i), matching: find.byType(Container))
-              .first,
-        );
-        final surface = (wrapper.decoration! as BoxDecoration).color!;
-        expect(input.decoration!.filled, false);
-        expect(ratio(input.style!.color!, surface), greaterThanOrEqualTo(4.5));
-        final hint = input.decoration!.hintStyle?.color;
-        if (hint != null)
-          expect(ratio(hint, surface), greaterThanOrEqualTo(4.5));
-      }
-      final close = find.byTooltip('Đóng');
-      expect(close, findsOneWidget);
-      expect(t.getSize(close).shortestSide, greaterThanOrEqualTo(48));
-      if (signal) await shot(t, k, '02-dark-edit-profile');
-      await t.tap(close);
-      await t.pumpAndSettle();
-      expect(find.byType(Dialog), findsNothing);
-      await t.pumpWidget(const SizedBox());
-    });
+        for (final label in [
+          'Tên hồ sơ',
+          'WebSocket URL',
+          'Device ID (MAC)',
+          'Client ID',
+          'Token (nếu yêu cầu)',
+        ]) {
+          await t.ensureVisible(find.text(label));
+          expect(find.text(label), findsWidgets);
+        }
+        final back = find.byTooltip('Quay lại');
+        expect(t.getSize(back).shortestSide, greaterThanOrEqualTo(48));
+        if (dark) await shot(t, k, '02-dark-edit-profile');
+        await t.tap(back);
+        await t.pumpAndSettle();
+        expect(find.byType(XiaozhiProfileFormScreen), findsNothing);
+        await t.pumpWidget(const SizedBox());
+      },
+    );
   }
   testWidgets(
-    'Dark delete readable and waits; rollback failure retries then succeeds',
+    'Fullscreen delete waits, blocks repeated actions and Back; failure retries',
     (t) async {
       final store = Memory()..gate = Completer<void>();
       final k = await mount(t, credentials: store);
       await openDialog(t, 'Xóa hồ sơ');
-      final dialog = find.byType(AlertDialog);
-      final surface = t.widget<AlertDialog>(dialog).backgroundColor!;
-      expect(
-        ratio(textColor(t, find.text('Xóa Hồ sơ thử nghiệm?')), surface),
-        greaterThanOrEqualTo(4.5),
-      );
-      final close = find.byTooltip('Đóng');
-      expect(close, findsOneWidget);
-      expect(t.getSize(close).shortestSide, greaterThanOrEqualTo(48));
+      final page = find.byType(RobotDeleteScreen);
+      expect(page, findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
       await shot(t, k, '03-dark-delete-profile');
-      final delete = find.widgetWithText(FilledButton, 'Xóa');
-      final start = t.widget<FilledButton>(delete).onPressed!;
+      final start =
+          t
+              .widget<FilledButton>(find.widgetWithText(FilledButton, 'Xóa'))
+              .onPressed!;
       start();
       start();
       await t.pump();
       expect(store.deletes, 1);
-      expect(find.text('Đang xóa hồ sơ…'), findsOneWidget);
-      expect(find.text('Đã xóa dịch vụ Xiaozhi'), findsNothing);
-      expect(t.widget<FilledButton>(delete).onPressed, isNull);
+      expect(find.text('Đang xóa…'), findsOneWidget);
+      expect(
+        t.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull,
+      );
       expect(
         t
-            .widget<IconButton>(find.widgetWithIcon(IconButton, Icons.close))
+            .widget<IconButton>(
+              find.byWidgetPredicate(
+                (w) => w is IconButton && w.tooltip == 'Quay lại',
+              ),
+            )
             .onPressed,
         isNull,
       );
       expect(
-        t.widget<TextButton>(find.widgetWithText(TextButton, 'Hủy')).onPressed,
+        t
+            .widget<OutlinedButton>(
+              find.widgetWithText(OutlinedButton, 'Giữ lại'),
+            )
+            .onPressed,
         isNull,
       );
       await t.binding.handlePopRoute();
       await t.pump();
-      expect(dialog, findsOneWidget);
+      expect(page, findsOneWidget);
       await shot(t, k, '04-pending-delete');
       store.gate!.completeError(StateError('test disk failure'));
       await t.pumpAndSettle();
-      expect(
-        find.text('Không thể xóa hồ sơ an toàn. Hãy thử lại.'),
-        findsOneWidget,
-      );
-      expect(find.text('Đã xóa dịch vụ Xiaozhi'), findsNothing);
+      expect(find.text('Chưa xóa được'), findsOneWidget);
+      expect(page, findsOneWidget);
       await shot(t, k, '05-delete-failure');
       store.gate = null;
-      await t.tap(delete);
+      await t.tap(find.text('Thử xóa lại'));
       await t.pumpAndSettle();
       expect(store.deletes, 2);
-      expect(dialog, findsNothing);
+      expect(page, findsNothing);
       expect(find.text('Hồ sơ thử nghiệm'), findsNothing);
-      expect(find.text('Đã xóa dịch vụ Xiaozhi'), findsOneWidget);
+      expect(find.text('Chưa có hồ sơ'), findsOneWidget);
       await shot(t, k, '06-delete-success');
       await t.pumpWidget(const SizedBox());
     },
   );
-  testWidgets('320dp and 200 percent keep edit and delete controls reachable', (
+  testWidgets('320dp 200 percent keeps edit and delete controls reachable', (
     t,
   ) async {
     await mount(t, scale: 2, size: const Size(320, 720));
     await openDialog(t, 'Chỉnh sửa hồ sơ');
-    await t.ensureVisible(find.text('Lưu'));
-    await t.pumpAndSettle();
-    expect(find.text('Lưu').hitTestable(), findsOneWidget);
+    expect(find.text('Lưu hồ sơ').hitTestable(), findsOneWidget);
     expect(t.takeException(), isNull);
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();

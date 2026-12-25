@@ -1,10 +1,33 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show kDebugMode;
+
 import '../utils/audio_util.dart';
 import '../utils/voice_diagnostics.dart';
+import 'voice_wake_diagnostics.dart';
 import 'xiaozhi_connection_check.dart';
 import 'xiaozhi_websocket_manager.dart';
+
+VoiceWakeDiagReason voiceWakeConnectionReason(
+  XiaozhiConnectionFailure failure,
+) => switch (failure) {
+  XiaozhiConnectionFailure.invalidEndpoint =>
+    VoiceWakeDiagReason.invalidEndpoint,
+  XiaozhiConnectionFailure.unauthorized => VoiceWakeDiagReason.unauthorized,
+  XiaozhiConnectionFailure.timedOut => VoiceWakeDiagReason.timedOut,
+  XiaozhiConnectionFailure.unavailable => VoiceWakeDiagReason.unavailable,
+  XiaozhiConnectionFailure.cancelled => VoiceWakeDiagReason.cancelled,
+  XiaozhiConnectionFailure.protocol => VoiceWakeDiagReason.protocol,
+  XiaozhiConnectionFailure.httpRejected => VoiceWakeDiagReason.httpRejected,
+  XiaozhiConnectionFailure.closedBeforeHello =>
+    VoiceWakeDiagReason.closedBeforeHello,
+  XiaozhiConnectionFailure.tls => VoiceWakeDiagReason.tls,
+  XiaozhiConnectionFailure.helloMissing => VoiceWakeDiagReason.helloMissing,
+  XiaozhiConnectionFailure.checkInProgress =>
+    VoiceWakeDiagReason.checkInProgress,
+};
 
 enum XiaozhiServiceEventType {
   connected,
@@ -80,12 +103,17 @@ class _AutoVoiceTurn {
   _AutoVoiceTurn(this.sessionId);
   final String? sessionId;
   bool gated = false;
+  // Only client-endpointed Home turns use these per-turn flags.
+  bool inputEnded = false;
+  bool hasUplink = false;
   bool terminal = false;
   bool draining = false;
   bool interrupting = false;
   bool captionWaitingForSpeech = false;
+  bool suppressAbortedReply = false;
   bool warned = false;
   int revision = 0;
+  int? verifiedDrainRevision;
   Timer? watchdog;
   Future<void> lastPlayback = Future.value();
 }
@@ -129,7 +157,10 @@ class XiaozhiService {
     XiaozhiAudio? audio,
     XiaozhiNetworkActivity? networkActivity,
     bool voiceDiagnosticsEnabled = true,
+    VoiceWakeDiagnostics? wakeDiagnostics,
     this.requestMicInAudio = true,
+    this.onAutoReplyDrained,
+    this.clientEndpointedAutoVoice = false,
     Duration connectionTimeout = const Duration(seconds: 10),
     Duration firstTextTimeout = const Duration(seconds: 15),
     Duration textStopTimeout = const Duration(seconds: 30),
@@ -143,6 +174,7 @@ class XiaozhiService {
   }) : _networkActivity = networkActivity ?? XiaozhiNetworkActivity.shared,
        _audio = audio ?? const _DeviceAudio(),
        _voiceDiagnosticsEnabled = voiceDiagnosticsEnabled,
+       _wakeDiagnostics = wakeDiagnostics,
        _firstTextTimeout = firstTextTimeout,
        _textStopTimeout = textStopTimeout,
        _legacyTextQuietPeriod = legacyTextQuietPeriod,
@@ -167,9 +199,18 @@ class XiaozhiService {
   Future<void>? _disconnecting;
   final XiaozhiAudio _audio;
   final bool requestMicInAudio;
+  // A single-turn foreground wake can retire its wire before a rearm rather
+  // than sending a second listen.start to the server while returning to VAD.
+  final void Function()? onAutoReplyDrained;
+  // Home already owns local VAD/end-of-utterance; use the wire's manual
+  // endpoint protocol while retaining the local auto playback/follow-up state.
+  final bool clientEndpointedAutoVoice;
   bool _homeRecorderAttempted = false;
   final bool _voiceDiagnosticsEnabled;
   VoiceDiagnostics? _voiceDiagnostics;
+  final VoiceWakeDiagnostics? _wakeDiagnostics;
+  int _wakeUplinkFrames = 0;
+  int _wakeUplinkBytes = 0;
   late final XiaozhiWebSocketManager _socket;
   final Set<XiaozhiServiceListener> _listeners = {};
   final Duration _firstTextTimeout;
@@ -230,6 +271,9 @@ class XiaozhiService {
     XiaozhiConnectionState state,
     XiaozhiConnectionException? error,
   ) {
+    if (state == XiaozhiConnectionState.awaitingHello && !_disposed) {
+      _wakeDiagnostics?.mark(VoiceWakeDiagEvent.socketOpened);
+    }
     if (state == XiaozhiConnectionState.ready) {
       _voiceReplyUncertain = false;
       _discardLateAutoReply = false;
@@ -245,6 +289,15 @@ class XiaozhiService {
               const XiaozhiConnectionException(
                 XiaozhiConnectionFailure.cancelled,
               ),
+        );
+      }
+      if (!_disposed) {
+        _wakeDiagnostics?.mark(
+          VoiceWakeDiagEvent.connectionFailed,
+          reason:
+              error == null
+                  ? VoiceWakeDiagReason.disconnected
+                  : voiceWakeConnectionReason(error.failure),
         );
       }
       _emit(const XiaozhiServiceEvent(XiaozhiServiceEventType.disconnected));
@@ -338,7 +391,12 @@ class XiaozhiService {
       _emit(XiaozhiServiceEvent(XiaozhiServiceEventType.autoVoicePhase, phase));
 
   void _gateAutoMic(_AutoVoiceTurn call) {
-    if (call.gated) return;
+    if (call.gated) {
+      // A late packet invalidates any local follow-up window just opened after
+      // an earlier drain snapshot. The microphone must not race the speaker.
+      _autoPhase(XiaozhiAutoVoicePhase.playing);
+      return;
+    }
     call.gated = true;
     call.warned = false;
     // Native input may keep running, but buffered PCM is discarded and no
@@ -364,10 +422,12 @@ class XiaozhiService {
     if (start) call.terminal = false;
     if (!call.terminal && !call.warned) {
       call.watchdog?.cancel();
-      call.watchdog = Timer(
-        _autoVoiceTerminalTimeout,
-        () => _warnAutoVoice(call),
-      );
+      call.watchdog = Timer(_autoVoiceTerminalTimeout, () {
+        if (_isCurrentAuto(call) && !call.terminal) {
+          _wakeDiagnostics?.mark(VoiceWakeDiagEvent.replyTerminalTimeout);
+        }
+        _warnAutoVoice(call);
+      });
     }
   }
 
@@ -417,8 +477,15 @@ class XiaozhiService {
         return;
       }
       if (drained) {
-        _resumeAutoVoice(call);
+        call.verifiedDrainRevision = revision;
+        final retire = onAutoReplyDrained;
+        if (retire == null) {
+          _resumeAutoVoice(call);
+        } else {
+          retire();
+        }
       } else {
+        _wakeDiagnostics?.mark(VoiceWakeDiagEvent.playbackDrainFailed);
         _warnAutoVoice(call);
       }
     } finally {
@@ -426,6 +493,22 @@ class XiaozhiService {
       // More audio or a newer TTS turn invalidated the old drain snapshot.
       if (call.terminal && revision != call.revision) _requestAutoDrain(call);
     }
+  }
+
+  /// Resume an already-drained authenticated auto turn only after local VAD
+  /// accepted fresh speech. No reconnect and no idle audio upload.
+  bool resumeAutoVoiceAfterDrain() {
+    final call = _autoVoice;
+    if (call == null ||
+        !_isCurrentAuto(call) ||
+        !call.gated ||
+        !call.terminal ||
+        call.interrupting ||
+        call.verifiedDrainRevision != call.revision)
+      return false;
+    call.captionWaitingForSpeech = true;
+    _resumeAutoVoice(call);
+    return _isCurrentAuto(call) && !call.gated;
   }
 
   void _resumeAutoVoice(_AutoVoiceTurn call) {
@@ -436,7 +519,7 @@ class XiaozhiService {
         {
           'type': 'listen',
           'state': 'start',
-          'mode': 'auto',
+          'mode': clientEndpointedAutoVoice ? 'manual' : 'auto',
           'session_id': call.sessionId,
         },
         diagnostics,
@@ -448,7 +531,10 @@ class XiaozhiService {
     }
     call.watchdog?.cancel();
     call.terminal = false;
+    call.verifiedDrainRevision = null;
     call.gated = false;
+    call.inputEnded = false;
+    call.hasUplink = false;
     call.warned = false;
     _audio.setMuted(_muted);
     _autoPhase(XiaozhiAutoVoicePhase.listening);
@@ -482,8 +568,26 @@ class XiaozhiService {
     if (turn != null && turn.result.isCompleted && turn.retireSocket) return;
     final auto = _autoVoice;
     if (_discardLateAutoReply || auto?.interrupting == true) return;
+    // Xiaozhi has no per-turn IDs. Suppress old output until fresh, submitted
+    // speech is recognized. A same-wire late STT after submission remains
+    // indistinguishable without server-side turn IDs.
+    if (auto?.suppressAbortedReply == true) {
+      if (packet is! Map<String, dynamic> ||
+          packet['type'] != 'stt' ||
+          packet['text'] is! String ||
+          (packet['text'] as String).trim().isEmpty ||
+          auto!.gated ||
+          !auto.inputEnded ||
+          !auto.hasUplink) {
+        return;
+      }
+      auto.suppressAbortedReply = false;
+    }
     if (packet is List<int>) {
       if (auto != null) {
+        if (_isCurrentAuto(auto)) {
+          _wakeDiagnostics?.noteReplyPacket(packet.length);
+        }
         _observeAutoOutput(auto);
       }
       diagnostics?.count(VoiceMetric.downlinkFrames);
@@ -517,6 +621,8 @@ class XiaozhiService {
         diagnostics?.count(VoiceMetric.sttEvents);
         if (text is String && text.isNotEmpty) {
           diagnostics?.count(VoiceMetric.sttNonempty);
+          if (auto != null)
+            _wakeDiagnostics?.mark(VoiceWakeDiagEvent.sttAccepted);
           _emit(XiaozhiServiceEvent(XiaozhiServiceEventType.userMessage, text));
           _emitVoiceCaption(auto, XiaozhiCaptionSpeaker.user, text);
         }
@@ -524,6 +630,7 @@ class XiaozhiService {
         final state = packet['state'];
         if (state == 'stop') {
           diagnostics?.observeTtsStop();
+          if (auto != null) _wakeDiagnostics?.mark(VoiceWakeDiagEvent.ttsStop);
           if (auto != null) _observeAutoStop(auto);
           if (turn == null) {
             if (!_capturing && !_startingCapture) _voiceReplyUncertain = false;
@@ -539,7 +646,14 @@ class XiaozhiService {
             );
           }
         } else if (state == 'start' || state == 'sentence_start') {
-          if (auto != null) _observeAutoOutput(auto, start: state == 'start');
+          if (auto != null) {
+            _observeAutoOutput(auto, start: state == 'start');
+            _wakeDiagnostics?.mark(
+              state == 'start'
+                  ? VoiceWakeDiagEvent.ttsStart
+                  : VoiceWakeDiagEvent.ttsSentence,
+            );
+          }
           diagnostics?.count(
             state == 'start' ? VoiceMetric.ttsStart : VoiceMetric.ttsSentence,
           );
@@ -678,8 +792,16 @@ class XiaozhiService {
     try {
       _json(message);
       diagnostics?.count(success);
+      // Socket acceptance is not delivery or acknowledgment by the server.
+      if (success == VoiceMetric.listenStartQueued ||
+          success == VoiceMetric.autoRearmQueued) {
+        _wakeDiagnostics?.mark(VoiceWakeDiagEvent.listenStartQueued);
+      } else if (success == VoiceMetric.listenStopQueued) {
+        _wakeDiagnostics?.mark(VoiceWakeDiagEvent.listenStopQueued);
+      }
     } catch (_) {
       diagnostics?.count(VoiceMetric.socketWriteErrors);
+      _wakeDiagnostics?.mark(VoiceWakeDiagEvent.socketWriteFailed);
       rethrow;
     }
   }
@@ -764,7 +886,8 @@ class XiaozhiService {
           {
             'type': 'listen',
             'state': 'start',
-            'mode': mode,
+            'mode':
+                mode == 'auto' && clientEndpointedAutoVoice ? 'manual' : mode,
             'session_id': sessionId,
           },
           diagnostics,
@@ -788,7 +911,10 @@ class XiaozhiService {
               );
               return;
             }
-            if (mode == 'auto' && (_autoVoice == null || _autoVoice!.gated)) {
+            if (mode == 'auto' &&
+                (_autoVoice == null ||
+                    _autoVoice!.gated ||
+                    _autoVoice!.inputEnded)) {
               diagnostics?.count(VoiceMetric.autoUplinkDropped);
               return;
             }
@@ -797,12 +923,25 @@ class XiaozhiService {
             }
             try {
               _socket.send(bytes);
+              if (mode == 'auto' &&
+                  clientEndpointedAutoVoice &&
+                  bytes.isNotEmpty) {
+                _autoVoice?.hasUplink = true;
+              }
+              if (kDebugMode && _wakeDiagnostics != null) {
+                if (_wakeUplinkFrames < 100000) _wakeUplinkFrames++;
+                _wakeUplinkBytes =
+                    (_wakeUplinkBytes + bytes.length)
+                        .clamp(0, 100000000)
+                        .toInt();
+              }
               if (mode == 'manual') _manualQueuedAudio = true;
               // A synchronous channel acceptance, not server receipt.
               diagnostics?.count(VoiceMetric.uplinkQueuedFrames);
               diagnostics?.count(VoiceMetric.uplinkQueuedBytes, bytes.length);
             } catch (_) {
               diagnostics?.count(VoiceMetric.socketWriteErrors);
+              _wakeDiagnostics?.mark(VoiceWakeDiagEvent.socketWriteFailed);
               unawaited(_endCapture(flush: false).catchError((Object _) {}));
             }
           },
@@ -842,6 +981,40 @@ class XiaozhiService {
 
   Future<void> startListeningCall() => startListening(mode: 'auto');
 
+  /// Called only after the Home VAD-owned PCM queue has synchronously
+  /// emitted its final complete packet. End the upstream utterance without
+  /// cancelling the local auto turn, its TTS receiver or its same-wire followup.
+  bool finishEndpointedAutoInput() {
+    final call = _autoVoice;
+    if (!clientEndpointedAutoVoice ||
+        call == null ||
+        !_isCurrentAuto(call) ||
+        _mode != 'auto' ||
+        call.interrupting ||
+        call.gated ||
+        _muted ||
+        !call.hasUplink)
+      return false;
+    if (call.inputEnded) return true;
+    call.inputEnded =
+        true; // deny subsequent frames, including on write failure.
+    try {
+      _writeVoiceControl(
+        {
+          'type': 'listen',
+          'state': 'stop',
+          'mode': 'manual',
+          'session_id': call.sessionId,
+        },
+        _activeVoiceDiagnostics,
+        VoiceMetric.listenStopQueued,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> _stopCapture({
     required bool flush,
     bool abort = false,
@@ -849,6 +1022,9 @@ class XiaozhiService {
   }) async {
     if (!_capturing) return false;
     final mode = _mode;
+    // An explicit cancellation is not another successful utterance endpoint.
+    // Normal Chat/Call modes retain their existing stop semantics.
+    final sendAbort = abort || (mode == 'auto' && clientEndpointedAutoVoice);
     if (_autoVoice != null) _cancelAutoVoice();
     final diagnostics = _activeVoiceDiagnostics;
     bool stopQueued = false;
@@ -870,7 +1046,7 @@ class XiaozhiService {
             (expectedSessionId == null ||
                 _socket.sessionId == expectedSessionId)) {
           _writeVoiceControl(
-            abort
+            sendAbort
                 ? {'type': 'abort', 'session_id': _socket.sessionId}
                 : {
                   'type': 'listen',
@@ -879,17 +1055,24 @@ class XiaozhiService {
                   'session_id': _socket.sessionId,
                 },
             diagnostics,
-            abort ? VoiceMetric.abortQueued : VoiceMetric.listenStopQueued,
+            sendAbort ? VoiceMetric.abortQueued : VoiceMetric.listenStopQueued,
           );
-          stopQueued = !abort;
+          stopQueued = !sendAbort;
         }
       } finally {
+        _wakeDiagnostics?.mark(
+          VoiceWakeDiagEvent.uplinkSummary,
+          frames: _wakeUplinkFrames,
+          bytes: _wakeUplinkBytes,
+        );
+        _wakeUplinkFrames = 0;
+        _wakeUplinkBytes = 0;
         if (mode == 'manual' && flush && stopQueued) {
           // The manual diagnostic attempt outlives mic release; TTS follows stop.
           diagnostics?.waitForManualReply();
         } else {
           diagnostics?.finish(
-            abort
+            sendAbort
                 ? VoiceDiagnosticEnd.aborted
                 : isConnected
                 ? VoiceDiagnosticEnd.stopped
@@ -959,6 +1142,56 @@ class XiaozhiService {
     );
     // Filtering occurs locally before a frame reaches the socket. Server-side
     // notification is optional and is not relied on for privacy.
+  }
+
+  /// Cancel a client-endpointed reply but leave its authenticated channel
+  /// idle. The Home port resumes only when local VAD accepts fresh speech.
+  Future<bool> abortEndpointedAutoReply(
+    Future<void> Function() stopOutput,
+  ) async {
+    final call = _autoVoice;
+    if (!clientEndpointedAutoVoice ||
+        call == null ||
+        !_isCurrentAuto(call) ||
+        call.interrupting ||
+        (!call.gated && !call.inputEnded)) {
+      return false;
+    }
+    call.interrupting = true;
+    call.suppressAbortedReply = true;
+    call.captionWaitingForSpeech = true;
+    call.revision++;
+    call.terminal = false;
+    call.verifiedDrainRevision = null;
+    call.watchdog?.cancel();
+    call.gated = true;
+    _audio.setMuted(true);
+    try {
+      // Start local silence before the socket write. Never wait for a server
+      // response to stop audio. Stop errors keep the input gate closed.
+      final stopping = Future<void>.sync(stopOutput);
+      bool abortQueued = false;
+      try {
+        _writeVoiceControl(
+          {'type': 'abort', 'session_id': call.sessionId},
+          _activeVoiceDiagnostics,
+          VoiceMetric.abortQueued,
+        );
+        abortQueued = true;
+      } finally {
+        await stopping.timeout(_autoDrainLimit);
+      }
+      if (!abortQueued || !_isCurrentAuto(call)) return false;
+      await Future<void>.delayed(_interruptTail);
+      if (!_isCurrentAuto(call)) return false;
+      call.terminal = true;
+      call.verifiedDrainRevision = call.revision;
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      call.interrupting = false;
+    }
   }
 
   Future<void> sendAbortMessage() async {

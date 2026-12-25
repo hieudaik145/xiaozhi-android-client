@@ -29,7 +29,8 @@ jobs:
           sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           if [[ -f "$sdk_root/platforms/android-35/android.jar" &&
                 -x "$sdk_root/build-tools/35.0.0/aapt2" &&
-                -f "$sdk_root/ndk/27.0.12077973/source.properties" ]]; then
+                -f "$sdk_root/ndk/27.0.12077973/source.properties" &&
+                -f "$sdk_root/cmake/3.22.1/source.properties" ]]; then
             exit 0
           fi
           sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
@@ -37,8 +38,22 @@ jobs:
             echo "::error::Android SDK command-line tools are missing from the hosted SDK."
             exit 1
           fi
-          "$sdkmanager" --sdk_root="$sdk_root" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
+          "$sdkmanager" --sdk_root="$sdk_root" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test --exclude-tags live
+      - name: Native voice-activity smoke
+        run: |
+          cmake -S android/app/src/main/cpp -B build/vad-host -DROBOTAI_VAD_HOST_SMOKE=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/vad-host --parallel 2
+          ctest --test-dir build/vad-host --output-on-failure
+      - name: Local lexical gate smoke (no Android or ASR dependency)
+        run: |
+          mkdir -p build/barge-lexical
+          javac -d build/barge-lexical android/app/src/main/java/com/lhht/ai_assistant/lockwake/RobotBargeLexical.java android/host-tests/RobotBargeLexicalSmoke.java
+          java -cp build/barge-lexical com.lhht.ai_assistant.lockwake.RobotBargeLexicalSmoke
+      - name: Build Android debug without optional local dependencies
+        run: flutter build apk --debug --no-pub
+      - name: Prepare pinned KWS-only debug dependency
+        run: python3 android/prepare_lock_wake_kws.py --download
       - run: flutter build apk --debug --no-pub

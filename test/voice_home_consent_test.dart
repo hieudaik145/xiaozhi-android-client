@@ -52,6 +52,38 @@ void main() {
   });
 
   test(
+    'profile selection revokes durably, rejects stale identity, and preserves selection on failure',
+    () async {
+      final first = profiles.xiaozhiConfigs.single;
+      await profiles.selectVoiceHomeProfile(first);
+      await profiles.setVoiceHomeAutoListen(true, first);
+      await profiles.addXiaozhiConfig(
+        'Khác',
+        'wss://second.invalid/ws',
+        customMacAddress: 'second',
+      );
+      final second = profiles.xiaozhiConfigs.last;
+      backend.failRevoke = true;
+      await expectLater(
+        profiles.selectVoiceHomeProfile(second),
+        throwsStateError,
+      );
+      expect(profiles.selectedVoiceHomeId, first.id);
+      expect((await backend.getAll())['flutter.$selected'], first.id);
+      backend.failRevoke = false;
+      await profiles.selectVoiceHomeProfile(second);
+      expect(profiles.selectedVoiceHomeId, second.id);
+      expect((await backend.getAll())['flutter.$consent'], false);
+      await profiles.updateXiaozhiConfig(second.copyWith(name: 'Tên mới'));
+      await expectLater(
+        profiles.selectVoiceHomeProfile(second),
+        throwsA(isA<XiaozhiProfileChanged>()),
+      );
+      expect(profiles.selectedVoiceHomeId, second.id);
+    },
+  );
+
+  test(
     'failed durable revoke always blocks changing the selected trust or token',
     () async {
       final old = profiles.xiaozhiConfigs.single;

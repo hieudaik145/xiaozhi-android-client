@@ -1,3 +1,4 @@
+import 'package:ai_assistant/utils/app_theme.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -34,7 +35,7 @@ const _iconsPath = String.fromEnvironment('ROBOTAI_HOME_EVIDENCE_ICONS');
 const _font = 'RobotAIHomeEvidence';
 const _profile = 'fixture-voice-home-profile';
 
-const _face = Key('voice-home-face');
+const _face = Key('voice-home-controls');
 const _tray = Key('voice-home-tray');
 const _messages = Key('voice-home-messages');
 const _settings = Key('voice-home-settings');
@@ -214,7 +215,7 @@ Future<_Fixture> _mount(
     persistAutoListen: (_) async {},
   );
   final boundary = GlobalKey();
-  final base = (darkTheme ? ThemeData.dark() : ThemeData.light()).copyWith(
+  final base = (darkTheme ? AppTheme.darkTheme : AppTheme.lightTheme).copyWith(
     splashFactory: InkRipple.splashFactory,
   );
   final renderTheme =
@@ -222,6 +223,24 @@ Future<_Fixture> _mount(
           ? base.copyWith(
             textTheme: base.textTheme.apply(fontFamily: _font),
             primaryTextTheme: base.primaryTextTheme.apply(fontFamily: _font),
+            appBarTheme: base.appBarTheme.copyWith(
+              titleTextStyle: TextStyle(
+                fontFamily: _font,
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+                color: base.colorScheme.onSurface,
+              ),
+              toolbarTextStyle: TextStyle(
+                fontFamily: _font,
+                color: base.colorScheme.onSurface,
+              ),
+            ),
+            snackBarTheme: base.snackBarTheme.copyWith(
+              contentTextStyle: TextStyle(
+                fontFamily: _font,
+                color: base.colorScheme.onInverseSurface,
+              ),
+            ),
           )
           : base;
   await tester.pumpWidget(
@@ -342,6 +361,10 @@ const _archiveTitle = 'Ý tưởng cuối tuần';
 const _archiveText = 'Kế hoạch đi bộ sáng cuối tuần.';
 
 Future<void> _tap(WidgetTester tester, Finder finder) async {
+  if (finder.evaluate().isNotEmpty) {
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+  }
   expect(finder.hitTestable(), findsOneWidget);
   await tester.tap(finder);
   await tester.pumpAndSettle();
@@ -400,7 +423,7 @@ void main() {
     expect(requested, 1);
     expect(opened, 0);
     expect(f.port.starts, 0);
-    final recovery = find.text('Mở cài đặt ứng dụng');
+    final recovery = find.text('Mở Cài đặt Android');
     expect(recovery, findsOneWidget);
     await tester.ensureVisible(recovery);
     if (capture)
@@ -433,7 +456,7 @@ void main() {
   );
 
   testWidgets(
-    'Signal inbox keeps Chat, archive and history dark under light settings',
+    'Signal inbox, Chat, archive and history honor readable light settings',
     (tester) async {
       await _mount(
         tester,
@@ -451,13 +474,13 @@ void main() {
         final theme = Theme.of(tester.element(finder));
         expect(
           scaffold.backgroundColor ?? theme.scaffoldBackgroundColor,
-          SignalMessageRoute.surface,
+          AppTheme.lightTheme.scaffoldBackgroundColor,
         );
-        expect(theme.brightness, Brightness.dark);
+        expect(theme.brightness, Brightness.light);
         final colors = theme.colorScheme;
         final contrast =
-            (colors.onSurface.computeLuminance() + .05) /
-            (colors.surface.computeLuminance() + .05);
+            (colors.surface.computeLuminance() + .05) /
+            (colors.onSurface.computeLuminance() + .05);
         expect(contrast, greaterThanOrEqualTo(4.5));
       }
 
@@ -468,9 +491,9 @@ void main() {
           find.ancestor(of: finder, matching: find.byType(Container)).first,
         );
         final bg = (parent.decoration! as BoxDecoration).color!;
-        expect(bg.computeLuminance(), lessThan(.15));
+        expect(bg.computeLuminance(), greaterThan(.5));
         final contrast =
-            (fg.computeLuminance() + .05) / (bg.computeLuminance() + .05);
+            (bg.computeLuminance() + .05) / (fg.computeLuminance() + .05);
         expect(contrast, greaterThanOrEqualTo(4.5));
       }
 
@@ -487,17 +510,33 @@ void main() {
       await tester.scrollUntilVisible(
         archive,
         160,
-        scrollable: find.descendant(
-          of: find.byType(ListView),
-          matching: find.byType(Scrollable),
-        ),
+        scrollable:
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
       );
+      await tester.pumpAndSettle();
       await _tap(tester, archive);
       expect(find.byType(ArchivedConversationScreen), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
       expectSignal();
       expectReadableBubble(_archiveText);
       await _pop(tester);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('home-history-search')),
+        -160,
+        scrollable:
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+      );
+      await tester.pumpAndSettle();
       await _tap(tester, find.byKey(const ValueKey('home-history-search')));
       expectSignal();
       final search = find.byKey(const ValueKey('history-search-input'));
@@ -527,7 +566,10 @@ void main() {
       isFalse,
     );
     final screen = find.byType(Scaffold);
-    expect(tester.widget<Scaffold>(screen).backgroundColor, Colors.white);
+    expect(
+      tester.widget<Scaffold>(screen).backgroundColor,
+      AppTheme.lightTheme.scaffoldBackgroundColor,
+    );
     expect(Theme.of(tester.element(screen)).brightness, Brightness.light);
     await _unmount(tester);
   });
@@ -541,42 +583,20 @@ void main() {
       entry:
           (_) => const SettingsScreen(openXiaozhi: true, voiceHomeEntry: true),
     );
-    await _tap(tester, find.text('Thêm dịch vụ'));
-    final scope = find.byKey(const ValueKey('xiaozhi-manual-add-dialog'));
-    final modal = tester.widget<Dialog>(scope);
-    final surface = modal.backgroundColor!;
+    await _tap(tester, find.text('Cấu hình thủ công'));
+    final scope = find.byType(XiaozhiProfileFormScreen);
+    expect(find.byType(Dialog), findsNothing);
+    final surface = Theme.of(tester.element(scope)).colorScheme.surface;
     expect(surface.computeLuminance(), lessThan(.1));
-
-    double contrast(Color a, Color b) {
-      final x = a.computeLuminance();
-      final y = b.computeLuminance();
-      return x > y ? (x + .05) / (y + .05) : (y + .05) / (x + .05);
-    }
-
-    for (final label in [
-      'Thêm dịch vụ Xiaozhi',
-      'Thêm cấu hình dịch vụ giọng nói Xiaozhi mới',
-      'Tên dịch vụ',
-      'Địa chỉ WebSocket',
-    ]) {
-      final text = tester.widget<Text>(
-        find.descendant(of: scope, matching: find.text(label)),
-      );
-      expect(contrast(text.style!.color!, surface), greaterThanOrEqualTo(4.5));
-    }
-    final inputs = find.descendant(of: scope, matching: find.byType(TextField));
-    expect(inputs, findsNWidgets(4));
-    for (var i = 0; i < 4; i++) {
-      final finder = inputs.at(i);
-      final input = tester.widget<TextField>(finder);
-      final wrapper = tester.widget<Container>(
-        find.ancestor(of: finder, matching: find.byType(Container)).first,
-      );
-      final fill = (wrapper.decoration! as BoxDecoration).color!;
-      expect(contrast(input.style!.color!, fill), greaterThanOrEqualTo(4.5));
-      final hint = input.decoration?.hintStyle?.color;
-      if (hint != null) expect(contrast(hint, fill), greaterThanOrEqualTo(4.5));
-    }
+    final theme = Theme.of(tester.element(scope));
+    final contrast =
+        (theme.colorScheme.onSurface.computeLuminance() + .05) /
+        (surface.computeLuminance() + .05);
+    expect(contrast, greaterThanOrEqualTo(4.5));
+    expect(find.byType(TextFormField), findsNWidgets(5));
+    final token = tester.widget<TextField>(find.byType(TextField).last);
+    expect(token.obscureText, true);
+    expect(find.text('Lưu hồ sơ').hitTestable(), findsOneWidget);
     await _pop(tester);
     expect(scope, findsNothing);
     await _unmount(tester);
@@ -587,6 +607,10 @@ void main() {
     (tester) async {
       await _loadEvidenceFonts(tester);
       final f = await _mount(tester, sampleChats: true, readableFonts: true);
+      f.controller.tapBackground();
+      await f.controller.tapFace();
+      f.controller.hideTray();
+      await tester.pump();
       expect(find.text(_utterance), findsNothing);
       f.port.emit(
         XiaozhiServiceEventType.voiceCaption,
@@ -594,7 +618,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text(_utterance), findsOneWidget);
-      expect(find.text('Bạn'), findsOneWidget);
+      expect(find.text('BẠN'), findsOneWidget);
       await _capture(tester, f.boundary, '06-ban-caption');
 
       f.port.emit(
@@ -607,8 +631,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(f.controller.phase, VoiceHomePhase.replying);
-      expect(find.text('Mình đang trả lời.'), findsOneWidget);
-      expect(find.text('Xiaozhi'), findsOneWidget);
+      expect(find.text('Mic tạm ngừng'), findsOneWidget);
+      expect(find.text('ROBOTAI'), findsOneWidget);
       expect(find.text(_reply), findsOneWidget);
       expect(find.text(_utterance), findsNothing);
       expect(find.byTooltip('CC'), findsNothing);
@@ -617,7 +641,7 @@ void main() {
       await _reveal(tester, f);
       await _tap(tester, find.byKey(_messages));
       expect(find.byType(HomeScreen), findsOneWidget);
-      for (final section in ['Đã ghim', 'Gần đây', 'Lịch sử cũ']) {
+      for (final section in ['ĐÃ GHIM', 'GẦN ĐÂY', 'LỊCH SỬ CŨ · CHỈ ĐỌC']) {
         expect(find.text(section), findsOneWidget);
       }
       expect(f.port.stops, 1);
@@ -629,6 +653,18 @@ void main() {
       await _capture(tester, f.boundary, '08-lich-su-cu');
       await _pop(tester);
 
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('home-history-search')),
+        -160,
+        scrollable:
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+      );
+      await tester.pumpAndSettle();
       await _tap(tester, find.byKey(const ValueKey('home-history-search')));
       final search = find.byKey(const ValueKey('history-search-input'));
       expect(search, findsOneWidget);
@@ -661,11 +697,8 @@ void main() {
       expect(f.controller.phase, VoiceHomePhase.noProfile);
       _hiddenTray();
       await _capture(tester, f.boundary, '11-lan-dau');
-      await _tap(
-        tester,
-        find.byKey(const ValueKey('voice-home-primary-setup')),
-      );
-      expect(find.text('Hồ sơ cho màn robot'), findsOneWidget);
+      await _tap(tester, find.byKey(const ValueKey('voice-home-setup')));
+      expect(find.text('Chọn trợ lý cho robot'), findsOneWidget);
       await _capture(tester, f.boundary, '12-chon-ho-so');
 
       await _tap(tester, find.text('Kích hoạt qua OTA'));
@@ -675,15 +708,16 @@ void main() {
       await _capture(tester, f.boundary, '13-ota-chua-gui');
       await _pop(tester);
 
-      await _tap(tester, find.text('Cấu hình WebSocket thủ công'));
-      expect(find.byType(SettingsScreen), findsOneWidget);
-      expect(find.text('Thêm dịch vụ'), findsOneWidget);
-      await _capture(tester, f.boundary, '14-settings-xiaozhi');
-      await _tap(tester, find.text('Thêm dịch vụ'));
-      expect(find.text('Thêm dịch vụ Xiaozhi'), findsOneWidget);
-      expect(find.byType(TextField), findsNWidgets(4));
+      await _capture(tester, f.boundary, '14-profile-selection');
+      await _tap(tester, find.text('WebSocket thủ công'));
+      expect(find.byType(XiaozhiProfileFormScreen), findsOneWidget);
+      expect(find.text('Thêm hồ sơ Xiaozhi'), findsOneWidget);
+      expect(find.byType(TextField), findsNWidgets(5));
+      expect(
+        tester.widget<TextField>(find.byType(TextField).last).obscureText,
+        true,
+      );
       await _capture(tester, f.boundary, '15-websocket-chua-luu');
-      await _pop(tester);
       await _pop(tester);
       await _back(tester);
       expect(f.port.connects, 0);
@@ -725,20 +759,23 @@ void main() {
       await _reveal(tester, f);
       await _tap(tester, find.byKey(_settings));
       expect(find.byType(SettingsScreen), findsOneWidget);
-      final autoListen = find.byKey(const Key('voice-home-auto-listen'));
-      expect(tester.widget<SwitchListTile>(autoListen).value, true);
-      await _tap(tester, autoListen);
-      expect(tester.widget<SwitchListTile>(autoListen).value, false);
-      await _capture(tester, f.boundary, '18-settings-chung');
-      await _tap(tester, find.text('Xiaozhi'));
+      await _tap(tester, find.text('Giọng nói & đánh thức'));
+      expect(find.byType(VoiceSettingsScreen), findsOneWidget);
+      await _tap(tester, find.text('Chờ gọi lại'));
       expect(
         tester
-            .widget<SettingsScreen>(find.byType(SettingsScreen))
-            .voiceHomeEntry,
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Chờ gọi lại'))
+            .selected,
         true,
       );
+      expect(f.port.starts, 0);
+      await _capture(tester, f.boundary, '18-settings-voice-single-turn');
+      await _pop(tester);
+      await _tap(tester, find.text('Hồ sơ Xiaozhi'));
+      expect(find.byType(XiaozhiProfilesScreen), findsOneWidget);
       expect(find.text('Trợ lý Xiaozhi'), findsOneWidget);
       await _capture(tester, f.boundary, '19-settings-xiaozhi-profile');
+      await _pop(tester);
       await _back(tester);
       expect(f.port.starts, 0);
       await _unmount(tester);

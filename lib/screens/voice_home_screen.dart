@@ -1,6 +1,9 @@
+import '../models/wake_phrase.dart';
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -8,26 +11,35 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/xiaozhi_config.dart';
+import '../models/voice_preferences.dart';
 import '../providers/config_provider.dart';
 import '../providers/conversation_provider.dart';
+import '../services/android_lock_wake_controller.dart';
+import '../services/android_voice_wake_port.dart';
 import '../services/voice_home_controller.dart';
 import '../services/voice_home_history.dart';
+import '../services/voice_wake_diagnostics.dart';
 import '../services/xiaozhi_ota_service.dart';
 import '../services/xiaozhi_service.dart';
 import '../services/xiaozhi_websocket_manager.dart';
 import '../widgets/voice_home_view.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
-import 'xiaozhi_ota_screen.dart';
 
 /// Keeps the launcher independent from navigation into existing conversations.
 /// No port is constructed until the controller accepts an eligible foreground
 /// start. Selecting a profile and opening Home do not create a conversation.
 class VoiceHomeScreen extends StatefulWidget {
-  const VoiceHomeScreen({super.key, this.controller, this.preferences});
+  const VoiceHomeScreen({
+    super.key,
+    this.controller,
+    this.preferences,
+    this.lockWake,
+  });
 
   final VoiceHomeController? controller;
   final SharedPreferences? preferences;
+  final AndroidLockWakeController? lockWake;
 
   static const profileKey = ConfigProvider.voiceHomeProfileKey;
   static const autoListenKey = ConfigProvider.voiceHomeAutoListenKey;
@@ -38,7 +50,15 @@ class VoiceHomeScreen extends StatefulWidget {
 
 class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     with WidgetsBindingObserver {
+  final _voicePreferences = VoicePreferences();
   VoiceHomeController? _controller;
+  AndroidLockWakeController? _lockWake;
+  bool _askingLockWake = false;
+  bool _manualStarting = false;
+  int _keywordIntent = 0;
+  final _faceFocus = FocusNode(debugLabel: 'Robot voice action');
+  final _stopFocus = FocusNode(debugLabel: 'Stop microphone');
+  final _lockEntryDiag = VoiceWakeDiagnostics(VoiceWakeDiagScope.lockEntry);
   SharedPreferences? _prefs;
   ConfigProvider? _profiles;
   VoiceHomeHistory? _history;
@@ -47,8 +67,6 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
   bool _ready = false;
   bool _loadFailed = false;
   bool _changedWhileOpening = false;
-  XiaozhiConfig? _pendingOptIn;
-  bool _writingVoicePreference = false;
   static const _surface = Color(0xff0a0e1a);
 
   @override
@@ -67,6 +85,8 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     try {
       preferences = storage ?? await SharedPreferences.getInstance();
       await profiles.initialized;
+      await _voicePreferences.load();
+      _voicePreferences.addListener(_changed);
     } catch (_) {
       if (mounted) setState(() => _loadFailed = true);
       return;
@@ -84,6 +104,23 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
                 profile,
                 onInterrupted: () => _run(_pause()),
               ),
+          createWakePort:
+              !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+                  ? (profile) => AndroidVoiceWakePort(
+                    profile,
+                    continuous: _voicePreferences.continuous,
+                    voiceBargeIn:
+                        kDebugMode &&
+                        const bool.fromEnvironment(
+                          'ROBOTAI_EXPERIMENTAL_BARGE_IN',
+                        ),
+                    followupWindow: Duration(
+                      seconds: _voicePreferences.followupSeconds,
+                    ),
+                    stopOnIdle: true,
+                    firstSpeechLimit: const Duration(seconds: 8),
+                  )
+                  : null,
           micPermissionStatus: () => Permission.microphone.status,
           requestMicPermission: () => Permission.microphone.request(),
           persistAutoListen:
@@ -93,13 +130,29 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
               ),
           onAcceptedEvent: _onAcceptedEvent,
         );
+    final lockWake =
+        _lockWake =
+            widget.lockWake ??
+            (!kIsWeb &&
+                    Platform.isAndroid &&
+                    defaultTargetPlatform == TargetPlatform.android &&
+                    widget.controller == null
+                ? AndroidLockWakeController()
+                : null);
+    lockWake?.addListener(_changed);
+    // A new Activity cannot inherit consent or race a retiring native mic.
+    await lockWake?.clearOrphanedService();
+    if (!mounted) {
+      if (widget.controller == null) controller.dispose();
+      return;
+    }
     controller.addListener(_changed);
     profiles.addListener(_profileChanged);
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     setState(() => _controller = controller);
     await controller.initialize(
       profile: _selectedProfile(),
-      autoListen: preferences.get(VoiceHomeScreen.autoListenKey) == true,
+      autoListen: false,
       foreground: lifecycle == AppLifecycleState.resumed,
     );
     if (!mounted) return;
@@ -149,6 +202,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     if (!mounted) return;
     final controller = _controller;
     if (controller == null) return;
+    _chosenId = _profiles?.selectedVoiceHomeId;
     final next = _selectedProfile();
     if (identical(next, controller.profile)) return;
     // Also invalidate an initialization already awaiting permission/connect.
@@ -165,6 +219,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         !ConfigProvider.hasSameVoiceTrust(controller.profile, next);
     final replacing = controller.replaceProfile(next);
     try {
+      await _lockWake?.stop(reason: VoiceWakeDiagReason.profileChanged);
       if (trustChanged && controller.autoListen) {
         await controller.setAutoListen(false);
       }
@@ -191,9 +246,26 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     _history!.accept(profile, event);
   }
 
-  Future<void> _pause() async {
+  Future<void> _pause({
+    VoiceWakeDiagReason reason = VoiceWakeDiagReason.userStopped,
+  }) async {
+    ++_keywordIntent; // navigation/stop permanently cancels a pending arm request.
     _history?.resetSession();
-    await _controller?.pauseAndHide();
+    await Future.wait<void>([
+      if (_controller != null) _controller!.pauseAndHide(reason: reason),
+      if (_lockWake != null) _lockWake!.stop(reason: reason),
+    ]);
+  }
+
+  Future<void> _stopFromControls() async {
+    final restoreFocus = _stopFocus.hasFocus;
+    await _pause();
+    if (mounted && restoreFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.isCurrentOf(context) == true)
+          _faceFocus.requestFocus();
+      });
+    }
   }
 
   void _run(Future<void> operation) {
@@ -207,6 +279,13 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) _history?.resetSession();
+    _lockWake?.noteLifecycle(switch (state) {
+      AppLifecycleState.resumed => VoiceWakeDiagReason.foreground,
+      AppLifecycleState.inactive => VoiceWakeDiagReason.inactive,
+      AppLifecycleState.hidden => VoiceWakeDiagReason.hidden,
+      AppLifecycleState.paused => VoiceWakeDiagReason.paused,
+      AppLifecycleState.detached => VoiceWakeDiagReason.detached,
+    });
     if (_controller case final controller?) {
       _run(controller.setForeground(state == AppLifecycleState.resumed));
     }
@@ -214,9 +293,20 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
 
   @override
   void dispose() {
+    _faceFocus.dispose();
+    _stopFocus.dispose();
     WidgetsBinding.instance.removeObserver(this);
+    _voicePreferences.removeListener(_changed);
+    _voicePreferences.dispose();
     _profiles?.removeListener(_profileChanged);
     _history?.dispose();
+    final lockWake = _lockWake;
+    lockWake?.removeListener(_changed);
+    if (widget.lockWake == null) {
+      lockWake?.dispose();
+    } else if (lockWake != null) {
+      _run(lockWake.stop());
+    }
     final controller = _controller;
     controller?.removeListener(_changed);
     if (widget.controller == null) {
@@ -233,7 +323,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     try {
       // Do not navigate on ambiguous cleanup. Closing the Home WebSocket and
       // confirming the recorder is stopped precede any Settings/chat action.
-      await _pause();
+      await _pause(reason: VoiceWakeDiagReason.navigation);
       if (!mounted) return;
       if (_controller?.foreground == false) return;
       await Navigator.of(
@@ -248,6 +338,170 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
       );
     } finally {
       _opening = false;
+    }
+  }
+
+  static const _directProbe =
+      kDebugMode && bool.fromEnvironment('ROBOTAI_COMM_AEC_PROBE');
+
+  Future<void> _armLockWake({bool manualProbe = false}) async {
+    final lockWake = _lockWake;
+    final controller = _controller;
+    final profile = controller?.profile;
+    if (_askingLockWake ||
+        _manualStarting ||
+        _opening ||
+        lockWake == null ||
+        (!manualProbe && !_voicePreferences.keywordEnabled) ||
+        lockWake.active ||
+        controller == null ||
+        controller.wakeActive ||
+        controller.cleanupUncertain ||
+        {
+          VoiceHomePhase.connecting,
+          VoiceHomePhase.listening,
+          VoiceHomePhase.replying,
+          VoiceHomePhase.stopping,
+        }.contains(controller.phase) ||
+        profile == null ||
+        ModalRoute.isCurrentOf(context) != true ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _askingLockWake = true;
+    final intent = ++_keywordIntent;
+    _lockEntryDiag.begin();
+    _lockEntryDiag.mark(VoiceWakeDiagEvent.armRequested);
+    var outcome = VoiceWakeDiagReason.startFailed;
+    bool visible() =>
+        mounted &&
+        intent == _keywordIntent &&
+        (manualProbe || _voicePreferences.keywordEnabled) &&
+        !_opening &&
+        controller.foreground &&
+        identical(controller.profile, profile) &&
+        ModalRoute.isCurrentOf(context) == true &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    try {
+      if (Uri.tryParse(profile.websocketUrl)?.scheme != 'wss') {
+        outcome = VoiceWakeDiagReason.invalidProfile;
+        _lockWakeNotice(
+          '$robotWakePhrase khi khóa màn cần hồ sơ WebSocket bảo mật (WSS).',
+        );
+        return;
+      }
+      // Never hand a live/closing ordinary recorder to the native service.
+      await controller.pauseAndHide(reason: VoiceWakeDiagReason.handoff);
+      if (!visible()) {
+        outcome = VoiceWakeDiagReason.lifecycle;
+        return;
+      }
+      if (!(await Permission.microphone.status).isGranted) {
+        outcome = VoiceWakeDiagReason.permissionDenied;
+        _lockWakeNotice('Cấp quyền mic trước khi bật $robotWakePhrase.');
+        return;
+      }
+      var notification = await Permission.notification.status;
+      if (!notification.isGranted &&
+          !notification.isPermanentlyDenied &&
+          !notification.isRestricted &&
+          visible()) {
+        notification = await Permission.notification.request();
+      }
+      if (!notification.isGranted) {
+        outcome = VoiceWakeDiagReason.notificationDenied;
+        if (mounted)
+          _lockWakeNotice('Bật thông báo Android để có nút Tắt mic.');
+        return;
+      }
+      if (!visible()) {
+        outcome = VoiceWakeDiagReason.lifecycle;
+        if (mounted && !_opening && identical(controller.profile, profile)) {
+          _lockWakeNotice('Quay lại màn robot rồi bật $robotWakePhrase.');
+        }
+        return;
+      }
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      lockWake.continuous = _voicePreferences.continuous;
+      lockWake.followupWindow = Duration(
+        seconds: _voicePreferences.followupSeconds,
+      );
+      lockWake.allowLocked =
+          !manualProbe && _voicePreferences.effectiveLockScreen;
+      lockWake.cueEnabled = !manualProbe && _voicePreferences.cue;
+      await lockWake.start(profile, manualOnArmed: manualProbe);
+      outcome = VoiceWakeDiagReason.completed;
+    } catch (_) {
+      if (mounted) {
+        _lockWakeNotice(
+          'Chưa bật được $robotWakePhrase. Kiểm tra quyền mic và thông báo.',
+        );
+      }
+    } finally {
+      _lockEntryDiag.mark(
+        outcome == VoiceWakeDiagReason.completed
+            ? VoiceWakeDiagEvent.armAccepted
+            : VoiceWakeDiagEvent.armBlocked,
+        reason: outcome,
+      );
+      _lockEntryDiag.end(outcome);
+      if (mounted) {
+        setState(() => _askingLockWake = false);
+      } else {
+        _askingLockWake = false;
+      }
+    }
+  }
+
+  void _lockWakeNotice(String message) {
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    // Keep the retry/stop control tappable while explaining a permission error.
+    messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 118),
+        content: Text(message),
+      ),
+    );
+  }
+
+  Future<void> _startManual() async {
+    final controller = _controller;
+    if (_opening ||
+        _askingLockWake ||
+        _manualStarting ||
+        !_ready ||
+        controller == null ||
+        !controller.foreground ||
+        ModalRoute.isCurrentOf(context) != true ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
+      return;
+    if (_directProbe &&
+        _lockWake != null &&
+        !_lockWake!.active &&
+        controller.supportsWake &&
+        !controller.wakeActive &&
+        !controller.cleanupUncertain) {
+      await _armLockWake(manualProbe: true);
+      return;
+    }
+    setState(() => _manualStarting = true);
+    try {
+      final lock = _lockWake;
+      if (lock?.active == true) {
+        // Reuse the service's mic; never open the ordinary recorder in parallel.
+        if (lock!.canStartManual) await lock.startManual();
+        return;
+      }
+      if (!controller.supportsWake ||
+          controller.wakeActive ||
+          controller.cleanupUncertain)
+        return;
+      await controller.armWake();
+    } finally {
+      if (mounted) setState(() => _manualStarting = false);
     }
   }
 
@@ -273,39 +527,9 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
     }
   }
 
-  Widget _profileScreen() =>
-      _VoiceHomeProfileScreen(selectedId: _chosenId, onSelect: _saveProfile);
+  Widget _profileScreen() => const HomeProfileSelectionScreen();
 
   Future<void> _selectProfile() => _navigate((_) => _profileScreen());
-
-  Future<void> _saveProfile(XiaozhiConfig profile) async {
-    final prefs = _prefs;
-    final profiles = _profiles;
-    if (prefs == null ||
-        profiles == null ||
-        !identical(
-          profiles.xiaozhiConfigs.where((p) => p.id == profile.id).firstOrNull,
-          profile,
-        )) {
-      throw StateError('Hồ sơ đã thay đổi.');
-    }
-    // Opt-in is reset when switching profiles. An unrelated profile is never
-    // eligible for automatic capture before a fresh explicit decision.
-    if (profile.id != _chosenId) {
-      await _controller?.setAutoListen(false);
-      if (!await prefs.setString(VoiceHomeScreen.profileKey, profile.id)) {
-        throw StateError('Không lưu được hồ sơ.');
-      }
-      _chosenId = profile.id;
-    }
-    _history?.resetSession();
-    final current = _selectedProfile();
-    if (!identical(current, profile)) {
-      await _controller?.replaceProfile(null);
-      throw StateError('Hồ sơ đã thay đổi; hãy chọn lại.');
-    }
-    await _controller?.replaceProfile(profile);
-  }
 
   void _showSettings({bool manual = false}) {
     _run(
@@ -313,67 +537,9 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         (_) => SettingsScreen(
           openXiaozhi: manual,
           voiceHomeEntry: true,
-          voiceHomeControls: _voiceSettings(),
+          voicePreferences: _voicePreferences,
         ),
       ),
-    );
-  }
-
-  Widget? _voiceSettings() {
-    final controller = _controller;
-    if (controller == null) return null;
-    return ListenableBuilder(
-      listenable: controller,
-      builder:
-          (context, _) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SwitchListTile(
-                key: const Key('voice-home-auto-listen'),
-                title: const Text('Tự nghe khi mở app'),
-                subtitle: Text(
-                  controller.profile == null
-                      ? 'Chọn hồ sơ cho màn robot trước.'
-                      : 'Chỉ khi mở app ở tiền cảnh và đã cấp quyền mic.',
-                ),
-                value: controller.autoListen && controller.profile != null,
-                onChanged:
-                    controller.profile == null
-                        ? null
-                        : (enabled) async {
-                          if (_writingVoicePreference) return;
-                          _writingVoicePreference = true;
-                          _pendingOptIn = enabled ? controller.profile : null;
-                          try {
-                            await controller.setAutoListen(enabled);
-                          } catch (_) {
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Không lưu được tùy chọn giọng nói.',
-                                ),
-                              ),
-                            );
-                          } finally {
-                            _pendingOptIn = null;
-                            _writingVoicePreference = false;
-                          }
-                        },
-              ),
-              ListTile(
-                title: const Text('Hồ sơ cho màn robot'),
-                subtitle: Text(controller.profile?.name ?? 'Chưa chọn hồ sơ'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  // Settings is already foreground with the Home port closed.
-                  Navigator.of(context).push<void>(
-                    MaterialPageRoute(builder: (_) => _profileScreen()),
-                  );
-                },
-              ),
-            ],
-          ),
     );
   }
 
@@ -385,6 +551,7 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         !_opening &&
         !controller.trayVisible &&
         !controller.cleanupUncertain &&
+        _lockWake?.active != true &&
         {
           VoiceHomePhase.noProfile,
           VoiceHomePhase.permissionRequired,
@@ -402,17 +569,67 @@ class _VoiceHomeScreenState extends State<VoiceHomeScreen>
         child: ColoredBox(
           color: _surface,
           child: VoiceHomeView(
+            faceFocusNode: _faceFocus,
+            stopFocusNode: _stopFocus,
             phase:
                 _loadFailed
                     ? VoiceHomePhase.error
                     : controller?.phase ?? VoiceHomePhase.loading,
             trayVisible: controller?.trayVisible ?? false,
-            caption: controller?.caption,
+            caption:
+                _lockWake?.active == true
+                    ? _lockWake?.caption
+                    : controller?.caption,
+            lockWakeStatus: _lockWake?.status,
+            captionsEnabled: _voicePreferences.captions,
+            reduceMotion: _voicePreferences.reduceMotion,
+            keywordEnabled: _voicePreferences.keywordEnabled,
+            keywordName: robotWakePhrase,
+            onPrimary:
+                (!_opening &&
+                        !_askingLockWake &&
+                        !_manualStarting &&
+                        _ready &&
+                        (_lockWake?.active == true
+                            ? _lockWake!.canStartManual
+                            : controller?.supportsWake == true &&
+                                controller?.wakeActive != true &&
+                                controller?.cleanupUncertain != true))
+                    ? () => _run(_startManual())
+                    : null,
+            onStop: () => _run(_stopFromControls()),
+            onArmLockWake:
+                _lockWake == null ||
+                        !_voicePreferences.keywordEnabled ||
+                        _askingLockWake ||
+                        _manualStarting ||
+                        _opening ||
+                        controller?.wakeActive == true ||
+                        _lockWake!.active
+                    ? null
+                    : () => _run(_armLockWake()),
+            onStopLockWake:
+                _lockWake == null ? null : () => _run(_lockWake!.stop()),
             microphonePermission: controller?.microphonePermission,
+            onStopWake:
+                controller?.supportsWake == true ? () => _run(_pause()) : null,
+            wakeActive: controller?.wakeActive ?? false,
+            wakeError: controller?.wakeError ?? false,
+            canInterrupt:
+                !_opening &&
+                (_lockWake?.active == true
+                    ? _lockWake!.canInterrupt
+                    : controller?.canInterrupt == true),
             onFaceTap: () {
-              if (_opening || controller == null) return;
-              if (controller.trayVisible) _history?.resetSession();
-              _run(controller.tapFace());
+              if (_opening) return;
+              final lock = _lockWake;
+              if (lock?.active == true && lock!.canInterrupt) {
+                _run(lock.interruptReply());
+              } else if (controller?.canInterrupt == true) {
+                _run(controller!.interruptReply());
+              } else {
+                controller?.tapBackground();
+              }
             },
             onBackgroundTap: () {
               if (!_opening) controller?.tapBackground();
@@ -495,105 +712,5 @@ class _NativeVoiceHomePort implements HomeVoicePort {
       _interruptions = null;
       _noisy = null;
     }
-  }
-}
-
-class _VoiceHomeProfileScreen extends StatefulWidget {
-  const _VoiceHomeProfileScreen({
-    required this.selectedId,
-    required this.onSelect,
-  });
-
-  final String? selectedId;
-  final Future<void> Function(XiaozhiConfig) onSelect;
-
-  @override
-  State<_VoiceHomeProfileScreen> createState() =>
-      _VoiceHomeProfileScreenState();
-}
-
-class _VoiceHomeProfileScreenState extends State<_VoiceHomeProfileScreen> {
-  bool _selecting = false;
-  bool _error = false;
-
-  Future<void> _select(XiaozhiConfig profile) async {
-    if (_selecting) return;
-    setState(() {
-      _selecting = true;
-      _error = false;
-    });
-    try {
-      await widget.onSelect(profile);
-      if (mounted) Navigator.of(context).pop();
-    } catch (_) {
-      if (mounted) setState(() => _error = true);
-    } finally {
-      if (mounted) setState(() => _selecting = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final provider = context.watch<ConfigProvider>();
-    final profiles = provider.xiaozhiConfigs.where(
-      _VoiceHomeScreenState._canUse,
-    );
-    return Scaffold(
-      appBar: AppBar(title: const Text('Hồ sơ cho màn robot')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            const Text('Chọn hồ sơ cho màn robot. App chưa bắt đầu nghe.'),
-            if (provider.loadFailed || _error)
-              const ListTile(
-                title: Text('Không mở hoặc lưu được hồ sơ. Hãy thử lại.'),
-              ),
-            for (final profile in profiles)
-              ListTile(
-                title: Text(profile.name),
-                leading: Icon(
-                  profile.id == widget.selectedId
-                      ? Icons.check_circle_outline
-                      : Icons.chat_bubble_outline,
-                ),
-                enabled: !_selecting && !provider.loadFailed,
-                onTap: () => _select(profile),
-              ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed:
-                  _selecting || provider.loadFailed
-                      ? null
-                      : () {
-                        Navigator.of(context).push<void>(
-                          MaterialPageRoute(
-                            builder: (_) => const XiaozhiOtaScreen(),
-                          ),
-                        );
-                      },
-              child: const Text('Kích hoạt qua OTA'),
-            ),
-            TextButton(
-              onPressed:
-                  _selecting || provider.loadFailed
-                      ? null
-                      : () {
-                        Navigator.of(context).push<void>(
-                          MaterialPageRoute(
-                            builder:
-                                (_) => const SettingsScreen(
-                                  openXiaozhi: true,
-                                  voiceHomeEntry: true,
-                                ),
-                          ),
-                        );
-                      },
-              child: const Text('Cấu hình WebSocket thủ công'),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }

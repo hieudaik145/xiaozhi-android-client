@@ -10,6 +10,7 @@ import 'package:ai_assistant/providers/config_provider.dart';
 import 'package:ai_assistant/providers/conversation_provider.dart';
 import 'package:ai_assistant/providers/theme_provider.dart';
 import 'package:ai_assistant/screens/home_screen.dart';
+import 'package:ai_assistant/screens/settings_screen.dart';
 import 'package:ai_assistant/utils/app_display_text.dart';
 import 'package:ai_assistant/utils/app_locale.dart';
 import 'package:ai_assistant/widgets/conversation_tile.dart';
@@ -123,7 +124,7 @@ void main() {
         expect(find.text('Tìm cuộc trò chuyện'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
-        await tester.tap(find.byType(FloatingActionButton));
+        await tester.tap(find.byTooltip('Tạo trò chuyện Xiaozhi'));
         await tester.pumpAndSettle();
         expect(find.text('Chọn hồ sơ Xiaozhi'), findsOneWidget);
         expect(find.text('Chưa có hồ sơ Xiaozhi'), findsOneWidget);
@@ -134,21 +135,23 @@ void main() {
         Navigator.of(tester.element(find.text('Chọn hồ sơ Xiaozhi'))).pop();
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byIcon(Icons.settings));
+        Navigator.of(
+          tester.element(find.byType(HomeScreen)),
+        ).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
         await tester.pumpAndSettle();
         expect(find.text('Cài đặt'), findsOneWidget);
-        expect(find.text('Chế độ tối'), findsOneWidget);
+        expect(find.text('Giao diện'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
         expect(find.widgetWithText(Tab, 'Dify'), findsNothing);
         expect(find.widgetWithText(Tab, 'MiniMax'), findsNothing);
-        await tester.tap(find.widgetWithText(Tab, 'Xiaozhi'));
+        await tester.tap(find.text('Hồ sơ Xiaozhi'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        await tester.tap(find.text('Thêm dịch vụ'));
+        await tester.tap(find.text('Cấu hình thủ công'));
         await tester.pumpAndSettle();
         expect(find.text('Hủy'), findsOneWidget);
-        expect(find.text('Tên dịch vụ'), findsOneWidget);
+        expect(find.text('Tên hồ sơ'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.ensureVisible(find.text('Hủy'));
         await tester.tap(find.text('Hủy'));
@@ -199,17 +202,21 @@ void main() {
       customMacAddress: 'fixture',
       token: 'synthetic',
     );
-    await tester.tap(find.byIcon(Icons.settings));
+    Navigator.of(
+      tester.element(find.byType(HomeScreen)),
+    ).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(Tab, 'Dify'), findsNothing);
     expect(find.widgetWithText(Tab, 'MiniMax'), findsNothing);
-    await tester.tap(find.widgetWithText(Tab, 'Xiaozhi'));
+    await tester.tap(find.text('Hồ sơ Xiaozhi'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Xiaozhi thử nghiệm'));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.byIcon(Icons.edit_outlined));
     await tester.tap(find.byIcon(Icons.edit_outlined));
     await tester.pumpAndSettle();
-    expect(find.text('Lưu'), findsOneWidget);
+    expect(find.text('Lưu hồ sơ'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.ensureVisible(find.text('Hủy'));
     await tester.tap(find.text('Hủy'));
@@ -219,13 +226,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Xóa'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.ensureVisible(find.text('Hủy'));
-    await tester.tap(find.text('Hủy'));
+    await tester.ensureVisible(find.text('Giữ lại'));
+    await tester.tap(find.text('Giữ lại'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Kích hoạt qua OTA'));
     await tester.tap(find.text('Kích hoạt qua OTA'));
     await tester.pumpAndSettle();
-    expect(find.text('Kích hoạt Xiaozhi qua OTA'), findsOneWidget);
+    expect(find.text('Kích hoạt qua OTA'), findsOneWidget);
     expect(find.text('Địa chỉ OTA (HTTPS)'), findsOneWidget);
     expect(find.text('Bắt đầu kích hoạt'), findsOneWidget);
     expect(tester.takeException(), isNull);

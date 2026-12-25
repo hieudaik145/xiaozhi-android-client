@@ -21,12 +21,34 @@ class RobotAiBootView extends StatelessWidget {
         child: Center(
           child: Semantics(
             label: 'Đang mở RobotAI',
+            excludeSemantics: true,
             liveRegion: true,
-            child: const SizedBox.square(
-              dimension: 216,
-              child: CustomPaint(
-                key: Key('robotai-boot-mark'),
-                painter: _SignalLaunchMark(),
+            child: DefaultTextStyle.merge(
+              style: Theme.of(context).textTheme.bodyMedium!,
+              child: const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox.square(
+                    dimension: 152,
+                    child: CustomPaint(
+                      key: Key('robotai-boot-mark'),
+                      painter: _SignalLaunchMark(),
+                    ),
+                  ),
+                  Text(
+                    'RobotAI',
+                    style: TextStyle(
+                      color: Color(0xfff5f7ff),
+                      fontSize: 26,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  SizedBox(height: 8),
+                  Text(
+                    'Đang mở trợ lý của bạn…',
+                    style: TextStyle(color: Color(0xffaebad1), fontSize: 14),
+                  ),
+                ],
               ),
             ),
           ),

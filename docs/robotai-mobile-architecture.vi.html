@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="Bản đồ kiến trúc RobotAI Mobile: Flutter, Android native, Xiaozhi/HieuAgent, đánh thức và ngắt lời. Tài liệu bàn giao tiếng Việt, chốt theo source B49.">
+<title>RobotAI · Kiến trúc mobile</title>
+<style>
+:root{color-scheme:dark;--bg:#0a0e1a;--panel:#111a2a;--panel2:#162236;--line:#2c3c53;--text:#f5f7ff;--muted:#b7c5d8;--mint:#90f6e7;--lav:#d2bbff;--amber:#ffda9f;--red:#ffad9f}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}a{color:var(--mint);text-underline-offset:4px}a:hover{text-decoration-thickness:2px}a:focus-visible,summary:focus-visible{outline:3px solid var(--amber);outline-offset:5px}p{margin:.45rem 0 1rem}h1,h2,h3{line-height:1.16;letter-spacing:-.025em;margin:0 0 1rem}h1{font-size:clamp(2.5rem,5.2vw,4.9rem);max-width:850px}h2{font-size:clamp(1.75rem,3vw,2.45rem)}h3{font-size:1.12rem}small,.small{font-size:.85rem}strong{font-weight:650}code{font: .85em/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;color:#dbe8ff}ul,ol{padding-left:1.3rem;margin:.5rem 0}li+li{margin-top:.4rem}
+.shell{display:grid;grid-template-columns:220px minmax(0,1fr);max-width:1500px;margin:auto}.side{padding:42px 22px;position:sticky;top:0;align-self:start;height:100vh;border-right:1px solid var(--line)}.brand{font-weight:750;font-size:1.25rem;letter-spacing:-.04em}.brand span{color:var(--mint)}.side-label{font-size:.75rem;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:8px 0 30px}.side nav{display:grid;gap:7px}.side nav a{display:flex;gap:10px;padding:8px 0;font-size:.92rem;text-decoration:none;color:var(--muted)}.side nav a:hover{color:var(--mint)}.side nav b{font-size:.72rem;color:var(--mint);min-width:20px;padding-top:3px}.side .foot{border-top:1px solid var(--line);margin-top:30px;padding-top:18px;font-size:.76rem;color:var(--muted)}
+main{min-width:0;padding:52px clamp(22px,4.4vw,68px) 32px}.eyebrow{text-transform:uppercase;letter-spacing:.13em;font-size:.72rem;font-weight:700;color:var(--mint);margin-bottom:18px}.lead{font-size:1.2rem;max-width:740px;color:var(--muted);margin-top:20px}.pills{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0}.pill{border:1px solid var(--line);padding:6px 10px;border-radius:100px;font-size:.77rem;color:var(--muted)}.pill.ok{color:var(--mint);border-color:#335b5d}.pill.trial{color:var(--amber);border-color:#6d5735}.pill.future{color:var(--lav);border-style:dashed}
+section{padding:50px 0;border-top:1px solid var(--line);scroll-margin-top:20px}header{padding-bottom:42px}.section-head{display:flex;align-items:start;gap:16px;margin-bottom:22px}.number{font-size:.78rem;color:var(--mint);font-weight:750;border:1px solid #335b5d;border-radius:50%;height:36px;min-width:36px;display:grid;place-items:center;margin-top:3px}.section-head p{color:var(--muted);margin:0;max-width:720px}.section-head h2{margin-bottom:9px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.card{border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:22px;min-width:0}.card p:last-child{margin-bottom:0}.card h3{margin-bottom:10px}.muted{color:var(--muted)}.accent{color:var(--mint)}.warn{color:var(--amber)}.note{border-left:3px solid var(--mint);padding:12px 16px;background:#101e2c;margin:18px 0;font-size:.93rem}.note.warn{border-color:var(--amber);background:#241f1b;color:var(--text)}.source{display:inline-block;font-size:.76rem;line-height:1.5;margin:6px 12px 0 0;overflow-wrap:anywhere}.sources{margin-top:14px;padding-top:10px;border-top:1px dashed var(--line)}.sources::before{content:"Nguồn: ";color:var(--muted);font-size:.75rem}
+.diagram{background:#0d1523;border:1px solid var(--line);border-radius:18px;padding:22px;margin:20px 0}.diagram figcaption{margin-top:18px;color:var(--muted);font-size:.85rem}.zone-label{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:14px}.node{background:var(--panel2);border:1px solid #3a506c;border-radius:11px;padding:14px 16px;min-width:0}.node b{display:block;font-size:1rem}.node span{display:block;color:var(--muted);font-size:.84rem;margin-top:4px}.node.local{border-color:#3c7774}.node.cloud{border-color:#6b5689}.node.trial{border-color:#8e754e}.node.future{border-style:dashed}.arrow{text-align:center;color:var(--mint);font-size:1.4rem;line-height:1.3;margin:7px 0}.arrow small{font-size:.73rem;vertical-align:middle;color:var(--muted);padding:0 9px}.arrow.reverse{color:var(--lav)}.stack{display:grid;gap:0}.topology{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,.95fr);gap:20px}.zone{border:1px dashed var(--line);border-radius:12px;padding:16px}.zone.cloud-zone{border-color:#65517a}.bridge{display:grid;gap:10px;margin:14px 0}.bridge div{padding:10px 13px;border-radius:9px;background:#202238;font-size:.85rem}.bridge b{color:var(--lav)}.key{display:flex;flex-wrap:wrap;gap:16px;margin-top:16px;font-size:.76rem;color:var(--muted)}.key i{display:inline-block;width:10px;height:10px;background:var(--mint);border-radius:3px;margin-right:5px}.key i.cloud{background:var(--lav)}.key i.trial{background:var(--amber)}
+.step-list{list-style:none;padding:0;counter-reset:steps;display:grid;gap:0}.step-list li{counter-increment:steps;display:grid;grid-template-columns:32px minmax(0,1fr);gap:12px;position:relative;padding:0 0 22px;margin:0}.step-list li:before{content:counter(steps);display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#203b43;color:var(--mint);font-size:.8rem;font-weight:750;z-index:1}.step-list li:not(:last-child):after{content:"";position:absolute;left:14px;top:28px;bottom:0;border-left:1px solid #406564}.step-list li:last-child{padding-bottom:0}.step-list p{font-size:.9rem;color:var(--muted);margin:.35rem 0 0}.step-list .wire{display:inline-block;font-size:.75rem;border:1px solid #4d416b;border-radius:5px;padding:1px 6px;margin-bottom:4px;color:var(--lav)}
+.state-flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.state-flow .node b{font-size:.96rem}.state-flow .arrow{margin:0;align-self:center}.state-small{font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;color:var(--mint);margin-bottom:6px}.path-row{display:grid;grid-template-columns:1fr 42px 1fr;align-items:center;gap:5px}.path-row .arrow{margin:0}.split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:12px}.split .node.ok{border-color:#4e8c7b}.split .node.no{border-color:#956c55}.split h4{font-size:.8rem;margin:0 0 8px;text-transform:uppercase;letter-spacing:.06em}.split p{font-size:.86rem;margin:5px 0 0;color:var(--muted)}.inline-flow{font-size:.9rem;color:var(--muted)}.inline-flow strong{color:var(--text)}
+.platform-table{width:100%;border-collapse:collapse;font-size:.88rem;margin-top:18px}.platform-table th,.platform-table td{text-align:left;padding:15px 12px;border-bottom:1px solid var(--line);vertical-align:top}.platform-table th{color:var(--muted);font-size:.74rem;letter-spacing:.05em;text-transform:uppercase;background:#131e2f}.platform-table th:first-child{width:25%}.platform-table td:nth-child(2){color:var(--mint)}.platform-table td:nth-child(3){color:#dbc9fa}.platform-table td small{display:block;color:var(--muted);margin-top:5px}
+.module{display:grid;grid-template-columns:42px minmax(0,1fr);gap:14px;padding:18px 0;border-top:1px solid var(--line)}.module:first-child{border-top:0}.module>span{color:var(--mint);font-size:1.5rem;font-weight:650}.module h3{margin:0 0 5px}.module p{margin:0;font-size:.9rem;color:var(--muted)}.module-links{margin-top:5px}.metric{font-size:2.2rem;font-weight:650;letter-spacing:-.04em;color:var(--mint);line-height:1.1}.metric small{font-size:.85rem;letter-spacing:0;color:var(--muted);font-weight:400}.metric-label{font-size:.88rem;margin:10px 0 0}.caption{font-size:.78rem;color:var(--muted);margin-top:10px}.triage{display:grid;gap:10px}.triage>div{display:grid;grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr);gap:10px;font-size:.9rem;padding:13px 0;border-bottom:1px solid var(--line)}.triage>div>span{color:var(--mint)}.triage>div p{margin:0;color:var(--muted)}
+footer{padding:22px 0 10px;color:var(--muted);font-size:.8rem}.skip{position:fixed;top:-80px;left:10px;background:var(--mint);color:var(--bg);z-index:9;padding:10px}.skip:focus{top:10px}
+@media(max-width:1050px){.shell{grid-template-columns:180px minmax(0,1fr)}.side{padding:30px 15px}main{padding:36px 26px}.topology{grid-template-columns:1fr}.grid3{grid-template-columns:1fr}.grid3 .card{display:grid;grid-template-columns:120px minmax(0,1fr);gap:12px}.grid3 .card .caption{grid-column:1/-1}.state-flow{grid-template-columns:1fr}.state-flow .node{padding:12px}.side nav a{font-size:.84rem}}
+@media(max-width:720px){html{scroll-padding-top:12px}.shell{display:block}.side{position:static;height:auto;padding:20px 20px 16px;border-right:0;border-bottom:1px solid var(--line)}.side-label{margin:2px 0 14px}.side nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}.side nav a{font-size:.8rem;padding:6px 0}.side .foot{display:none}main{padding:30px 20px 20px}h1{font-size:2.75rem}.lead{font-size:1.06rem}.pills{margin:20px 0}.pill{font-size:.72rem}.section-head{gap:11px}.number{min-width:30px;height:30px}.grid2,.split{grid-template-columns:1fr}.card{padding:18px}.diagram{padding:16px;margin:18px 0}.zone{padding:13px}.path-row{grid-template-columns:1fr}.path-row .arrow{transform:rotate(90deg);width:35px;justify-self:center;margin:2px 0}.path-row .arrow small{display:none}.platform-table{font-size:.77rem}.platform-table th,.platform-table td{padding:12px 6px}.platform-table th{font-size:.65rem}.platform-table code{font-size:.85em}.module{gap:8px;grid-template-columns:30px 1fr}.triage>div{grid-template-columns:1fr;gap:6px}.triage>div>span{display:none}section{padding:36px 0}.grid3 .card{grid-template-columns:105px 1fr}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{ :root{color-scheme:light;--bg:white;--panel:#f4f7fa;--panel2:#edf4f7;--line:#bdc9d2;--text:#162333;--muted:#42556b;--mint:#006b61;--lav:#63448b;--amber:#79500a}.shell{display:block}.side{display:none}main{padding:0}header{padding-bottom:20px}section{padding:24px 0;break-inside:avoid}h1{font-size:35pt}h2{font-size:22pt}.diagram{background:#f7f9fb;break-inside:avoid}.note,.note.warn,.bridge div{background:#f3f6f8}.node{background:#eef3f7}.step-list li:before{background:#dbeeea}a{color:#006b61}footer{break-inside:avoid}.topology{grid-template-columns:1.3fr 1fr}.grid3{grid-template-columns:repeat(3,1fr)}.grid3 .card{display:block}.skip{display:none}}
+</style>
+</head>
+<body>
+<a class="skip" href="#noi-dung">Đến nội dung</a>
+<div class="shell">
+<aside class="side">
+<div class="brand">ROBOT<span>AI</span></div><div class="side-label">Bản đồ kiến trúc · Mobile</div>
+<nav aria-label="Mục lục">
+<a href="#tong-quan"><b>01</b>Ai làm phần nào?</a>
+<a href="#luong-noi"><b>02</b>Một lượt trò chuyện</a>
+<a href="#danh-thuc"><b>03</b>Đánh thức &amp; mic</a>
+<a href="#ngat-loi"><b>04</b>Ngắt lời B49</a>
+<a href="#da-nen-tang"><b>05</b>Android &amp; iOS</a>
+<a href="#ban-giao"><b>06</b>Đọc code từ đâu?</a>
+<a href="#kiem-chung"><b>07</b>Đã biết &amp; còn thiếu</a>
+</nav>
+<div class="foot">Tài liệu bàn giao<br>Tiếng Việt · 25/12/2026<br><br>Mở offline được.<br>Link mã nguồn cần mạng.</div>
+</aside>
+<main id="noi-dung">
+<header>
+<div class="eyebrow">Architecture handoff / B49 source checkpoint</div>
+<h1>Một robot.<br>Ba lớp phối hợp.</h1>
+<p class="lead">Điện thoại thu, phát và điều phối cuộc trò chuyện. HieuAgent hiểu câu nói và tạo câu trả lời. Flutter nối hai phía thành trải nghiệm robot.</p>
+<div class="pills"><span class="pill ok">Android: đã có triển khai</span><span class="pill trial">B49: thử nghiệm ngắt giọng</span><span class="pill future">iOS: chưa kiểm chứng thiết bị</span></div>
+<div class="note"><strong>Đọc trong 5 phút:</strong> xem sơ đồ 01 → 04. Tiếp nhận code: đọc thêm 05 → 07.<br><span class="muted">Mô tả source <code>8862263</code>, không phải cam kết bản phát hành. B44 là baseline đã nghiệm thu; B49 chưa merge tại thời điểm chốt tài liệu. Skills nằm nhánh riêng, không thuộc kiến trúc này.</span></div>
+</header>
+
+<section id="tong-quan" aria-labelledby="h-tong-quan">
+<div class="section-head"><span class="number">01</span><div><h2 id="h-tong-quan">Ai làm phần nào?</h2><p>Đừng nhầm “nghe tại máy” với “trả lời hoàn toàn tại máy”.</p></div></div>
+<figure class="diagram" aria-label="Sơ đồ các lớp RobotAI và HieuAgent">
+<div class="topology">
+<div class="zone">
+<div class="zone-label">Trong điện thoại · Flutter + Android native</div>
+<div class="node local"><b>Giao diện Flutter</b><span>Home robot · Tin nhắn · Lịch sử · Cài đặt</span></div>
+<div class="arrow" aria-hidden="true">↓ <small>thao tác / phụ đề / trạng thái</small> ↑</div>
+<div class="node local"><b>Bộ điều phối cuộc trò chuyện</b><span>VoiceHomeController + AndroidLockWakeController<br>Quản lý phiên, mic, hủy và lượt nói tiếp</span></div>
+<div class="arrow" aria-hidden="true">↓ <small>cổng audio + sự kiện</small> ↑</div>
+<div class="grid2">
+<div class="node local"><b>Audio native</b><span>AudioRecord → PCM → Opus<br>Opus → PCM → AudioTrack</span></div>
+<div class="node trial"><b>Nhận diện tại máy</b><span>VAD / từ khóa nếu có model<br>B49: ASR xác nhận chen ngang</span></div>
+</div>
+<div class="arrow" aria-hidden="true">⇅ <small>Opus / điều khiển / sự kiện</small></div>
+<div class="node local"><b>Adapter kết nối ở app</b><span>XiaozhiService + WebSocketManager<br>XiaozhiOtaSession đăng ký lần đầu</span></div>
+</div>
+<div class="zone cloud-zone">
+<div class="zone-label">Ngoài điện thoại · dịch vụ của người dùng</div>
+<div class="node cloud"><b>OTA / console kích hoạt</b><span>Nhận đăng ký → mã kích hoạt → cấp hồ sơ WSS/token cho app</span></div>
+<div class="bridge"><div><b>↑ Gửi:</b> hello, listen, Opus, abort<br><b>↓ Nhận:</b> STT, TTS, Opus</div></div>
+<div class="node cloud"><b>Cổng Xiaozhi WebSocket</b><span>Hello / session · nhận Opus · trả STT/TTS</span></div>
+<div class="arrow reverse" aria-hidden="true">⇅ <small>WSS</small></div>
+<div class="node cloud"><b>HieuAgent / Xiaozhi server</b><span>ASR → LLM → TTS<br>Nghe thành chữ → nghĩ → tạo giọng</span></div>
+</div>
+</div>
+<div class="key"><span><i></i>Tại máy</span><span><i class="cloud"></i>Giao tiếp server</span><span><i class="trial"></i>Phụ thuộc cấu hình / thử nghiệm</span></div>
+<figcaption><strong>Luồng tương đương:</strong> UI → controller → audio + XiaozhiService → HieuAgent. Server trả phụ đề và âm thanh; app hiển thị, phát rồi quyết định nghe tiếp. OTA chỉ cấp hồ sơ, không xử lý từng câu hỏi. Bố trí các khối không có nghĩa app tự sở hữu ASR/LLM/TTS của server.</figcaption>
+</figure>
+<div class="grid2">
+<div class="card"><h3>Ba kiểu vào, một server</h3><p class="inline-flow"><strong>Gõ chữ</strong> → <code>listen.detect</code><br><strong>Giữ để nói</strong> → thu đến khi thả<br><strong>Home / gọi robot</strong> → VAD xác định lượt nói</p><p class="muted small">Cùng dùng hồ sơ Xiaozhi. Tin nhắn là màn phụ; Home ưu tiên giọng nói.</p></div>
+<div class="card"><h3>Dữ liệu ở lại điện thoại</h3><p class="muted small">Lịch sử và tìm kiếm offline; phụ đề đã chấp nhận được ghi theo hồ sơ. Token qua <code>CredentialStore</code>, không để chung với văn bản hội thoại.</p><p class="small">Lịch sử đã nhận ≠ mọi âm thanh đã được nghe hết khi người dùng ngắt.</p></div>
+</div>
+<div class="sources"><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/xiaozhi_service.dart" target="_blank" rel="noopener">XiaozhiService</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/xiaozhi_ota_service.dart" target="_blank" rel="noopener">OTA / kích hoạt</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/voice_home_history.dart" target="_blank" rel="noopener">Lưu lịch sử Home</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/credential_store.dart" target="_blank" rel="noopener">CredentialStore</a></div>
+</section>
+
+<section id="luong-noi" aria-labelledby="h-luong-noi">
+<div class="section-head"><span class="number">02</span><div><h2 id="h-luong-noi">Một lượt nói đi qua đâu?</h2><p>Luồng Home có điểm kết thúc câu do client quản lý.</p></div></div>
+<div class="grid2">
+<figure class="diagram" style="margin:0" aria-label="Trình tự một lượt nói Home">
+<ol class="step-list">
+<li><div><strong>Người dùng bắt đầu nói</strong><p>Chạm mặt hoặc từ khóa được chấp nhận. Chờ có lời nói thật; giữ đoạn đầu trong bộ đệm ngắn.</p></div></li>
+<li><div><span class="wire">App → server</span><br><strong>Kết nối và đợi hello</strong><p>Xác thực WSS; chỉ phiên còn hiệu lực được gửi âm thanh.</p></div></li>
+<li><div><span class="wire">listen.start → Opus → listen.stop</span><br><strong>App đóng lượt thu</strong><p>VAD thấy hết câu → gửi frame cuối + stop. Home dùng wire <code>mode: manual</code> dù trải nghiệm tự động.</p></div></li>
+<li><div><span class="wire">Server → app: stt</span><br><strong>Nhận chữ đã nghe</strong><p>Phụ đề người dùng xuất hiện. Trước STT là “Đang nhận diện”; sau đó mới chờ xử lý câu trả lời.</p></div></li>
+<li><div><span class="wire">tts + Opus</span><br><strong>Hiện phụ đề và phát giọng</strong><p><code>tts.sentence_start</code> cung cấp câu; binary Opus được giải mã và đưa vào player.</p></div></li>
+<li><div><strong>Hết audio → nghe tiếp hoặc nghỉ</strong><p>Phải đợi <code>tts.stop</code> và player phát cạn. Theo setting, mở cửa sổ nói tiếp hoặc trở về chờ gọi.</p></div></li>
+</ol>
+<figcaption>Chiều đi: câu nói → audio upload. Chiều về: STT → câu trả lời → phát cạn. Cùng một phiên có thể dùng cho lượt tiếp theo; không đồng nghĩa kết nối luôn mở khi chờ gọi.</figcaption>
+</figure>
+<div>
+<div class="card"><h3>Bốn từ viết tắt quan trọng</h3><p class="small"><strong>VAD:</strong> có giống tiếng nói không?<br><strong>KWS:</strong> có nghe đúng từ đánh thức không?<br><strong>ASR / STT:</strong> người dùng đã nói chữ gì?<br><strong>TTS:</strong> biến câu trả lời thành giọng đọc.</p></div>
+<div class="note warn"><strong>Chỉ số cần đo riêng</strong><br>Hết câu → STT → TTS đầu tiên → PCM thật sự phát. “Đang nghĩ lâu” không tự chứng minh lỗi Android hay do gói dịch vụ rẻ.</div>
+<div class="card"><h3>Nhánh lỗi không được bỏ qua</h3><ul class="small muted"><li>Không có lời nói: không gửi câu rỗng.</li><li>Không hello, mất mạng hoặc quá hạn: đóng phiên, báo lỗi/cho thử lại.</li><li>Dừng mic, đổi hồ sơ, rời màn: vô hiệu callback cũ trước khi dọn audio.</li><li>Dọn mic chưa xác nhận: không hiển thị “đã tắt” giả.</li></ul></div>
+</div>
+</div>
+<div class="sources"><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/android_voice_wake_port.dart#L866" target="_blank" rel="noopener">Endpoint / lượt tiếp</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/xiaozhi_service.dart#L610" target="_blank" rel="noopener">STT / TTS</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/xiaozhi_websocket_manager.dart#L206" target="_blank" rel="noopener">WSS / hello</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/test/xiaozhi_auto_voice_test.dart" target="_blank" rel="noopener">Test lượt thoại</a></div>
+</section>
+
+<section id="danh-thuc" aria-labelledby="h-danh-thuc">
+<div class="section-head"><span class="number">03</span><div><h2 id="h-danh-thuc">Một mic, nhiều trạng thái.</h2><p>Chạm để nói và gọi bằng từ khóa cùng tồn tại, nhưng không mở hai recorder tranh nhau.</p></div></div>
+<figure class="diagram" aria-label="Chu trình chờ đánh thức và trò chuyện">
+<div class="state-flow">
+<div class="node"><div class="state-small">A · Nghỉ thật</div><b>Mic đã dừng</b><span>Không nghe từ khóa.<br>Chạm để bắt đầu.</span></div>
+<div class="node local"><div class="state-small">B · Chờ gọi, nếu bật</div><b>Mic → bộ nhận tại máy</b><span>Không upload âm thanh chờ.<br>Không duy trì wire thoại.</span></div>
+<div class="node local"><div class="state-small">C · Lượt trò chuyện</div><b>Nghe → xử lý → trả lời</b><span>Chỉ audio của lượt được gửi.<br>Nghe tiếp theo cửa sổ cấu hình.</span></div>
+</div>
+<div class="note" style="margin-bottom:0"><strong>A → C:</strong> chạm để nói · <strong>A → B:</strong> bật chờ gọi · <strong>B → C:</strong> từ khóa hoặc chạm · <strong>C → B/A:</strong> hết lượt/hết thời gian · <strong>B/C → A:</strong> Dừng mic.</div>
+<figcaption>Không nói sau khi đánh thức → hết thời gian chờ → quay lại trạng thái chờ phù hợp. Khi native service giữ mic, thao tác chạm chuyển quyền sang lượt nói trên chính recorder đó. Mỗi lần dừng/đổi phiên làm callback cũ mất hiệu lực.</figcaption>
+</figure>
+<div class="grid2">
+<div class="card"><h3>Android native giữ phần khó</h3><p class="muted small"><code>RobotLockWakeService</code> giữ AudioRecord. Dart điều phối qua MethodChannel; chuyển giữa chờ từ khóa, câu lệnh và giữ mic lúc trả lời. Quyền mic, audio focus và thay route đều là điều kiện bắt buộc.</p></div>
+<div class="card"><h3>Khóa màn không phải tắt nguồn</h3><p class="muted small">Chờ gọi khi khóa màn là chế độ opt-in với foreground service + thông báo. Khi tắt nguồn thì không chạy. Không coi chế độ này tương đương trợ lý hệ thống hay đã tối ưu pin trên mọi máy.</p></div>
+</div>
+<div class="note warn"><strong>Giới hạn model:</strong> source checkpoint công khai không kèm model “Robot ơi” đang thử riêng. Không có runtime/model phù hợp → chặn KWS trước khi mở mic; vẫn giữ đường chạm. Tên gọi tùy ý và nhận diện riêng từng người chưa triển khai.</div>
+<div class="sources"><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/android_lock_wake_controller.dart#L64" target="_blank" rel="noopener">Điều phối / ownership</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/android/app/src/main/kotlin/com/lhht/ai_assistant/lockwake/RobotLockWakeService.kt" target="_blank" rel="noopener">Native service</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/test/android_voice_wake_capture_lease_test.dart" target="_blank" rel="noopener">Test quyền sở hữu mic</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/models/voice_preferences.dart" target="_blank" rel="noopener">Tùy chọn giọng nói</a></div>
+</section>
+
+<section id="ngat-loi" aria-labelledby="h-ngat-loi">
+<div class="section-head"><span class="number">04</span><div><h2 id="h-ngat-loi">Ngắt giọng: nghi ngờ trước, cắt sau.</h2><p>B49 giảm ngắt nhầm bằng bước xác nhận local, thay vì cắt ngay khi VAD thấy tiếng động.</p></div></div>
+<div class="pills"><span class="pill trial">Thử nghiệm debug</span><span class="pill trial">Direct face · màn hình trước</span><span class="pill">Không áp dụng tự động cho wake/khóa màn</span></div>
+<figure class="diagram" aria-label="Hai giai đoạn ngắt lời B49">
+<div class="path-row">
+<div class="node trial"><b>① AEC + VAD đề cử</b><span>AEC giảm vọng loa; 12 frame tiếng nói trực tiếp tạo ứng viên. Chưa abort.</span></div>
+<div class="arrow" aria-hidden="true">→</div>
+<div class="node trial"><b>② Giảm giọng còn 30%</b><span>Hạ gain player đang sở hữu. Không pause queue, không đổi âm lượng hệ thống.</span></div>
+</div>
+<div class="arrow" aria-hidden="true">↓ <small>PCM từ mic hiện có · không mở mic mới</small></div>
+<div class="node trial"><b>③ ASR offline + kiểm tra từ vựng</b><span>Đọc cửa sổ âm thanh 1,4 giây. Chấp nhận ≥2 từ khác nhau hoặc từ dừng ngắn; loại một số lời xác nhận đơn giản.</span></div>
+<div class="split">
+<div class="node no"><h4>Không đạt / quá hạn / phiên cũ</h4><b>Khôi phục gain, tiếp tục nói</b><p>Không abort. Hủy ứng viên nếu player đã phát cạn, mất AEC, bị chạm ngắt hay đổi owner. Watchdog native giúp phục hồi.</p></div>
+<div class="node ok"><h4>Đạt + vẫn đúng phiên</h4><b>Dừng loa → abort → nghe câu mới</b><p>Xóa hàng đợi phát cũ; gửi abort tốt nhất có thể. Giữ đầu câu trong RAM để đưa vào lượt mới đúng một lần.</p></div>
+</div>
+<figcaption><strong>Luồng tương đương:</strong> VAD chỉ đề cử → giảm âm lượng tạm → ASR xác nhận → kiểm lại owner/generation → ngắt hoặc phục hồi. Deadline xác nhận 1,8 giây; watchdog native khoảng 1,9 giây. Không lưu audio/transcript của bước xác nhận.</figcaption>
+</figure>
+<div class="grid2">
+<div class="card"><h3>Chạm mặt vẫn là đường chắc chắn hơn</h3><p class="muted small">Đang trả lời/đang xử lý → chạm để ngắt, không chờ ASR. Sau khi dừng phát an toàn, mở lượt nói tiếp. Chạm nền hiện điều khiển; nút Dừng mic kết thúc phiên.</p></div>
+<div class="card"><h3>Ba điều B49 chưa chứng minh</h3><p class="small muted">Không biết “đúng chủ nhân”. Không hiểu ý định chen ngang đầy đủ. Không bảo đảm TV/giọng người khác hoặc mọi tiếng ồn đều bị loại.</p><p class="small"><strong>Thiếu verifier → không tự cắt</strong>, không lùi về cắt chỉ bằng VAD.</p></div>
+</div>
+<div class="note warn"><strong>Abort không có xác nhận từ server.</strong> Giao thức hiện không có turn ID/abort ACK đủ để phân biệt tuyệt đối gói cũ đến muộn. App chặn gói cũ theo trạng thái và STT mới, nhưng không khẳng định ngữ cảnh HieuAgent đã được cắt đúng.</div>
+<div class="sources"><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/android_voice_wake_port.dart#L504" target="_blank" rel="noopener">Candidate / kiểm owner / kết quả</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/android/app/src/bargeLocal/java/com/lhht/ai_assistant/lockwake/RobotBargeVerifier.java" target="_blank" rel="noopener">ASR offline</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/android/app/src/main/java/com/lhht/ai_assistant/lockwake/RobotBargeLexical.java" target="_blank" rel="noopener">Tiêu chí từ vựng</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/xiaozhi_service.dart#L1147" target="_blank" rel="noopener">Abort best-effort</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/ROBOTAI-B49-BARGE-VERIFY.vi.md" target="_blank" rel="noopener">Hợp đồng & bằng chứng B49</a></div>
+</section>
+
+<section id="da-nen-tang" aria-labelledby="h-da-nen-tang">
+<div class="section-head"><span class="number">05</span><div><h2 id="h-da-nen-tang">Dùng chung nền, không giả định ngang tính năng.</h2><p>Flutter giúp tái sử dụng giao diện và luồng. Audio thời gian thực vẫn phụ thuộc hệ điều hành.</p></div></div>
+<table class="platform-table"><caption class="small muted" style="text-align:left;margin-bottom:8px">Phạm vi tại source checkpoint, không phải ma trận hỗ trợ phát hành.</caption><thead><tr><th>Lớp</th><th>Android</th><th>iOS</th></tr></thead><tbody>
+<tr><td>UI, hồ sơ, lịch sử</td><td>Flutter/Dart đã dùng<small>Home, chat, tìm offline, OTA</small></td><td>Có mã dùng chung<small>Chưa nghiệm thu UI/plugin trên iPhone</small></td></tr>
+<tr><td>Giao thức Xiaozhi</td><td>Dart WSS + Opus<small>Luồng đã kiểm thử</small></td><td>Có thể tái dùng logic<small>Chưa xác nhận build/runtime đầy đủ</small></td></tr>
+<tr><td>Thu/phát cơ bản</td><td>AudioRecord / AudioTrack<small>Đã chạy trên máy ARM64 thật</small></td><td>Có cấu hình audio-session/plugin<small>Cần kiểm quyền, route, interruption và phát cạn</small></td></tr>
+<tr><td>Wake / khóa màn</td><td>Native service + model tùy chọn<small>Cần cấp quyền và opt-in</small></td><td>Chưa có triển khai tương đương<small>Không mang foreground service Android sang iOS</small></td></tr>
+<tr><td>B49 tự ngắt giọng</td><td>Thử nghiệm AEC + local verifier<small>Chỉ đường foreground đã nêu</small></td><td>Chưa có<small>Cần thiết kế native/AEC/lifecycle riêng</small></td></tr>
+</tbody></table>
+<div class="note"><strong>Ranh giới mở rộng:</strong> giữ UI và nghiệp vụ trong Dart; nối native qua <code>HomeVoicePort</code>, <code>VoiceWakeCapture</code>, <code>VoiceWakePlayback</code>. Đây là các cổng đang có, chưa phải kiến trúc provider độc lập hoàn toàn: controller vẫn dùng kiểu sự kiện Xiaozhi.</div>
+<div class="node future"><b>Chưa triển khai: local LLM / local hội thoại toàn phần</b><span>Không có router “câu dễ xử lý tại máy, câu khó gửi cloud” trong checkpoint. Ý tưởng này đang dừng ở đánh giá, không phải hạng mục bàn giao đã xong.</span></div>
+<div class="sources"><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/voice_home_controller.dart#L29" target="_blank" rel="noopener">HomeVoicePort</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/android_voice_wake_port.dart#L20" target="_blank" rel="noopener">Audio ports</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/utils/audio_util.dart#L68" target="_blank" rel="noopener">AudioSession</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/ios/Runner/AppDelegate.swift" target="_blank" rel="noopener">iOS runner</a></div>
+</section>
+
+<section id="ban-giao" aria-labelledby="h-ban-giao">
+<div class="section-head"><span class="number">06</span><div><h2 id="h-ban-giao">Người mới đọc code theo thứ tự này.</h2><p>Mỗi điểm vào trả lời một câu hỏi. Link chốt đúng revision, không trôi theo nhánh.</p></div></div>
+<div class="module"><span>1</span><div><h3>Người dùng đang ở trạng thái nào?</h3><p>Screen nối view với hai controller. Phân biệt foreground Home với native lock-wake.</p><div class="module-links"><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/screens/voice_home_screen.dart" target="_blank" rel="noopener">voice_home_screen.dart</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/voice_home_controller.dart" target="_blank" rel="noopener">voice_home_controller.dart</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/android_lock_wake_controller.dart" target="_blank" rel="noopener">android_lock_wake_controller.dart</a></div></div></div>
+<div class="module"><span>2</span><div><h3>Ai đang giữ mic, ai được phát?</h3><p>Capture lease, state native và playback owner. Dừng xong mới chuyển màn/đổi hồ sơ.</p><div class="module-links"><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/android_voice_wake_port.dart" target="_blank" rel="noopener">android_voice_wake_port.dart</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/android/app/src/main/kotlin/com/lhht/ai_assistant/lockwake/RobotLockWakeService.kt" target="_blank" rel="noopener">RobotLockWakeService.kt</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/utils/audio_util.dart" target="_blank" rel="noopener">audio_util.dart</a></div></div></div>
+<div class="module"><span>3</span><div><h3>Cái gì đi lên server?</h3><p>OTA cấp cấu hình; WebSocketManager giữ kết nối; XiaozhiService giữ giao thức lượt thoại.</p><div class="module-links"><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/xiaozhi_ota_service.dart" target="_blank" rel="noopener">xiaozhi_ota_service.dart</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/xiaozhi_websocket_manager.dart" target="_blank" rel="noopener">xiaozhi_websocket_manager.dart</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/xiaozhi_service.dart" target="_blank" rel="noopener">xiaozhi_service.dart</a></div></div></div>
+<div class="module"><span>4</span><div><h3>Những gì được lưu, được tìm lại?</h3><p>History nhận phụ đề hợp lệ; provider lưu hội thoại. Tìm không dấu và đọc lịch sử không cần mạng.</p><div class="module-links"><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/voice_home_history.dart" target="_blank" rel="noopener">voice_home_history.dart</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/providers/conversation_provider.dart" target="_blank" rel="noopener">conversation_provider.dart</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/utils/offline_history_search.dart" target="_blank" rel="noopener">offline_history_search.dart</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/credential_store.dart" target="_blank" rel="noopener">credential_store.dart</a></div></div></div>
+<div class="module"><span>5</span><div><h3>Sửa xong phải kiểm điều gì?</h3><p>Giữ cùng mic, hủy start trễ, không gửi câu rỗng, stale callback không cắt lượt mới, reject thì phục hồi player.</p><div class="module-links"><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/test/android_voice_wake_port_test.dart" target="_blank" rel="noopener">Test state / barge / restore</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/test/android_lock_wake_controller_test.dart" target="_blank" rel="noopener">Test native bridge</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/test/xiaozhi_auto_voice_test.dart" target="_blank" rel="noopener">Test hello / stop / drain</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/test/voice_home_history_test.dart" target="_blank" rel="noopener">Test history</a><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/ROBOTAI-B49-BARGE-VERIFY.vi.md" target="_blank" rel="noopener">Lệnh build/test + opt-in B49</a></div></div></div>
+<div class="grid2" style="margin-top:20px"><div class="card"><h3>Ba bất biến cần giữ</h3><ol class="small"><li>Một owner hợp lệ cho mic và phiên hiện tại.</li><li>Kết quả async phải kiểm generation trước khi gây tác động.</li><li>Không xác nhận được an toàn → không tự mở mic / không tự abort.</li></ol></div><div class="card"><h3>Log để chẩn đoán, không thu nội dung</h3><p class="small muted">Dùng marker và thời gian: mic sẵn sàng → candidate → lexical accept/reject → abort ready → STT → PCM → drain. Không thêm transcript, token hay âm thanh vào log thường.</p><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/lib/services/voice_wake_diagnostics.dart" target="_blank" rel="noopener">Danh mục marker</a></div></div>
+</section>
+
+<section id="kiem-chung" aria-labelledby="h-kiem-chung">
+<div class="section-head"><span class="number">07</span><div><h2 id="h-kiem-chung">Biết rõ phần nào đã được kiểm.</h2><p>Số test và một lần nghe tốt không thay thế kiểm nghiệm chất lượng dài hạn.</p></div></div>
+<div class="grid3">
+<div class="card"><div class="metric">358 <small>pass</small></div><div class="metric-label">Flutter trên source public</div><div class="caption">12 test tùy chọn/live skip. Debug + profile build được; chưa test âm học bản public.</div></div>
+<div class="card"><div class="metric">2 / 5 / 2</div><div class="metric-label">9 ứng viên trên máy thật</div><div class="caption">2 ngắt thành công · 5 bị loại · 2 hủy khi audio phát cạn. Đây là bản private B49, không phải APK public.</div></div>
+<div class="card"><div class="metric">63–96 <small>ms</small></div><div class="metric-label">Decode ASR local trong trial</div><div class="caption">Không phải tổng độ trễ ngắt. Từ ứng viên đến ngắt khoảng 1,3 giây, gồm chờ cửa sổ xác nhận.</div></div>
+</div>
+<div class="sources"><a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/blob/8862263494c5a3db19f8f016690334e41ea0c957/ROBOTAI-B49-BARGE-VERIFY.vi.md" target="_blank" rel="noopener">Biên bản kiểm chứng nguồn, build và handset</a></div>
+<h3 style="margin-top:28px">Nếu có lỗi, bắt đầu đúng lớp</h3>
+<div class="triage">
+<div><strong>Nói rồi phụ đề sai</strong><span>→</span><p>So audio capture/VAD/đầu-cuối câu với ASR server. So sánh giữ để nói và Home; chưa quy lỗi riêng một phía.</p></div>
+<div><strong>Phụ đề đúng, trả lời sai/chậm</strong><span>→</span><p>Xem ngữ cảnh, LLM/TTS và thời gian server. Tách mốc nhận STT, TTS đầu và PCM phát.</p></div>
+<div><strong>Gọi từ khóa không tỉnh</strong><span>→</span><p>Xem model/KWS, threshold, mic owner. Không phải cùng lỗi với ASR câu hỏi.</p></div>
+<div><strong>Tiếng động làm robot ngắt</strong><span>→</span><p>Xem AEC → VAD candidate → ASR verdict → owner. Kiểm noise/TV thực tế, không chỉ giảm ngưỡng.</p></div>
+</div>
+<div class="grid2" style="margin-top:24px">
+<div class="card"><h3>Trước khi phát hành rộng</h3><ul class="small muted"><li>Kiểm tiếng ồn dài, TV/người khác, câu ngắn và mất đầu âm.</li><li>Đo pin/CPU, audio route, lifecycle, restore gain và chất lượng nhiều lượt.</li><li>Kiểm toàn APK trên Android 16 KB; máy thử hiện tại là 4 KB.</li><li>Rà soát license/runtime/model. Source public không đồng nghĩa APK private được phân phối.</li></ul></div>
+<div class="card"><h3>Không nằm trong phạm vi</h3><ul class="small muted"><li>Không có xác nhận server abort/turn ID đầy đủ.</li><li>Chưa chứng minh B49 trên iPhone hoặc mọi Android.</li><li>Chưa có local LLM thay HieuAgent.</li><li>Không bao gồm Skills, trang phục hay thiết kế UI mới.</li></ul></div>
+</div>
+</section>
+
+<footer>
+<strong>RobotAI Mobile · Tài liệu bàn giao kiến trúc</strong><br>
+Nguồn chốt: <a class="source" href="https://github.com/hieudaik145/xiaozhi-android-client/commit/8862263494c5a3db19f8f016690334e41ea0c957" target="_blank" rel="noopener">8862263494c5a3db19f8f016690334e41ea0c957</a><br>
+Cập nhật: 25/12/2026 · Một HTML tự chứa, không tải script/font/asset từ mạng.<br>
+Khi sửa kiến trúc: cập nhật sơ đồ + text tương đương + bằng chứng và revision; không biến đề xuất thành trạng thái “đã làm”.
+</footer>
+</main></div>
+</body></html>

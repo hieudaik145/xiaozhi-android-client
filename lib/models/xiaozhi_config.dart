@@ -45,6 +45,8 @@ class XiaozhiConfig {
     String? websocketUrl,
     String? macAddress,
     String? token,
+    String? clientId,
+    bool clearClientId = false,
   }) {
     return XiaozhiConfig(
       id: id,
@@ -52,7 +54,7 @@ class XiaozhiConfig {
       websocketUrl: websocketUrl ?? this.websocketUrl,
       macAddress: macAddress ?? this.macAddress,
       token: token ?? this.token,
-      clientId: clientId,
+      clientId: clearClientId ? null : clientId ?? this.clientId,
       otaEndpoint: otaEndpoint,
     );
   }

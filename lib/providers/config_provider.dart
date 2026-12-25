@@ -18,6 +18,7 @@ class ConfigProvider extends ChangeNotifier {
   static const voiceHomeAutoListenKey = 'robotai.voiceHome.autoListen.v1';
   final CredentialStore _credentials;
   final List<XiaozhiConfig> _xiaozhiConfigs = [];
+  String? selectedVoiceHomeId;
   bool _isLoaded = false;
   bool _loadFailed = false;
   bool _disposed = false;
@@ -91,6 +92,7 @@ class ConfigProvider extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       _xiaozhiConfigs.addAll(await _loadXiaozhi(prefs));
+      selectedVoiceHomeId = prefs.getString(voiceHomeProfileKey);
     } catch (_) {
       // Fail closed; profiles cannot be replaced while secure storage is locked.
       _loadFailed = true;
@@ -207,6 +209,7 @@ class ConfigProvider extends ChangeNotifier {
     String websocketUrl, {
     String? customMacAddress,
     String token = '',
+    String? clientId,
   }) async {
     _validateEndpoint(
       websocketUrl,
@@ -219,6 +222,7 @@ class ConfigProvider extends ChangeNotifier {
       websocketUrl: websocketUrl,
       macAddress: customMacAddress ?? await _getDeviceMacAddress(),
       token: token,
+      clientId: clientId,
     );
     await _putXiaozhi(config, create: true);
   }
@@ -254,6 +258,21 @@ class ConfigProvider extends ChangeNotifier {
       create: previous == null,
     );
   }
+
+  Future<void> selectVoiceHomeProfile(XiaozhiConfig expected) =>
+      _serial(() async {
+        final current =
+            _xiaozhiConfigs.where((p) => p.id == expected.id).firstOrNull;
+        if (!identical(current, expected)) throw const XiaozhiProfileChanged();
+        final prefs = await SharedPreferences.getInstance();
+        if (selectedVoiceHomeId != expected.id) {
+          await _writeVoiceConsent(prefs, false);
+          if (!await prefs.setString(voiceHomeProfileKey, expected.id))
+            throw StateError('Không chọn được hồ sơ.');
+          selectedVoiceHomeId = expected.id;
+          _changed();
+        }
+      });
 
   Future<void> updateXiaozhiConfig(XiaozhiConfig config) async {
     if (config.otaEndpoint != null) {

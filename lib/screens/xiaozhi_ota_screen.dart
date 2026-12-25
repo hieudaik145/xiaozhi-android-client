@@ -1,3 +1,5 @@
+import '../models/xiaozhi_config.dart';
+import '../design/robot_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -25,6 +27,7 @@ class _XiaozhiOtaScreenState extends State<XiaozhiOtaScreen> {
   String? _error;
   bool _saving = false;
   bool _saved = false;
+  XiaozhiConfig? _savedProfile;
 
   bool _active(XiaozhiOtaSession session) =>
       mounted && identical(_attempt, session);
@@ -64,7 +67,13 @@ class _XiaozhiOtaScreenState extends State<XiaozhiOtaScreen> {
       });
       await profiles.saveXiaozhiEnrollment(result);
       if (!_active(session)) return;
-      setState(() => _saved = true);
+      setState(() {
+        _saved = true;
+        _savedProfile =
+            profiles.xiaozhiConfigs
+                .where((p) => p.otaEndpoint == result.otaEndpoint.toString())
+                .firstOrNull;
+      });
     } on XiaozhiOtaException catch (error) {
       if (_active(session)) setState(() => _error = error.message);
     } catch (_) {
@@ -102,91 +111,127 @@ class _XiaozhiOtaScreenState extends State<XiaozhiOtaScreen> {
     super.dispose();
   }
 
+  Future<void> _useOnHome() async {
+    final profile = _savedProfile;
+    if (profile == null || _saving) return;
+    setState(() => _saving = true);
+    try {
+      await context.read<ConfigProvider>().selectVoiceHomeProfile(profile);
+      if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
+    } catch (_) {
+      if (mounted)
+        setState(
+          () =>
+              _error =
+                  'Không chọn được hồ sơ. Hãy mở danh sách hồ sơ và thử lại.',
+        );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) {
-    return PopScope(
-      canPop: !_saving,
-      child: Scaffold(
-        appBar: AppBar(title: const Text('Kích hoạt Xiaozhi qua OTA')),
-        body: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            const Text(
-              'RobotAI tạo mã thiết bị riêng cho bản cài này. Bạn tự nhập mã '
-              'trên trang quản trị; ứng dụng không đăng nhập thay bạn.',
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: RobotPage(
+      title: 'Kích hoạt qua OTA',
+      children: [
+        if (_saved) ...[
+          const RobotEmpty(
+            title: 'Đã thêm trợ lý',
+            message: 'Hồ sơ đã được lưu an toàn.',
+            icon: Icons.check_circle_outline,
+          ),
+          if (_savedProfile != null)
+            RobotNotice(
+              _savedProfile!.name,
+              'Chọn cho màn robot. Thao tác này không tự bật mic.',
             ),
-            const SizedBox(height: 18),
-            TextField(
-              key: const Key('ota-endpoint'),
-              controller: _endpoint,
-              enabled: _attempt == null && !_saved,
-              autocorrect: false,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                labelText: 'Địa chỉ OTA (HTTPS)',
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (_code case final code?)
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Mã kích hoạt'),
-                      SelectableText(
-                        code,
-                        key: const Key('ota-activation-code'),
-                        style: Theme.of(context).textTheme.headlineLarge,
-                      ),
-                      const Text(
-                        'Xiaozhi → Thêm thiết bị → nhập mã. '
-                        'Giữ trang này để RobotAI tự kiểm tra sau khi bạn nhập.',
-                      ),
-                    ],
-                  ),
+          if (_error != null)
+            RobotNotice('Chưa thể tiếp tục', _error!, error: true),
+        ] else ...[
+          const RobotNotice(
+            'Kết nối trợ lý của bạn',
+            'Ứng dụng tạo định danh riêng. Bạn tự nhập mã trên trang quản trị.',
+          ),
+          TextField(
+            key: const Key('ota-endpoint'),
+            controller: _endpoint,
+            enabled: _attempt == null,
+            autocorrect: false,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(labelText: 'Địa chỉ OTA (HTTPS)'),
+          ),
+          const SizedBox(height: 16),
+          if (_code case final code?)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('MÃ KÍCH HOẠT'),
+                    SelectableText(
+                      code,
+                      key: const Key('ota-activation-code'),
+                      style: Theme.of(context).textTheme.headlineLarge,
+                    ),
+                    const Text(
+                      'Xiaozhi → Thêm thiết bị → nhập mã. Giữ trang này để tự kiểm tra.',
+                    ),
+                  ],
                 ),
               ),
-            if (_attempt != null) ...[
-              const LinearProgressIndicator(),
-              const SizedBox(height: 10),
-              Text(
-                _saving
-                    ? 'Đang lưu hồ sơ an toàn…'
-                    : _code == null
-                    ? 'Đang kiểm tra máy chủ OTA…'
-                    : 'Đang chờ bạn kích hoạt (tối đa 10 phút)…',
-              ),
-              if (!_saving)
-                TextButton(onPressed: _cancel, child: const Text('Dừng chờ')),
-            ],
-            if (_error case final error?) ...[
-              const SizedBox(height: 12),
-              Text(
-                error,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ],
-            if (_saved) ...[
-              const Text(
-                'Đã lưu hồ sơ Xiaozhi. Chọn hồ sơ vừa thêm trên màn hình '
-                'tạo trò chuyện, rồi gửi thử một tin nhắn.',
-              ),
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Xong'),
-              ),
-            ] else if (_attempt == null)
-              FilledButton(
+            ),
+          if (_attempt != null) ...[
+            const SizedBox(height: 16),
+            const LinearProgressIndicator(),
+            const SizedBox(height: 12),
+            Text(
+              _saving
+                  ? 'Đang lưu hồ sơ an toàn…'
+                  : _code == null
+                  ? 'Đang kiểm tra máy chủ OTA…'
+                  : 'Đang chờ bạn kích hoạt (tối đa 10 phút)…',
+            ),
+          ],
+          if (_error != null)
+            RobotNotice('Chưa hoàn tất', _error!, error: true),
+        ],
+      ],
+      footer:
+          _saved
+              ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      key: const Key('ota-use-home'),
+                      onPressed:
+                          _saving || _savedProfile == null ? null : _useOnHome,
+                      child: Text(
+                        _saving ? 'Đang chọn…' : 'Dùng trên màn robot',
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed:
+                        _saving ? null : () => Navigator.of(context).pop(),
+                    child: const Text('Xong'),
+                  ),
+                ],
+              )
+              : _attempt == null
+              ? FilledButton(
                 key: const Key('ota-enroll'),
                 onPressed: _start,
                 child: Text(_error == null ? 'Bắt đầu kích hoạt' : 'Thử lại'),
+              )
+              : OutlinedButton(
+                onPressed: _saving ? null : _cancel,
+                child: const Text('Dừng chờ'),
               ),
-          ],
-        ),
-      ),
-    );
-  }
+    ),
+  );
 }

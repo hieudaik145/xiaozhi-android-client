@@ -41,13 +41,17 @@ void main() {
       RobotAiBootView.background,
     );
     expect(tester.getSize(background), const Size(320, 568));
-    expect(tester.getCenter(mark), tester.getCenter(background));
+    expect(tester.getCenter(mark).dx, tester.getCenter(background).dx);
+    expect(
+      tester.getCenter(mark).dy,
+      lessThan(tester.getCenter(background).dy),
+    );
     try {
       expect(find.bySemanticsLabel('Đang mở RobotAI'), findsOneWidget);
     } finally {
       semantics.dispose();
     }
-    expect(find.text('RobotAI'), findsNothing);
+    expect(find.text('RobotAI'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.byKey(const Key('voice-home-face')), findsNothing);
     await tester.tap(mark, warnIfMissed: false);

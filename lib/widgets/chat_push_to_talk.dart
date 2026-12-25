@@ -100,19 +100,16 @@ class _ChatPushToTalkState extends State<ChatPushToTalk> {
         opening || recording || phase == ChatPushToTalkPhase.cancelling;
     final wantsCancel = mayAbort && _swipeCancel;
     final colors = Theme.of(context).colorScheme;
-    final signal = widget.signalPalette;
-    final ink = signal ? const Color(0xfff4f7ff) : colors.onSurface;
-    final quietInk = signal ? const Color(0xffaebad1) : colors.onSurfaceVariant;
-    final accent = signal ? const Color(0xff90f6e7) : colors.primary;
-    final danger = signal ? const Color(0xffffada9) : colors.error;
-    final surface = signal ? const Color(0xff11182a) : colors.surfaceContainer;
-    final liveSurface =
-        signal ? const Color(0xff172b34) : colors.primaryContainer;
-    final liveInk = signal ? accent : colors.onPrimaryContainer;
-    final cancelSurface =
-        signal ? const Color(0xff2b1e2d) : colors.errorContainer;
-    final cancelInk = signal ? danger : colors.onErrorContainer;
-    final border = signal ? const Color(0xff35425d) : colors.outlineVariant;
+    final ink = colors.onSurface;
+    final quietInk = colors.onSurfaceVariant;
+    final accent = colors.primary;
+    final danger = colors.error;
+    final surface = colors.surfaceContainer;
+    final liveSurface = colors.primaryContainer;
+    final liveInk = colors.onPrimaryContainer;
+    final cancelSurface = colors.errorContainer;
+    final cancelInk = colors.onErrorContainer;
+    final border = colors.outlineVariant;
     final status = switch (phase) {
       _ when wantsCancel => 'Thả tay để hủy',
       ChatPushToTalkPhase.idle =>

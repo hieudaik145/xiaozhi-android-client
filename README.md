@@ -1,255 +1,209 @@
-<div align="center">
-  <a href="./README.md">中文</a> | 
-  <a href="./README_EN.md">English</a> | 
-  <a href="./README_VI.md">Tiếng Việt</a> |
-  <a href="./yuandan-update.md">元旦更新</a>
-</div>
+# RobotAI Mobile
 
-<h1 align="center">小智 AI 助手 · 全端客户端</h1>
+**Trợ lý AI trên điện thoại, ưu tiên trò chuyện tự nhiên bằng giọng nói tiếng Việt.**
 
-<p align="center">
-  <b>Android · iOS · HarmonyOS · Web · Windows · macOS · Linux</b><br>
-  <sub>基于小智AI的实时语音对话应用 · 支持实时语音交互与文字对话</sub>
-</p>
+[Tiếng Việt (tài liệu chính)](README.md) · [English quick start](README_EN.md) · [Architecture HTML](docs/robotai-mobile-architecture.vi.html)
 
-<p align="center">
-  <a href="https://github.com/TOM88812/xiaozhi-android-client/releases/latest">
-    <img src="https://img.shields.io/github/v/release/TOM88812/xiaozhi-android-client?style=flat-square&logo=github&color=blue" alt="Release"/>
-  </a>
-  <a href="https://opensource.org/licenses/Apache-2.0">
-    <img src="https://img.shields.io/badge/License-Apache_2.0-green.svg?style=flat-square" alt="License: Apache-2.0"/>
-  </a>
-  <a href="https://github.com/TOM88812/xiaozhi-android-client/stargazers">
-    <img src="https://img.shields.io/github/stars/TOM88812/xiaozhi-android-client?style=flat-square&logo=github" alt="Stars"/>
-  </a>
-  <a href="https://github.com/TOM88812/xiaozhi-android-client/releases/latest">
-    <img src="https://img.shields.io/github/downloads/TOM88812/xiaozhi-android-client/total?style=flat-square&logo=github&color=52c41a&maxAge=86400" alt="Download"/>
-  </a>
-  <a href="https://jtai.lhht.cc/wiki.html">
-    <img src="https://img.shields.io/badge/文档-Wiki-yellow?style=flat-square&logo=wikipedia">
-  </a>
-</p>
+RobotAI là một Flutter client phát triển từ [xiaozhi-android-client](https://github.com/TOM88812/xiaozhi-android-client). Điện thoại đóng vai trò robot: nghe câu hỏi, hiển thị biểu cảm/phụ đề, phát câu trả lời và cho phép ngắt lời. Máy chủ Xiaozhi của bạn xử lý nhận dạng lời nói (STT/ASR), suy luận (LLM) và tổng hợp giọng nói (TTS). Repo này **không chứa máy chủ AI** và không cung cấp tài khoản hay API key.
 
-> **🎉 新版本已发布，敬请体验！**
-> Flutter iOS 与 Android 回音消除已实现，~~欢迎大家 PR~~。
-> Dify 支持发送图片交互，可添加多个小智智能体到聊天列表。
-> 觉得项目对您有用的，可以赞赏一下 —— 您的每一次赞赏都是我前进的动力。
+> **Trạng thái:** tài liệu cho checkpoint mã nguồn công khai B49 (PR #10 vào `develop`). Android là nền tảng đã tập trung triển khai. B44 là baseline đã nghiệm thu trên thiết bị; B49 bổ sung thí nghiệm xác nhận lời chen ngang. Build công khai không chứa model wake tiếng Việt và bộ ASR thử nghiệm riêng, nên không giống đầy đủ APK B49 private. Chưa phải bản release hoặc cam kết tương thích iOS/Android 16 KiB.
 
----
+## 1. RobotAI có gì?
 
-## 📌 版本导览
+| Năng lực | Trạng thái ở checkpoint công khai |
+| --- | --- |
+| Màn robot mặc định, biểu cảm, phụ đề | Chạm mặt để nói khi nghỉ; điều khiển bằng chạm nền, không cần mở chat để nói. |
+| Trò chuyện bằng giọng nói | Thu mic, VAD phát hiện lời nói và khoảng lặng tại máy, gửi Opus qua WebSocket; server trả STT/TTS. Có nghe tiếp sau câu trả lời. |
+| Ngắt lời khi robot đang nghĩ/nói | Chạm mặt robot để dừng phát/thử hủy lượt cũ và nói tiếp. Ngắt bằng giọng nói tự động B49 là thí nghiệm tùy chọn; xem mục 5. |
+| Nhắn tin và lịch sử offline | Chat văn bản, giữ để nói; tìm tin cũ có/không dấu, đọc được cả lịch sử nhà cung cấp đã ngừng hỗ trợ. |
+| Cấu hình Xiaozhi | Nhiều hồ sơ, kích hoạt OTA hoặc nhập WebSocket thủ công; chọn hồ sơ cho Home; kiểm tra kết nối riêng không mở mic. |
+| Đánh thức tại máy | Debug Android có đường thử nghiệm **Hey Robot** nếu chuẩn bị KWS-only; có thể bật chờ khi khóa màn theo quyền và thời hạn. Không có model “Robot ơi” private trong repo. |
+| Đa nền tảng | Flutter/Dart dùng chung; Android có native audio/wake; iOS có project nhưng chưa build và kiểm thử tương đương B49. Các nền tảng khác không nằm trong phạm vi nghiệm thu. |
 
-<table>
-  <tr>
-    <!-- 左侧卡片 -->
-    <td align="center" valign="top" style="padding-right: 20px;">
-      <table>
-        <tr>
-          <td align="center" valign="middle" height="300">
-            <a href="https://www.bilibili.com/video/BV178EqzAEFf" target="_blank">
-              <img src="v3.jpg" alt="新版" style="height: 300px; width: auto; max-width: 100%;"/>
-            </a>
-          </td>
-        </tr>
-        <tr>
-          <td align="center" valign="top">
-            <small>
-              可自行打包APK、IOS、WEB、PC、鸿蒙 HAP 版本<br>
-              <a href="https://www.bilibili.com/video/BV1fgXvYqE61" style="color: red; text-decoration: none;">观看 demo 视频点击跳转</a>
-            </small>
-          </td>
-        </tr>
-      </table>
-    </td>
-    <td align="center" valign="top">
-      <table>
-        <tr>
-          <td align="center" valign="middle" height="300">
-            <img src="ohos-v1.jpg" alt="ohos-v1" style="height: 300px; width: auto; max-width: 100%;"/>
-          </td>
-        </tr>
-        <tr>
-          <td align="center" valign="top">
-            <small>
-              V1 原生客户端 · 纯血鸿蒙（支持3D模型）<br>
-              <a href="https://www.bilibili.com/video/BV1raeP6iE9b/?share_source=copy_web&vd_source=0be74d46855cad8157a2b5c9788c327a" style="color: red; text-decoration: none;">观看视频点击跳转</a>
-            </small>
-          </td>
-        </tr>
-      </table>
-    </td>
-  </tr>
-</table>
+Không bao gồm Robot Skills (PR #9), avatar/wardrobe thử nghiệm, Dify/MiniMax hoạt động, LLM/TTS offline hay các tính năng thương mại quảng bá của repo gốc. Nội dung hội thoại cũ của Dify/MiniMax chỉ đọc.
 
-当前项目包含两条产品线，定位不同，可按场景选择：
+## 2. Chuẩn bị → clone → build Android
 
-- **🟦 V1 原生客户端 · 纯血安卓 + 纯血鸿蒙（商业版赠送）**  
-  面向 **AI 终端 / AI 硬件 / 智能体方向**，包含两个原生版本：**纯血安卓版**、**纯血鸿蒙版**。购买商业版即可获赠。
+### 2.1 Công cụ
 
-- **💼 V3 商业版 · 全功能跨平台客户端**  
-  基于 Flutter，覆盖 Android、iOS、HarmonyOS、Web、Windows、macOS、Linux，**也适配鸿蒙，支持编译 HAP 包**。主打 **全功能、全平台**，深度适配自研服务端。
+| Công cụ | Phiên bản đã pin/kiểm chứng |
+| --- | --- |
+| Git, Flutter SDK | Flutter **3.29.2 stable**, Dart 3.7.x đi kèm. |
+| JDK | **17**; đặt `JAVA_HOME` hoặc cấu hình JDK của Flutter. |
+| Android Studio / Android SDK | Platform **35**, Build Tools **35.0.0**, Platform Tools (ADB), Command-line Tools. |
+| Native build | NDK **27.0.12077973**, CMake **3.22.1**. |
+| Gradle | Wrapper **8.10.2**, Android Gradle Plugin **8.7.0**, Kotlin **1.8.22**; không cần cài Gradle riêng. |
+| Điện thoại | Android API 24+ theo minSdk; ưu tiên máy thật ARM64 bật USB debugging. Đã thử thực tế trên Android API 36, ARM64, 4 KiB pages; những cấu hình khác cần xác nhận riêng. |
 
----
+Cài Flutter theo [hướng dẫn chính thức](https://docs.flutter.dev/get-started/install), Android SDK qua SDK Manager của Android Studio. Thêm Flutter `bin`, Android `platform-tools` vào PATH. Không cần SDK iOS để phát triển Android.
 
-## 🟦 V1 原生客户端 · 纯血安卓 + 纯血鸿蒙（商业版赠送）
+Nếu dùng Android SDK command-line tools, các package cần thiết giống [workflow](.github/workflows/robotai-checks.yml):
 
-> **推荐场景：AI 终端设备 · AI 硬件产品 · 智能体设备 · 折叠屏 / 副屏设备**
->
-> 购买商业版即可获赠 V1 原生客户端，包含两个原生版本：
->
-> - **纯血安卓版** — 基于 Android 原生开发，适配安卓手机、平板、折叠屏及各类安卓 AI 硬件。
-> - **纯血鸿蒙版** — 基于 HarmonyOS NEXT 原生开发，适配鸿蒙生态设备、折叠屏、副屏设备。
+```bash
+sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+flutter doctor --android-licenses
+flutter --version
+flutter doctor -v
+```
 
-<details open>
-<summary><b>📱 原生体验</b></summary>
+Trên Windows có thể chạy `sdkmanager.bat` từ `<Android SDK>/cmdline-tools/latest/bin`. Sửa các lỗi Android toolchain/JDK/SDK trước khi tiếp tục; cảnh báo Xcode không chặn Android. Lần đầu cần mạng để tải Flutter, Gradle và các dependency.
 
-- ✅ **纯血安卓 + 纯血鸿蒙** — 两个版本均为原生开发，不做套壳，启动快、功耗低、体验顺滑
-- ✅ **折叠屏适配** — 展开态 / 折叠态双布局自适应，展开大屏充分释放信息密度
-- ✅ **副屏适配** — 副屏卡片与主屏联动，与折叠屏、双屏设备更搭配
-- ✅ **商业版服务端适配** — 与 V3 共用同一套商业版服务端能力
-</details>
+### 2.2 Clone đúng mã nguồn và chạy kiểm tra
 
-<details open>
-<summary><b>🤖 AI 终端 / AI 硬件 / 智能体能力</b></summary>
+Trong khi PR #10 chưa merge, checkout branch B49. Sau khi PR được merge, có thể dùng `develop` hoặc commit integration tương ứng. Không mặc định `main` đã có thay đổi.
 
-- ✅ **实时语音交互** — 实时语音对话与文字对话，支持实时打断
-- ✅ **多小智服务** — 支持添加多个小智服务，轻松实现每人多助手
-- ✅ **硬件端互通** — 可与硬件端互通，记忆不串
-- ✅ **IoT 控制** — 支持调用设备功能，适合作为 AI 终端中控
-- ✅ **智能体方向扩展** — 可结合小智后端能力，扩展为面向 AI 硬件的智能体入口
-- ✅ **支持3D模型** — Live2D + 3D模型（非webview）双兼容
-- ✅ **AI驱动模型** — AI驱动3D模型能唱歌跳舞，及表达情绪，更加贴合数字生命
-</details>
+```bash
+git clone -b experiment/robotai-b49-source-checkpoint https://github.com/hieudaik145/xiaozhi-android-client.git
+cd xiaozhi-android-client
+git rev-parse --short HEAD
+flutter pub get --enforce-lockfile
+flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+flutter test --no-pub --exclude-tags live
+```
 
-<details open>
-<summary><b>🧩 适合的 AI 硬件形态</b></summary>
+**Kết quả mong đợi:** không có lỗi analyzer làm lệnh thất bại và toàn bộ test không thuộc nhóm live chạy đạt. Checkpoint B49 công khai trước cập nhật tài liệu: **358 PASS / 12 skip tùy chọn**, Java lexical smoke **19/19**. Analyzer còn các warning/info không chặn; không phải code không còn cảnh báo. Test sử dụng thiết bị giả/loopback, không yêu cầu đăng ký server hay tiêu phí gọi AI thật.
 
-- AI 桌面终端 / AI 音箱
-- AI 学习机 / AI 陪伴设备
-- 鸿蒙折叠屏手机 / 平板
-- 带副屏的 AI 硬件设备
-- 智能体中控屏 / 家庭 AI 终端
+Có thể dùng `flutter pub get --offline --enforce-lockfile` khi toàn bộ dependency đã được cache. Không dùng `flutter pub upgrade` để chữa lỗi phiên bản; giữ lockfile trong [pubspec.lock](pubspec.lock).
 
-</details>
+### 2.3 Build APK debug sạch
 
----
+Không tải model hoặc AAR riêng, không đặt cờ opt-in ASR B49. Nếu đã thử local runtime trước đó, dùng checkout mới không có `android/app/local-deps/`. Đảm bảo biến môi trường `ROBOTAI_LOCAL_BARGE_DEBUG` không được đặt thành `true`.
 
-## 💼 V3 商业版 · 全功能跨平台客户端
+```bash
+flutter build apk --debug --no-pub --target-platform=android-arm64 --build-name=2.0.10 --build-number=49
+```
 
-> **推荐场景：全功能手机客户端 · 全平台覆盖 · 办公大屏 · 需要完整商业功能的场景**
->
-> 基于 Flutter 框架，一套代码覆盖 Android、iOS、HarmonyOS、Web、Windows、macOS、Linux，深度适配自研服务端。
-> **V3 也适配鸿蒙，支持编译 HAP 包。**
+- APK: `build/app/outputs/flutter-apk/app-debug.apk`.
+- Package debug: `com.lhht.ai_assistant.robotai.debug`. Số build mặc định trong pubspec là 12; lệnh trên ghi rõ 49 để nhận biết checkpoint source, **không** biến APK thành B49 private.
+- ARM64 là hướng test máy thật; có thể bỏ `--target-platform` nếu cần build các ABI Android debug được Flutter hỗ trợ.
+- Release Android đang bị tắt trong Gradle; không dùng debug APK hoặc khóa debug để phát hành sản phẩm. Tương thích toàn APK với 16 KiB pages chưa được xác nhận.
 
-<details open>
-<summary><b>📱 平台与适配</b></summary>
+### 2.4 Cài lên điện thoại qua USB
 
-- ✅ **全平台覆盖** — Android / iOS / HarmonyOS / Web / Windows / macOS / Linux
-- ✅ **鸿蒙适配** — 支持编译 HAP 包，可运行于 HarmonyOS
-- ✅ **回音消除** — Flutter iOS 与 Android 回音消除已实现
-- ✅ **商业版服务端适配** — 深度适配自研服务端
+Bật Developer options → USB debugging, cắm cáp dữ liệu, mở khóa điện thoại và xác nhận RSA nếu được hỏi.
 
-</details>
+```bash
+adb devices
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+```
 
-<details open>
-<summary><b>🎨 交互体验</b></summary>
+Kết quả cần thấy: thiết bị ở trạng thái `device` và ADB báo `Success`. Nếu có nhiều thiết bị, thêm `-s <serial>` sau `adb`. Nếu bị signature mismatch, không gỡ bản đang chứa dữ liệu; dùng thiết bị thử khác hoặc kiểm tra package/chữ ký. Bản debug công khai dùng package khác với bản LiveKit private. Mở RobotAI trên màn hình app; chấp nhận quyền mic khi bắt đầu nói, không cần cấu hình wake để thử chat thường.
 
-- ✅ **自适应主题** — 深色 / 浅色主题适配，跟随设备自动切换
-- ✅ **创新性心情模式** — 支持实时打断模式
-- ✅ **语音实时打断** — 小智说话期间可随意打断，说您想说无人能挡
-- ✅ **OpenAI 测速** — OpenAI 接口响应测速，服务快不快一眼可见
+## 3. Kết nối một máy chủ Xiaozhi
 
-</details>
+Cần một Xiaozhi server có HTTPS OTA, WSS giao thức Xiaozhi, tài khoản trang quản trị có quyền thêm thiết bị và một agent đã cấu hình STT/LLM/TTS. Điện thoại phải truy cập mạng tới server, chứng chỉ TLS hợp lệ. Xin URL OTA đúng từ quản trị viên **của bạn**; không lấy URL console hoặc trang web làm URL OTA. Repo công khai không chứa địa chỉ riêng, token hoặc hồ sơ dùng chung.
 
-<details open>
-<summary><b>🧠 AI 能力</b></summary>
+### 3.1 Khuyến nghị: kích hoạt bằng OTA
 
-- ✅ **AI 服务提供商** — 支持 OpenAI 等服务，手机上也能用大模型
-- ✅ **思考模式** — 支持 OpenAI 思考模式
-- ✅ **OpenAI 接口联网搜索** — 支持 OpenAI 接口服务联网搜索
-- ✅ **HTML 代码预览** — 模型写简单 HTML 代码即可预览，手机也能 AI 编程
-- ✅ **MCP_Client** — 支持 MCP 能力调用，接口数据都能 DIY
-- ✅ **视频播放** — 支持播放模型返回的视频
-- ✅ **Live2D** — 多模型切换，支持导入自己心爱的模型人物
+1. Mở RobotAI. Chạm **nền** màn robot để hiện điều khiển; vào **Cài đặt → Hồ sơ Xiaozhi → Kích hoạt qua OTA**.
+2. Nhập **Địa chỉ OTA (HTTPS)**, ví dụ minh họa `https://xiaozhi.example.com/xiaozhi/ota/` (tên miền ví dụ, thay bằng endpoint thật; không thêm `activate`, query, mật khẩu hay fragment). Bấm **Bắt đầu kích hoạt**.
+3. App tạo định danh riêng cho lần cài đặt. Nếu server trả mã, trên console Xiaozhi chọn **Thêm thiết bị**, nhập mã hiển thị và gắn thiết bị vào agent mong muốn. Tên mục console có thể khác theo bản server. Giữ trang OTA mở để app kiểm tra; chờ tối đa 10 phút.
+4. Khi thấy **Đã thêm trợ lý**, chọn **Dùng trên màn robot**. Nếu chọn **Xong** thay vì dùng trên màn robot, vào chi tiết hồ sơ và bấm **Dùng hồ sơ này cho robot**.
+5. Vào lại Cài đặt → Hồ sơ Xiaozhi, chọn hồ sơ. Xác nhận nhãn **Đang dùng cho robot**.
 
-</details>
+Luồng OTA yêu cầu server trả WSS an toàn có cùng hostname và cổng hiệu lực với OTA, path riêng (không nằm dưới OTA), cùng token hợp lệ. Nếu server trả endpoint khác host hoặc URL không an toàn, app không lưu để tránh gửi thông tin nhầm nơi. Cấu hình reverse proxy/TLS theo server hoặc dùng hồ sơ thủ công đã được ủy quyền.
 
-<details open>
-<summary><b>🔗 连接与协议</b></summary>
+### 3.2 Nếu đã có cấu hình WebSocket: thêm thủ công
 
-- ✅ **WS** — 支持 WS 协议服务
-- ✅ **MQTT-UDP** — 支持 MQTT 协议服务，长连接
-- ✅ **多小智服务** — 添加多个小智服务，轻松实现每人多助手
-- ✅ **打通硬件端** — 可与硬件端互通，记忆不串
-- ✅ **IoT** — 支持调用手机功能、导航、听歌等
+Vào **Cài đặt → Hồ sơ Xiaozhi → Cấu hình thủ công**. Điền:
 
-</details>
+| Trường | Giá trị |
+| --- | --- |
+| Tên hồ sơ | Tên dễ nhận biết, ví dụ Trợ lý thử nghiệm. |
+| WebSocket URL | URL WSS đúng do quản trị viên cung cấp, ví dụ `wss://xiaozhi.example.com/xiaozhi/v1/` (chỉ minh họa). Không dùng URL OTA ở đây. |
+| Device ID (MAC) | Định danh hợp lệ đã được server cấp/đăng ký; khi thêm mới có thể để trống để app tự tạo, nhưng server vẫn phải cho phép thiết bị. |
+| Client ID | Giá trị server yêu cầu; để trống dùng Device ID theo giao diện app. |
+| Token (nếu yêu cầu) | Token của thiết bị, không phải API key LLM. Có token thì bắt buộc WSS. |
 
-<details open>
-<summary><b>👤 账号与数据</b></summary>
+Bấm **Lưu hồ sơ**, mở hồ sơ và chọn dùng cho robot. WS không token chỉ dành cho mạng thử nghiệm tin cậy; không dùng cho kết nối công khai hoặc đánh thức lúc khóa màn. Thêm hồ sơ thủ công không thay thế đăng ký nếu server yêu cầu kích hoạt.
 
-- ✅ **用户信息** — 展示会员到期时间、对话数量、绑定设备数量、声纹数量、配额使用情况、最近活动设备
-- ✅ **设备管理** — 手机端查看当前登录用户的所有设备、新增设备
-- ✅ **角色管理** — 手机端管理当前角色、新建角色
-- ✅ **声纹管理** — 手机端录制声纹，让您的 AI 更懂您
-- ✅ **对话记录** — 支持展示最近的对话记录
-- ✅ **记忆管理** — 支持展示记忆
-- ✅ **预留页面** — 预留记账、待办、日记等页面 UI，可集成小智后端能力扩展
+## 4. Validate từ kết nối đến sử dụng được
 
-</details>
+Thực hiện theo thứ tự dưới đây trên **cùng hồ sơ thử nghiệm**. Dừng mic trước khi mở Cài đặt/chạy probe. Các bước 2–5 gọi máy chủ thật và có thể phát sinh chi phí STT/LLM/TTS theo cấu hình server.
 
----
+| Bước | Thao tác | PASS khi |
+| --- | --- | --- |
+| 1. Kết nối | Cài đặt → Hồ sơ Xiaozhi → hồ sơ → **Kiểm tra kết nối**. | Server mở WebSocket và trả `hello` có phiên hợp lệ. Không phải test OTA, chat hoặc mic. |
+| 2. Text | Home, chạm nền → **Tin nhắn** → tạo hội thoại Xiaozhi, chọn hồ sơ. Gửi “Xin chào, bạn tên gì?”. | Nhận câu trả lời đúng trong hội thoại. |
+| 3. Giữ để nói | Trong hội thoại, chuyển sang mic, giữ **Giữ để nói**, hỏi “Hôm nay là thứ mấy?” rồi thả. | Nhận STT phù hợp, robot trả lời và loa phát được. |
+| 4. Home voice | Quay về Home; chạm **mặt robot** khi nghỉ, cấp mic và nói rõ một câu; dừng nói. | Màn hình chuyển nghe → nhận diện/suy nghĩ → trả lời, có phụ đề đúng và âm thanh. Hỏi tiếp khi robot mời nói. |
+| 5. Ngắt lời | Hỏi “Giải thích ngày và đêm trong ba ý”. Khi robot đang nói, chạm mặt rồi hỏi “Nói tiếp từ ý hai, chậm hơn”. | Âm phát cũ dừng, nhận câu mới, trả lời mới không trộn phát cũ. Khả năng nối ngữ cảnh phụ thuộc server; tự kiểm tra câu trả lời. |
+| 6. Lịch sử | Tin nhắn → **Tìm trong tin nhắn**, tìm từ đã nói (có/không dấu). | Mở đúng tin và ngữ cảnh đã lưu, kể cả offline. |
 
-## 🖥 服务端 商业版功能
+Để dừng phiên Home, chạm nền rồi **Dừng mic** khi điều khiển xuất hiện. Trong **Cài đặt → Giọng nói & đánh thức**, có thể chọn **Sau khi trả lời → Nghe câu tiếp** hoặc **Chờ gọi lại**, thời gian chờ 5/10/15/30 giây (mặc định 15), bật/tắt phụ đề và âm báo. Thay đổi setting không tự mở mic.
 
-| 功能模块 | 状态 | 描述 |
-|:---|:---:|:---|
-| **首句响应** | ✅ | 唤醒词响应时间 < 1 秒，极速响应体验 |
-| **平均响应速度** | ✅ | 平均对话响应时间 < 2 秒（公网 CDN 网络），本地内网极限 800ms 内 |
-| **MQTT 协议** | ✅ | 支持 MQTT 通信协议，长连接、服务端主动唤醒 |
-| **音色克隆** | ✅ | 支持火山引擎音色克隆，实现个性化声音定制 |
-| **声纹识别** | ✅ | 支持声纹识别功能，实现个性化语音助手 |
-| **双向流式交互** | ✅ | 支持火山流式播放，实时语音输入和回复输出 |
-| **用户端** | ✅ | 友好的用户端操作界面，原生卡片方式设备管理页面 |
-| **MCP 接入点** | ✅ | 基于角色的 MCP 工具接入点，扩展功能接入（同步虾哥服务） |
-| **MCP Hub 服务** | ✅ | SSE / HTTP MCP Hub，支持更多第三方服务集成 |
-| **ESP32 设备主题自定义** | ✅ | 支持在线配置 ESP32 设备的主题、表情包 |
-| **Function Call** | ✅ | 工具调用，提升用户体验 |
-| **长期记忆** | ✅ | 根据用户对话提取关键信息记录，智能记忆管理 |
-| **监控面板** | ✅ | 监控日、周、月不同维度 Token、对话时长、设备活跃等数据 |
-| **OTA 固件升级** | ✅ | 固件上传，自动升级，远程设备管理 |
-| **聊天数据可视化** | ✅ | 聊天频率统计图表等数据可视化功能，监控对话数据趋势 |
-| **用户会员制** | ✅ | 支持按会员等级设置 Token 数，支持包月 / 年，在线支付（支付宝、微信、PayPal） |
+**Đạt bước 1 chưa đủ để kết luận ứng dụng dùng được.** Đạt bước 2–5 trên máy thật mới xác nhận đường hội thoại cơ bản với server đó; không suy ra độ chính xác toàn bộ giọng nói, độ trễ, pin hay mọi thiết bị.
 
----
+## 5. Hai tính năng thử nghiệm: wake và ngắt bằng giọng
 
-## 📞 联系方式
+Bản debug sạch ở mục 2 ưu tiên chạm để nói/ngắt. Thí nghiệm bên dưới không bắt buộc để onboarding và không nên dùng làm tiêu chí PASS của bản sạch.
 
-| 渠道 | 信息 |
-|:---|:---|
-| **Email** | tang@lhht.cc |
-| **WeChat** | Tang_xs-xk |
-| **定制开发** | 支持提供定制化开发客户端，欢迎联系 WeChat |
+| Tính năng | Cơ chế / giới hạn |
+| --- | --- |
+| KWS tiếng Anh | Model **Hey Robot** đã pin. Chuẩn bị runtime KWS-only ở máy build; không có tải model tự động khi app chạy. Khi thiếu runtime, đường wake bị chặn. |
+| Wake màn khóa | Opt-in trên Android, cần WSS, quyền mic/thông báo phù hợp; dịch vụ foreground có thông báo Dừng mic, timeout 10 phút. Không chạy khi điện thoại tắt nguồn. Không xác thực chủ giọng, không cam kết pin/tỷ lệ nhận diện. |
+| Ngắt bằng giọng B49 | AEC (khử vọng) + VAD tạo ứng viên, hạ gain loa tạm rồi ASR offline xác nhận từ vựng, chỉ sau đó mới ngắt. Không có verifier thì không tự ngắt. Thử nghiệm direct face ở app foreground, không áp dụng cho keyword/lock. |
 
-### 服务端图形化部署工具
+Để thử **English KWS** riêng trên debug:
 
-- <https://space.bilibili.com/298384872>
-- <https://znhblog.com/>
+```bash
+python3 android/prepare_lock_wake_kws.py --download
+flutter build apk --debug --no-pub --target-platform=android-arm64
+```
 
----
+Windows dùng `py -3` nếu không có `python3`. Script chuẩn bị bản KWS-only đã pin theo [hướng dẫn Android lock wake](ROBOTAI-ANDROID-LOCK-WAKE.vi.md). Sau khi cài bản KWS, vào Giọng nói & đánh thức, bật cho phép gọi “Hey Robot”, về Home → **Bật chờ gọi**. Đợi âm báo sau khi nói từ khóa rồi mới hỏi. Khóa màn hình là lựa chọn riêng, cần quyền và thông báo; dừng bằng Home hoặc thông báo.
 
-## 🌟 支持
+**Không** dùng cờ đổi label wake để giả định đã đổi được từ khóa. Model tiếng Việt private không nằm trong repo. **Không** ghép AAR ASR B49 với runtime KWS-only. Xem [B49 xác nhận ngắt lời](ROBOTAI-B49-BARGE-VERIFY.vi.md) để hiểu điều kiện artifact hợp lệ, license và cờ local debug; không yêu cầu tải AAR/model chưa được duyệt phân phối. Kết quả thí nghiệm private: hai lần ngắt bằng lời nói được xác nhận, năm ứng viên bị ASR loại (một lượt thử giới hạn), chưa chứng minh chống mọi tiếng ồn/TV hoặc nhận diện từng người.
 
-您的每一个 Star ⭐ 或赞赏 💖，都是我们不断前进的动力 🛸
+## 6. Xử lý lỗi thường gặp
 
-<div style="display: flex;">
-  <img src="zsm.jpg" width="260" height="280" alt="赞助" style="border-radius: 12px;" />
-</div>
+| Triệu chứng | Kiểm tra |
+| --- | --- |
+| Flutter/Gradle báo lỗi phiên bản hoặc thiếu NDK | Dùng đúng Flutter/JDK/SDK/NDK/CMake ở mục 2. Kiểm tra `flutter doctor -v`, PATH, mạng tải dependency. Không cập nhật lockfile tùy tiện. |
+| ADB `unauthorized` / không thấy máy | Mở khóa, xác nhận USB debugging, đổi cáp/cổng dữ liệu, chạy lại `adb devices`. |
+| OTA không ra mã hoặc hết hạn | Kiểm lại HTTPS endpoint, chứng chỉ, mạng và console. Nếu server đã cấp cấu hình hợp lệ thì có thể không cần mã; nếu cần mã, chờ trên đúng màn OTA, gắn đúng agent. Thử lại cùng định danh. |
+| OTA báo WSS không an toàn | Kiểm tra URL server trả về có WSS, cùng host/cổng OTA, path hợp lệ và token. Không tắt kiểm tra TLS. |
+| Home vẫn chưa có trợ lý | Xác nhận đã lưu OTA/thủ công và chọn **Dùng trên màn robot** hoặc **Dùng hồ sơ này cho robot**; xem nhãn “Đang dùng cho robot”. |
+| Probe OK nhưng chat không trả lời | Xác minh thiết bị thực sự được gắn agent, token/quyền server, ASR/LLM/TTS đã cấu hình và dịch vụ hoạt động. Probe chỉ kiểm `hello`. |
+| Chat text OK, thoại không nhận/sai | Kiểm mic, thử giữ để nói trước, rồi thử Home/VAD. STT hiển thị sai có thể từ input/đầu-cuối câu hoặc ASR server. STT đúng nhưng trả lời sai thường nằm ở LLM/ngữ cảnh. |
+| Robot chậm | Xem log theo thứ tự kết nối, `listen.stop`, STT, gói audio đầu, PCM đưa vào player. Cần log backend để tách LLM và TTS; không chỉ nhìn “Đang nghĩ” rồi quy lỗi Android hay model. |
+| Wake không nghe/không tự ngắt | Kiểm biến thể build ở mục 5 trước. Public debug sạch không có runtime verifier/KWS local. Dùng chạm mặt để nói/ngắt; với KWS kiểm từ khóa tiếng Anh, quyền mic/thông báo, WSS. |
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/V7V71I0TE0)
+Chẩn đoán debug (ADB, một máy thử đã mở app): dùng hướng dẫn lọc log an toàn trong [Android lock wake](ROBOTAI-ANDROID-LOCK-WAKE.vi.md) và [B49 report](ROBOTAI-B49-BARGE-VERIFY.vi.md). Chỉ chia sẻ marker thời gian/trạng thái/số khung đã lọc; không chia sẻ logcat thô, transcript, token, mã OTA hoặc audio của người khác. Các dấu `stt_accepted`, `first_reply_packet`, `first_pcm_accepted` là mốc phần mềm, không phải đo âm thanh đã thực sự ra loa.
 
----
+## 7. Kiến trúc và nơi đọc code
 
-## ⭐ Star History
+```mermaid
+flowchart LR
+  UI["Flutter: Home / Chat / Settings"] --> C["Voice controller"]
+  M["Mic Android / AEC / VAD"] --> C
+  C --> W["Xiaozhi client: WSS + Opus"]
+  W <--> S["Máy chủ: STT → LLM → TTS"]
+  W --> P["Player / loa"]
+  C --> UI
+  UI --> H["Hồ sơ + lịch sử tại máy"]
+```
 
-[![Star History Chart](https://api.star-history.com/svg?repos=TOM88812/xiaozhi-android-client&type=Date)](https://star-history.com/#TOM88812/xiaozhi-android-client&Date)
+- Flutter quản lý giao diện và vòng đời lượt nói; Android native giữ mic/audio/wake. OTA tạo hồ sơ; WSS truyền thoại và text. Server xử lý câu hỏi, trả transcript và audio. Một phiên chỉ có một owner mic; nghe chờ cục bộ không liên tục gửi audio lên server.
+- [Architecture HTML](docs/robotai-mobile-architecture.vi.html) có các diagram chi tiết cho onboarding, wake, ngắt, phạm vi đa nền tảng. Trên GitHub tải file rồi mở trong trình duyệt; file tự chứa và đọc offline.
+
+| Muốn hiểu/sửa | Điểm bắt đầu |
+| --- | --- |
+| Voice Home và phiên hỏi đáp | [voice_home_controller.dart](lib/services/voice_home_controller.dart), [voice_home_screen.dart](lib/screens/voice_home_screen.dart) |
+| Giao tiếp Xiaozhi, OTA, probe | [xiaozhi_service.dart](lib/services/xiaozhi_service.dart), [xiaozhi_ota_service.dart](lib/services/xiaozhi_ota_service.dart), [xiaozhi_connection_check.dart](lib/services/xiaozhi_connection_check.dart) |
+| Native wake/capture/interrupt | [android_voice_wake_port.dart](lib/services/android_voice_wake_port.dart), [android_lock_wake_controller.dart](lib/services/android_lock_wake_controller.dart), [Android native](android/app/src/main/) |
+| Hồ sơ, lịch sử | [config_provider.dart](lib/providers/config_provider.dart), [voice_home_history.dart](lib/services/voice_home_history.dart), [offline_history_search.dart](lib/utils/offline_history_search.dart) |
+| UI chuẩn / kiểm thử | [Master prototype](docs/robotai-ui-master-prototype.vi.html), [UI implementation](docs/robotai-ui-master-implementation.vi.md), [test/](test/), [RobotAI checks](.github/workflows/robotai-checks.yml) |
+
+### iOS / nền tảng khác
+
+Flutter source có cấu trúc iOS; [Podfile](ios/Podfile) đặt iOS 13 trở lên. Khi có máy macOS, Xcode và CocoaPods phù hợp: chạy `flutter doctor -v`, `flutter pub get --enforce-lockfile`, `flutter build ios --simulator` để bắt đầu kiểm tra compile, sau đó cấu hình signing và `flutter run -d <device-id>` trên máy thật. **Đây là hướng kiểm thử, chưa được chạy/đạt ở checkpoint B49.** Native microphone lifecycle, wake khi khóa màn, AEC, barge-in, thông báo, pin và quyền phải có thiết kế/test riêng cho iOS; không cam kết ngang Android. Web/desktop/HarmonyOS chưa được nghiệm thu.
+
+## 8. Đóng góp và giấy phép
+
+- Bắt đầu từ commit/branch integration mới nhất, tạo feature branch riêng, chạy checks và smoke trên máy thật khi thay đổi audio. Không đưa Skills chưa duyệt hoặc prototype trang trí vào baseline hội thoại.
+- Duy trì tài liệu [architecture](docs/robotai-mobile-architecture.vi.html), master UI và ghi hành vi thay đổi, test PASS/FAIL thực tế. Không ghi số liệu chưa đo.
+- Không commit token, OTA cá nhân, lịch sử, model/AAR private, APK hoặc build output. Source license [Apache-2.0](LICENSE); xem [RobotAI notices](ROBOTAI-NOTICES.md) và notice từng dependency/model. License source không tự động cấp quyền phân phối model/runtime private.
+- Thừa hưởng từ [TOM88812/xiaozhi-android-client](https://github.com/TOM88812/xiaozhi-android-client); giữ ghi công và giấy phép gốc. Mã RobotAI được phát triển độc lập trên fork này.
+
+Tài liệu sâu: [baseline ban đầu](ROBOTAI-BASELINE.vi.md) · [Xiaozhi-only](ROBOTAI-XIAOZHI-ONLY.vi.md) · [kiểm tra kết nối](ROBOTAI-KIEM-TRA-KET-NOI.vi.md) · [voice Home](ROBOTAI-VOICE-HOME.vi.md) · [wake Android](ROBOTAI-ANDROID-LOCK-WAKE.vi.md) · [B49](ROBOTAI-B49-BARGE-VERIFY.vi.md).

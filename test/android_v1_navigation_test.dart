@@ -76,7 +76,10 @@ void main() {
     expect(find.byType(BottomNavigationBar), findsNothing);
     expect(find.byType(DiscoveryScreen), findsNothing);
     expect(find.text('Khám phá'), findsNothing);
-    expect(find.byIcon(Icons.settings), findsOneWidget);
+    expect(
+      find.byIcon(Icons.settings),
+      findsNothing,
+    ); // Settings belongs on assistant Home.
     expect(
       find.widgetWithText(TextField, 'Tìm cuộc trò chuyện'),
       findsOneWidget,
@@ -121,9 +124,9 @@ void main() {
     await tester.tap(find.text('Cài đặt WebSocket thủ công'));
     await tester.pumpAndSettle();
     expect(find.byType(SettingsScreen), findsOneWidget);
-    expect(find.text('Cấu hình Xiaozhi'), findsOneWidget);
-    expect(find.text('Thêm dịch vụ'), findsOneWidget);
-    await tester.tap(find.text('Thêm dịch vụ'));
+    expect(find.text('Hồ sơ Xiaozhi'), findsOneWidget);
+    expect(find.text('Cấu hình thủ công'), findsOneWidget);
+    await tester.tap(find.text('Cấu hình thủ công'));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsWidgets);
     expect(f.profiles.xiaozhiConfigs, isEmpty);

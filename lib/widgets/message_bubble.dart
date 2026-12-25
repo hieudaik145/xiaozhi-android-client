@@ -1,11 +1,11 @@
+import '../utils/app_theme.dart';
+import '../design/robot_ui.dart';
 import 'package:ai_assistant/utils/app_display_text.dart';
 import 'dart:math';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:ai_assistant/models/message.dart';
-import 'package:provider/provider.dart';
-import 'package:ai_assistant/providers/conversation_provider.dart';
 import 'package:ai_assistant/models/conversation.dart';
 
 enum _SignalMessageTone {
@@ -36,8 +36,19 @@ class MessageBubble extends StatelessWidget {
     this.voiceHomeEntry = false,
   });
 
-  Color _tone(_SignalMessageTone tone, Color legacy) =>
-      voiceHomeEntry ? tone.color : legacy;
+  Color _tone(BuildContext context, _SignalMessageTone tone, Color legacy) {
+    final c = RobotColors.of(context);
+    return switch (tone) {
+      _SignalMessageTone.surface => c.surface,
+      _SignalMessageTone.userSurface => c.accentSurface,
+      _SignalMessageTone.control => c.raised,
+      _SignalMessageTone.line => c.line,
+      _SignalMessageTone.ink => c.ink,
+      _SignalMessageTone.secondary => c.muted,
+      _SignalMessageTone.accent => c.accent,
+      _SignalMessageTone.accentInk => c.onAccent,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -76,15 +87,21 @@ class MessageBubble extends StatelessWidget {
                     color:
                         isUser
                             ? _tone(
+                              context,
                               _SignalMessageTone.userSurface,
                               const Color(0xFF4B5563),
                             )
-                            : _tone(_SignalMessageTone.surface, Colors.white),
+                            : _tone(
+                              context,
+                              _SignalMessageTone.surface,
+                              Colors.white,
+                            ),
                     borderRadius: BorderRadius.circular(12),
                     border:
                         !isUser
                             ? Border.all(
                               color: _tone(
+                                context,
                                 _SignalMessageTone.line,
                                 Colors.grey.shade200,
                               ),
@@ -101,6 +118,7 @@ class MessageBubble extends StatelessWidget {
                             message.content,
                             style: TextStyle(
                               color: _tone(
+                                context,
                                 _SignalMessageTone.ink,
                                 isUser ? Colors.white : Colors.black87,
                               ),
@@ -112,17 +130,17 @@ class MessageBubble extends StatelessWidget {
                           ),
                 ),
                 const SizedBox(height: 4),
-                if (message.timestamp != null)
-                  Text(
-                    _formatTime(message.timestamp),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: _tone(
-                        _SignalMessageTone.secondary,
-                        Colors.grey.shade500,
-                      ),
+                Text(
+                  _formatTime(message.timestamp),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: _tone(
+                      context,
+                      _SignalMessageTone.secondary,
+                      Colors.grey.shade500,
                     ),
                   ),
+                ),
               ],
             ),
           ),
@@ -133,40 +151,7 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  Widget _buildAvatar(BuildContext context) {
-    if (message.role == MessageRole.user) {
-      return const SizedBox(width: 32, height: 32);
-    }
-
-    final isDify = conversationType == ConversationType.dify;
-    final isMinimax = conversationType == ConversationType.minimax;
-
-    return CircleAvatar(
-      radius: 16,
-      backgroundColor: _tone(
-        _SignalMessageTone.accent,
-        isMinimax
-            ? Colors.teal.shade400
-            : isDify
-            ? Colors.blue.shade400
-            : Colors.grey.shade700,
-      ),
-      child: Icon(
-        isMinimax
-            ? Icons.auto_awesome
-            : isDify
-            ? Icons.chat_bubble_outline
-            : Icons.mic,
-        size:
-            isMinimax
-                ? 16
-                : isDify
-                ? 16
-                : 18,
-        color: _tone(_SignalMessageTone.accentInk, Colors.white),
-      ),
-    );
-  }
+  Widget _buildAvatar(BuildContext context) => const RobotMark(size: 32);
 
   Widget _buildThinkingIndicator(BuildContext context) {
     return Row(
@@ -184,7 +169,11 @@ class MessageBubble extends StatelessWidget {
       margin: const EdgeInsets.symmetric(horizontal: 2),
       child: _ThinkingDot(
         index: index,
-        color: _tone(_SignalMessageTone.secondary, Colors.grey.shade600),
+        color: _tone(
+          context,
+          _SignalMessageTone.secondary,
+          Colors.grey.shade600,
+        ),
       ),
     );
   }
@@ -201,7 +190,11 @@ class MessageBubble extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           decoration: BoxDecoration(
-            color: _tone(_SignalMessageTone.control, Colors.grey.shade100),
+            color: _tone(
+              context,
+              _SignalMessageTone.control,
+              Colors.grey.shade100,
+            ),
             borderRadius: BorderRadius.circular(16),
           ),
           child: Text(
@@ -221,7 +214,7 @@ class MessageBubble extends StatelessWidget {
     if (message.imageLocalPath != null && message.imageLocalPath!.isNotEmpty) {
       final imageFile = File(message.imageLocalPath!);
       if (!imageFile.existsSync()) {
-        return _buildImagePlaceholder(isUser, "Ảnh đã bị xóa");
+        return _buildImagePlaceholder(context, isUser, "Ảnh đã bị xóa");
       }
 
       return Column(
@@ -235,7 +228,11 @@ class MessageBubble extends StatelessWidget {
               width: 200,
               fit: BoxFit.cover,
               errorBuilder: (context, error, stackTrace) {
-                return _buildImagePlaceholder(isUser, "Không thể tải ảnh");
+                return _buildImagePlaceholder(
+                  context,
+                  isUser,
+                  "Không thể tải ảnh",
+                );
               },
             ),
           ),
@@ -247,6 +244,7 @@ class MessageBubble extends StatelessWidget {
                 message.content,
                 style: TextStyle(
                   color: _tone(
+                    context,
                     _SignalMessageTone.ink,
                     isUser ? Colors.white : Colors.black87,
                   ),
@@ -259,18 +257,24 @@ class MessageBubble extends StatelessWidget {
     }
 
     return _buildImagePlaceholder(
+      context,
       isUser,
       AppDisplayText.imagePlaceholder(message.content),
     );
   }
 
-  Widget _buildImagePlaceholder(bool isUser, String message) {
+  Widget _buildImagePlaceholder(
+    BuildContext context,
+    bool isUser,
+    String message,
+  ) {
     return Container(
       padding: const EdgeInsets.all(8),
       width: 150,
       height: 150,
       decoration: BoxDecoration(
         color: _tone(
+          context,
           _SignalMessageTone.control,
           isUser ? Colors.grey.shade700 : Colors.grey.shade200,
         ),
@@ -283,6 +287,7 @@ class MessageBubble extends StatelessWidget {
             Icon(
               Icons.image_not_supported,
               color: _tone(
+                context,
                 _SignalMessageTone.secondary,
                 isUser ? Colors.white70 : Colors.black45,
               ),
@@ -294,6 +299,7 @@ class MessageBubble extends StatelessWidget {
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: _tone(
+                  context,
                   _SignalMessageTone.secondary,
                   isUser ? Colors.white70 : Colors.black45,
                 ),
